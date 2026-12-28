@@ -6,11 +6,12 @@ import { InvoicesService } from "../../modules/invoices/service";
 import { sanitizeDownloadFilename } from "../../modules/documents/format";
 import { requireAuthContext, requireOrgId, requirePermissions } from "../requestContext";
 import { commaSeparatedEnum, strictOptionalBoolean } from "../queryParams";
+import { finitePositive, nonnegativeMoney } from "../moneySchemas";
 import { invoiceStatuses } from "../../domain";
 
 const service = new InvoicesService();
 
-const listQueueQuerySchema = z.object({
+export const invoiceListQueueQuerySchema = z.object({
   status: commaSeparatedEnum(z.enum(invoiceStatuses)),
   sent: strictOptionalBoolean,
   overdue: strictOptionalBoolean,
@@ -20,31 +21,55 @@ const listQueueQuerySchema = z.object({
   updatedBefore: z.string().datetime().optional(),
   limit: z.coerce.number().int().min(1).max(50).optional(),
   cursor: z.string().optional(),
-});
+}).strict();
 
-const lineItemSchema = z.object({
+// Audit lane 06 F8: the web progress scaler sends a cent-rounded
+// lineTotal with the rounding residual on the largest line, but this
+// schema had no lineTotal field, so Zod stripped it and the persisted
+// lines could mis-foot the invoice amount by cents. Accept it now,
+// cent-exact, and verify it against quantity x unitPrice below: the
+// only legitimate deviation is rounding (each line <= half a cent,
+// plus the residual the largest line absorbs, <= half a cent per
+// line), so an arbitrary caller-supplied total is still refused.
+export const invoiceLineItemSchema = z.object({
   description: z.string().min(1),
-  quantity: z.coerce.number().positive(),
+  quantity: finitePositive,
   unitOfMeasure: z.string().min(1),
-  unitPrice: z.coerce.number().nonnegative(),
+  unitPrice: nonnegativeMoney,
+  lineTotal: nonnegativeMoney.optional(),
+}).strict();
+
+const lineItemsSchema = z.array(invoiceLineItemSchema).superRefine((lines, ctx) => {
+  lines.forEach((line, index) => {
+    if (line.lineTotal === undefined) return;
+    const expected = line.quantity * line.unitPrice;
+    const roundingBound = 0.01 * lines.length;
+    if (Math.abs(line.lineTotal - expected) > roundingBound + 1e-9) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: [index, "lineTotal"],
+        message: "lineTotal must equal quantity x unitPrice within rounding",
+      });
+    }
+  });
 });
 
-const createSchema = z.object({
+export const invoiceCreateSchema = z.object({
   projectId: z.guid(),
   estimateId: z.guid().optional(),
   proposalId: z.guid().optional(),
   type: z.enum(["full", "progress"]).optional(),
-  percentComplete: z.coerce.number().min(0).max(100).optional(),
+  percentComplete: z.number().finite().min(0).max(100).optional(),
   dueDate: z.string().optional(),
   notes: z.string().max(2000).optional(),
-  lineItems: z.array(lineItemSchema).optional(),
-});
+  lineItems: lineItemsSchema.optional(),
+}).strict();
 
-const updateSchema = z.object({
-  lineItems: z.array(lineItemSchema).min(1).optional(),
+export const invoiceUpdateSchema = z.object({
+  lineItems: lineItemsSchema.pipe(z.array(invoiceLineItemSchema).min(1)).optional(),
   dueDate: z.string().nullable().optional(),
   notes: z.string().max(2000).nullable().optional(),
-});
+}).strict();
 
 export const invoicesController = {
   async listByProject(req: Request, res: Response) {
@@ -53,7 +78,7 @@ export const invoicesController = {
   },
   async listOrganizationQueue(req: Request, res: Response) {
     requirePermissions(req, ["billing.read"]);
-    const query = listQueueQuerySchema.parse(req.query);
+    const query = invoiceListQueueQuerySchema.parse(req.query);
     res.json(
       await service.listOrganizationQueue({
         orgId: requireOrgId(req),
@@ -75,12 +100,12 @@ export const invoicesController = {
   },
   async create(req: Request, res: Response) {
     const auth = requireAuthContext(req);
-    const input = { ...createSchema.parse(req.body), orgId: requireOrgId(req), actorUserId: auth.userId, actorRole: auth.role };
+    const input = { ...invoiceCreateSchema.parse(req.body), orgId: requireOrgId(req), actorUserId: auth.userId, actorRole: auth.role };
     res.status(201).json(await service.create(input));
   },
   async createRecoverable(req: Request, res: Response) {
     const auth = requireAuthContext(req);
-    const input = { ...createSchema.parse(req.body), orgId: requireOrgId(req), actorUserId: auth.userId, actorRole: auth.role };
+    const input = { ...invoiceCreateSchema.parse(req.body), orgId: requireOrgId(req), actorUserId: auth.userId, actorRole: auth.role };
     const key = z.guid().parse(req.headers["idempotency-key"]).toLowerCase();
     const create = () => runWithDatabaseSession(basePrisma, auth, () => service.createWithIdempotency(input, key));
     const { invoice, replayed } = await create().catch((error: unknown) => {
@@ -95,7 +120,7 @@ export const invoicesController = {
   },
   async update(req: Request, res: Response) {
     const auth = requireAuthContext(req);
-    const body = updateSchema.parse(req.body);
+    const body = invoiceUpdateSchema.parse(req.body);
     res.json(
       await service.update({ id: req.params.id, orgId: requireOrgId(req), actorUserId: auth.userId, actorRole: auth.role, ...body })
     );
@@ -117,7 +142,7 @@ export const invoicesController = {
   },
   async recordPaymentFailure(req: Request, res: Response) {
     const auth = requirePermissions(req, ["billing.write"]);
-    const body = z.object({ reason: z.string().min(1).max(500) }).parse(req.body);
+    const body = z.object({ reason: z.string().min(1).max(500) }).strict().parse(req.body);
     await service.recordPaymentFailure(req.params.id, requireOrgId(req), body.reason, auth.userId, auth.role);
     res.status(204).send();
   },

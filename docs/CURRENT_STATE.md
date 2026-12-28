@@ -121,6 +121,17 @@ PR declares four pre-existing tenant indexes in `app/prisma/schema.prisma`
 (Customer) — matching migrations `20260623180000_enable_org_rls` and
 `20260624090000_add_customer_deleted_at`, so a future migrate diff does
 not propose dropping them. No new migration; the indexes already exist.
+## Strict Zod money routers — implemented on branch, draft held (2026-12-28)
+
+Branch `audit/strict-zod-money-dec27` (whole-app audit Dec 27, lane 03
+finding 3 + lane 06 F8/F14) makes money-router request schemas strict:
+invoices, recorded payments, proposals/allowances, estimates, change
+orders, contracts, portal proposal/contract responses, and job
+expenses reject unknown keys, coerced/string money, fractional cents,
+and negative prices with 400; invoice `lineTotal` is accepted and
+verified so manual progress lines foot. Draft held
+`status:do-not-merge` while serving is paused; not merged, not
+deployed, no behavior change for valid first-party payloads.
 
 ## Athena Q4 actuals learning — first slice on branch, dark, not enabled (2026-12-24)
 

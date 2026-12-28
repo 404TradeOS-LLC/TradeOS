@@ -19,7 +19,7 @@ const dateOnly = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "incurredOn must be a Y
 const amount = z.number().int().positive().max(2147483647);
 const payer = z.enum(expensePaymentResponsibilities);
 const category = z.enum(expenseCategories);
-const createExpenseSchema = z.object({
+export const createExpenseSchema = z.object({
   amountCents: amount,
   currency: z.literal("USD").optional(),
   description: z.string().trim().max(2000).optional(),
@@ -30,7 +30,7 @@ const createExpenseSchema = z.object({
   receiptNote: z.string().trim().max(2000).optional(),
   incurredOn: dateOnly,
 }).strict();
-const updateExpenseSchema = z.object({
+export const updateExpenseSchema = z.object({
   amountCents: amount.optional(),
   description: z.string().trim().max(2000).optional(),
   category: category.optional(),
@@ -40,7 +40,7 @@ const updateExpenseSchema = z.object({
   incurredOn: dateOnly.optional(),
 }).strict();
 
-const receiptSchema = z.object({
+export const expenseReceiptSchema = z.object({
   receiptStoragePath: z.string().min(1).max(500),
   receiptFileName: z.string().trim().min(1).max(200),
   receiptContentType: z.enum(["image/png", "image/jpeg", "application/pdf"]),
@@ -91,7 +91,7 @@ export const expensesController = {
   },
   async attachReceipt(req: Request, res: Response) {
     const auth = requireAuthContext(req);
-    const body = receiptSchema.parse(req.body);
+    const body = expenseReceiptSchema.parse(req.body);
     res.json(await service.attachReceipt({
       id: req.params.expenseId, jobId: req.params.jobId, orgId: requireOrgId(req),
       actorUserId: auth.userId, ...body,

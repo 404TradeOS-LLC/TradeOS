@@ -1177,6 +1177,17 @@ function assertFiniteLineItems(lineItems: InvoiceLineItemInput[] | undefined): v
     ) {
       throw new ApiError(400, "Invoice line items must have finite quantity, unit price, and line total");
     }
+    // Audit lane 06 F8: finite-only let a negative line total (or
+    // quantity/unit price) from an internal caller persist and drag
+    // the invoice amount below its lines. Credit belongs on a credit
+    // note, never a negative invoice line.
+    if (
+      lineItem.quantity <= 0 ||
+      lineItem.unitPrice < 0 ||
+      (lineItem.lineTotal !== undefined && lineItem.lineTotal < 0)
+    ) {
+      throw new ApiError(400, "Invoice line items must have a positive quantity and nonnegative unit price and line total");
+    }
   }
 }
 

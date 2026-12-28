@@ -467,6 +467,8 @@ The dispatcher workspace invokes only the existing canonical Job actions and sch
 
 ## Validation runtime compatibility
 
+Strict money-router validation (Dec 27 audit) adds no status or transition: invalid money payloads (unknown keys, coerced/string amounts, fractional cents, negative prices, inverted proposal price ranges) fail with 400 before any lifecycle state is touched. Manual progress-invoice lines now persist the web scaler's verified residual `lineTotal`, so line rows foot the invoice amount at every status.
+
 Status lifecycle vocabulary and transitions are unchanged by the Zod 4 security repair. The comma-separated status helper now declares string input/output constraints for the typed pipeline while preserving literal enum results and absent queries. Exact `false` query values remain false. Legacy UUID-shaped identifiers remain parseable, with source existence, parent scope and transition authorization enforced by the existing services. See `docs/architecture/API_VALIDATION_RUNTIME_UPGRADE.md` for dependency versions, verification and rollback.
 
 ## Personal field-task ownership and status updates (2026-10-27)
