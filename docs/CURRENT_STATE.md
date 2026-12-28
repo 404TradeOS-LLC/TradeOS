@@ -101,6 +101,23 @@ related_code:
   - .github/workflows/verify-repository.yml
 ---
 
+## Render free staging fallback + proxy origin guard (2026-12-28)
+
+Branch `render-staging-dec28` (draft PR #1712, base `staging`) carries the
+Render free-tier staging fallback used while Vercel serving is paused: one
+web service (`render.yaml` + `scripts/combined-start.mjs`) runs the API
+internally on :4000 and Next on `$PORT`, staging Supabase only, production
+untouched. Behind Render's edge the web request URL is
+`https://localhost:<port>`, so the proxy mutation origin guard
+(`web/src/lib/proxy-origin.ts`) now trusts the configured public origin
+(`APP_BASE_URL` / `NEXT_PUBLIC_APP_URL`) and, only when `TRUST_PROXY` is
+enabled, the edge-forwarded host/proto; unknown or malformed origins still
+fail closed, and a present Origin stays authoritative over
+Sec-Fetch-Site/cookie proofs. The same trusted-origin rule covers the staff
+proxy, customer-portal proxy/redeem, Costbook composite import, and
+Team & Time route. This branch is staging fallback only — not merged to
+main, not production.
+
 ## Athena Q4 actuals learning — first slice on branch, dark, not enabled (2026-12-24)
 
 Branch `feat/athena-actuals-learning-phase1` (PR #1605) carries the Q4
