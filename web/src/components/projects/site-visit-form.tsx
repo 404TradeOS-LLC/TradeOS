@@ -1,8 +1,19 @@
 "use client";
 
-import { useActionState, useState } from "react";
+import { useActionState, useEffect, useRef, useState, type FormEvent } from "react";
+import { useRouter } from "next/navigation";
 import { CalendarClock, Camera, ClipboardPenLine } from "lucide-react";
-import { createSiteVisitAction, rescheduleSiteVisitAction, scheduleSiteVisitAction } from "@/app/actions/projects";
+import {
+  rescheduleSiteVisitAction,
+  saveSiteVisitAction,
+  scheduleSiteVisitAction,
+  uploadSiteVisitPhotoAction,
+} from "@/app/actions/projects";
+import {
+  MAX_SITE_VISIT_PHOTOS,
+  prepareSiteVisitPhoto,
+  validateSiteVisitPhotoSelection,
+} from "@/lib/site-visit-photo-upload";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { StickyTaskAction } from "@/components/shared/sticky-task-action";
 import { Input } from "@/components/ui/input";
@@ -126,6 +137,12 @@ export function RescheduleSiteVisitForm({
  * completed, or the latest captured visit when editing. Null starts a new
  * visit, guarded by a per-submission captureRequestKey so a retry after a
  * photo failure reuses the saved visit instead of duplicating it.
+ *
+ * Photo transport (audit Dec 27 night, finding 1): the visit saves first
+ * (notes only), then each photo is downscaled on the device and uploaded
+ * in its own bounded request — one combined request cannot fit the 4.25MB
+ * server-action body limit. A failed photo keeps the visit and the photos
+ * that landed; retrying re-uploads only the failures.
  */
 export function SiteVisitForm({
   projectId,
@@ -140,21 +157,122 @@ export function SiteVisitForm({
   scheduledVisit?: SiteVisit | null;
   editingVisit?: SiteVisit | null;
 }) {
-  const [state, formAction, isPending] = useActionState(createSiteVisitAction, undefined);
-  // One key per mounted form: stable across a photo-failure retry, fresh for
-  // the next genuinely new visit.
+  const router = useRouter();
   const [captureRequestKey] = useState(() =>
     typeof crypto !== "undefined" && "randomUUID" in crypto
       ? crypto.randomUUID()
       : `capture-${Date.now()}-${Math.random().toString(36).slice(2)}`
   );
   const visit = editingVisit ?? scheduledVisit;
-  // After a photo failure the action hands back the saved visit id; the
-  // retry PATCHes that same visit.
-  const visitId = state?.savedSiteVisitId ?? visit?.id ?? null;
+  // Set once the visit itself is saved; photo uploads and retries target it.
+  const [savedSiteVisitId, setSavedSiteVisitId] = useState<string | null>(null);
+  const visitId = savedSiteVisitId ?? visit?.id ?? null;
+  const [selectedPhotos, setSelectedPhotos] = useState<File[]>([]);
+  const [photoResults, setPhotoResults] = useState<
+    Array<{ fileName: string; status: "uploaded" | "failed"; error?: string }>
+  >([]);
+  const [error, setError] = useState<string | null>(null);
+  const [progress, setProgress] = useState<string | null>(null);
+  const [isPending, setIsPending] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const punchMaterialsDefault = editingVisit
     ? [...(editingVisit.detailsJson?.punchList ?? []), ...(editingVisit.detailsJson?.materialsNeeded ?? [])].join("\n")
     : "";
+
+  // Thumbnail previews for the selected photos; object URLs are revoked
+  // when the selection changes or the form unmounts.
+  const [previewUrls, setPreviewUrls] = useState<string[]>([]);
+  useEffect(() => {
+    const urls = selectedPhotos.map((file) =>
+      file.type.startsWith("image/") && file.type !== "image/heic" && file.type !== "image/heif"
+        ? URL.createObjectURL(file)
+        : "",
+    );
+    setPreviewUrls(urls);
+    return () => urls.forEach((url) => url && URL.revokeObjectURL(url));
+  }, [selectedPhotos]);
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (isPending) return;
+    const formData = new FormData(event.currentTarget);
+    const selectionErrors = validateSiteVisitPhotoSelection(selectedPhotos);
+    if (selectionErrors.length > 0) {
+      setError(selectionErrors.join(" "));
+      return;
+    }
+    setError(null);
+    setPhotoResults([]);
+    setIsPending(true);
+    try {
+      // 1) Save the visit (notes only — photos never ride this request).
+      setProgress("Saving visit…");
+      const saveData = new FormData();
+      saveData.set("projectId", projectId);
+      if (jobId) saveData.set("jobId", jobId);
+      if (visitId) saveData.set("visitId", visitId);
+      saveData.set("captureRequestKey", captureRequestKey);
+      saveData.set("notes", String(formData.get("notes") ?? ""));
+      saveData.set("punchMaterials", String(formData.get("punchMaterials") ?? ""));
+      const saved = await saveSiteVisitAction(undefined, saveData);
+      if (saved?.error || !saved?.savedSiteVisitId) {
+        setError(saved?.error ?? "Could not save the visit. Your notes and photos are still here — try again.");
+        return;
+      }
+      const targetVisitId = saved.savedSiteVisitId;
+      setSavedSiteVisitId(targetVisitId);
+
+      // 2) One downscaled photo per request, sequentially, result per photo.
+      const results: typeof photoResults = [];
+      const failedPhotos: File[] = [];
+      for (const [index, photo] of selectedPhotos.entries()) {
+        setProgress(`Uploading photo ${index + 1} of ${selectedPhotos.length}: ${photo.name}…`);
+        try {
+          const prepared = await prepareSiteVisitPhoto(photo);
+          const photoData = new FormData();
+          photoData.set("projectId", projectId);
+          photoData.set("siteVisitId", targetVisitId);
+          photoData.set("photo", prepared);
+          const result = await uploadSiteVisitPhotoAction(undefined, photoData);
+          if (result?.error || !result?.uploadedFileId) {
+            throw new Error(result?.error ?? "Upload failed.");
+          }
+          results.push({ fileName: photo.name, status: "uploaded" });
+        } catch (photoError) {
+          failedPhotos.push(photo);
+          results.push({
+            fileName: photo.name,
+            status: "failed",
+            error: photoError instanceof Error ? photoError.message : "Upload failed.",
+          });
+        }
+        setPhotoResults([...results]);
+      }
+
+      if (failedPhotos.length > 0) {
+        // Partial success: keep only the failures selected for retry. The
+        // visit and uploaded photos stay saved and linked.
+        setSelectedPhotos(failedPhotos);
+        if (fileInputRef.current) fileInputRef.current.value = "";
+        const uploadedCount = results.length - failedPhotos.length;
+        setError(
+          `Visit saved${uploadedCount > 0 ? ` and ${uploadedCount} photo${uploadedCount === 1 ? "" : "s"} uploaded` : ""}. ` +
+            `${failedPhotos.length} photo${failedPhotos.length === 1 ? "" : "s"} didn’t upload (listed below). ` +
+            `Tap ${editingVisit ? "Save visit changes" : "Finish Visit"} again to retry only ${failedPhotos.length === 1 ? "that photo" : "those photos"} — it won’t create a duplicate visit or re-upload the saved photos.`,
+        );
+        return;
+      }
+
+      // 3) Everything landed: back to intake, preserving the Job context.
+      router.push(jobId ? `/projects/${projectId}/intake?job=${encodeURIComponent(jobId)}` : `/projects/${projectId}/intake`);
+      router.refresh();
+    } catch {
+      setError("Something went wrong saving the visit. Your notes and photos are still here — try again.");
+    } finally {
+      setProgress(null);
+      setIsPending(false);
+    }
+  }
 
   return (
     <Card id="capture" className="scroll-mt-24 border-border/70 bg-card/95">
@@ -175,7 +293,7 @@ export function SiteVisitForm({
       </CardHeader>
 
       <CardContent className="pt-5">
-        <form action={formAction} className="flex flex-col gap-5">
+        <form onSubmit={handleSubmit} className="flex flex-col gap-5">
           <input type="hidden" name="projectId" value={projectId} />
           {jobId ? <input type="hidden" name="jobId" value={jobId} /> : null}
           {visitId ? <input type="hidden" name="visitId" value={visitId} /> : null}
@@ -195,10 +313,72 @@ export function SiteVisitForm({
               <Camera className="size-4 text-muted-foreground" aria-hidden="true" />
               <Label htmlFor="photos" className="font-medium">Photos</Label>
             </div>
-            <Input id="photos" name="photos" type="file" accept="image/*" capture="environment" multiple className="mt-3" />
+            <Input
+              ref={fileInputRef}
+              id="photos"
+              name="photos"
+              type="file"
+              accept="image/*"
+              capture="environment"
+              multiple
+              className="mt-3"
+              onChange={(event) => {
+                const picked = Array.from(event.target.files ?? []).filter((file) => file.size > 0);
+                setSelectedPhotos((current) => [...current, ...picked]);
+                setPhotoResults([]);
+                setError(null);
+                event.target.value = "";
+              }}
+            />
             <p className="mt-2 text-xs text-muted-foreground">
-              Up to 4 photos, 6MB each. They link to this visit.
+              Up to {MAX_SITE_VISIT_PHOTOS} photos per save. Large photos are resized on your phone
+              before upload (longest side 1600px, each upload 4MB or smaller) and sent one at a
+              time, so a full camera batch works on jobsite signal. They link to this visit.
             </p>
+            {selectedPhotos.length > 0 ? (
+              <ul className="mt-3 grid gap-2">
+                {selectedPhotos.map((photo, index) => (
+                  <li key={`${photo.name}-${photo.size}-${index}`} className="flex items-center gap-3 text-sm">
+                    {previewUrls[index] ? (
+                      // eslint-disable-next-line @next/next/no-img-element -- local object-URL preview
+                      <img src={previewUrls[index]} alt="" className="size-11 shrink-0 rounded-md object-cover" />
+                    ) : (
+                      <span className="flex size-11 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
+                        <Camera className="size-4" aria-hidden="true" />
+                      </span>
+                    )}
+                    <span className="min-w-0 flex-1 truncate">
+                      {photo.name}
+                      <span className="text-muted-foreground"> ({(photo.size / (1024 * 1024)).toFixed(1)}MB)</span>
+                    </span>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      disabled={isPending}
+                      className="min-h-11 shrink-0"
+                      aria-label={`Remove ${photo.name}`}
+                      onClick={() => setSelectedPhotos((current) => current.filter((_, i) => i !== index))}
+                    >
+                      Remove
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+            {photoResults.length > 0 ? (
+              <ul className="mt-3 grid gap-1 text-sm" aria-live="polite">
+                {photoResults.map((result, index) => (
+                  <li
+                    key={`${result.fileName}-${index}`}
+                    className={result.status === "uploaded" ? "text-foreground" : "text-destructive"}
+                  >
+                    {result.status === "uploaded"
+                      ? `Uploaded: ${result.fileName}`
+                      : `Failed: ${result.fileName}${result.error ? ` — ${result.error}` : ""}`}
+                  </li>
+                ))}
+              </ul>
+            ) : null}
           </div>
 
           <div className="flex flex-col gap-2">
@@ -223,10 +403,11 @@ export function SiteVisitForm({
             />
           </div>
 
-          {state?.error ? <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">{state.error}</p> : null}
+          {progress ? <p role="status" className="rounded-lg border border-primary/25 bg-primary/5 px-3 py-2 text-sm text-foreground">{progress}</p> : null}
+          {error ? <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">{error}</p> : null}
 
           <StickyTaskAction
-            label={isPending ? "Saving visit…" : editingVisit ? "Save visit changes" : "Finish Visit"}
+            label={isPending ? (progress ?? "Saving visit…") : editingVisit ? "Save visit changes" : "Finish Visit"}
             type="submit"
             disabled={isPending}
             className="-mx-1 px-1 md:mx-0 md:px-0"

@@ -132,7 +132,19 @@ photos" panel. Not merged, not deployed, nothing enabled: Billy's pixel
 pass and, at serving restore, #1631 landing (or retarget/rebase) plus
 staging signed-in proof (capture → linked photos → Finish Visit → Build
 estimate; technician read-only view; prep notes preserved) remain the
-gates.
+gates. Stacked on #1670, branch `audit/site-visit-photo-dec27` fixes the
+whole-app audit's P0 photo arithmetic (Dec 27 night, finding 1): the old
+single request promised 4 photos × 6MB into the 4.25MB server-action body
+limit, so normal iPhone batches were rejected before validation. The visit
+now saves first (notes only, `saveSiteVisitAction`), then each photo is
+downscaled/re-encoded on the device (longest side 1600px JPEG, HEIC
+converted where the browser can decode it) and uploaded one bounded
+request at a time (`uploadSiteVisitPhotoAction`, ≤4MB after resizing, up
+to 12 photos per save, preview + remove, per-photo results, partial
+success kept, retry uploads only the failures). The photo action proves
+project visibility, `crm.write`, and visit ownership before the privileged
+Storage upload. Draft `status:do-not-merge` only — not merged, not
+deployed; staging proof with real camera photos remains owed at restore.
 
 ## Athena Q4 actuals learning — first slice on branch, dark, not enabled (2026-12-24)
 

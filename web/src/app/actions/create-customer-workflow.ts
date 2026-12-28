@@ -17,8 +17,8 @@ export type CreateCustomerResult = {
   // invoice-payment-reconciliation.ts) so the form can tell an unconfirmed
   // outcome apart from a confirmed failure.
   unconfirmed?: boolean;
-  // Shared form-action state: createSiteVisitAction sets this when the visit
-  // saved but its photo upload failed, so the retry PATCHes the same visit
+  // Shared form-action state: saveSiteVisitAction sets this once the visit
+  // is saved, so per-photo uploads (and any retry) target the same visit
   // instead of creating a duplicate.
   savedSiteVisitId?: string;
 } | undefined;
