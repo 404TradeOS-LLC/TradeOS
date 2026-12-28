@@ -670,7 +670,11 @@ describe("CloseoutService contract-less small jobs (audit finding 4)", () => {
   });
 
   it("handoff with an acknowledged unpaid balance advances the project and records the override", async () => {
+    // Two attempts: the unacknowledged one reads ready and 409s, the
+    // acknowledged one reads ready again, then the post-write re-read
+    // sees handed_off.
     mockPrisma.projectCloseout.findFirst
+      .mockResolvedValueOnce(closeoutRow({ status: "ready" }))
       .mockResolvedValueOnce(closeoutRow({ status: "ready" }))
       .mockResolvedValue(closeoutRow({ status: "handed_off", handedOffAt: now, handedOffById: "user-1" }));
     checklistMocks({
