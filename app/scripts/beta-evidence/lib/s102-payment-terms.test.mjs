@@ -111,8 +111,10 @@ test("exact BillingPlanDTO passes; inconsistent plan fails", () => {
   paid.milestones[0].balanceCents = 177627 - 88813;
   paid.milestones[0].invoiceId = "55555555-5555-4555-8555-555555555555";
   paid.paidCents = 88813;
+  paid.billedCents = 177627;
   paid.depositDue = false;
   assert.deepEqual(assessPlan(paid), []);
+  assert.ok(assessPlan({ ...paid, billedCents: 0 }).length > 0);
   const badBalance = structuredClone(paid);
   badBalance.milestones[0].balanceCents += 1;
   assert.ok(assessPlan(badBalance).length > 0);

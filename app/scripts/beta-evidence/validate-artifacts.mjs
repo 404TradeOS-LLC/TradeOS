@@ -1209,6 +1209,7 @@ const boundedScenarioGates = {
       "negativeSchedulesRefusedNoPartialWrite",
       "termsAuthoredCentExact",
       "proposalSentFrozenTerms",
+      "postSendEditPersistedLive",
       "editAfterSendPortalStillFrozen",
       "acceptanceFreezesBillingPlan",
       "depositDueVisibility",

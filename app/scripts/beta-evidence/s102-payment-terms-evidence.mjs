@@ -88,6 +88,9 @@ if (!uuidPattern.test(foreignOwnerOrgId) || foreignOwnerOrgId.toLowerCase() === 
   fail("BETA_FOREIGN_OWNER_ORG_ID must identify a distinct foreign fixture tenant before S102 capture.");
 }
 if (!allowMutations) fail("BETA_ALLOW_MUTATIONS=true is required for S102 payment-terms evidence.");
+if (process.env.BETA_USE_TEST_ORG !== "true") {
+  fail("BETA_USE_TEST_ORG=true is required: S102 mutations run only under the pinned synthetic TEST Org credential pair, never an arbitrary configured org.");
+}
 
 let parsedBaseUrl;
 try {
@@ -110,6 +113,7 @@ const checks = {
   negativeSchedulesRefusedNoPartialWrite: false,
   termsAuthoredCentExact: false,
   proposalSentFrozenTerms: false,
+  postSendEditPersistedLive: false,
   editAfterSendPortalStillFrozen: false,
   acceptanceFreezesBillingPlan: false,
   depositDueVisibility: false,
@@ -406,6 +410,14 @@ try {
   );
   const edited = await putTerms(ownerContext, scheduleV2);
   if (edited.status !== 200) throw new Error(`post-send live terms edit failed: HTTP ${edited.status}`);
+  const liveAfterEdit = await api(ownerContext, "GET", `/api/proxy/proposals/${proposalId}/payment-terms`);
+  check(
+    "postSendEditPersistedLive",
+    liveAfterEdit.status === 200 &&
+      liveAfterEdit.body?.paymentTermsNote === scheduleV2.paymentTermsNote &&
+      liveAfterEdit.body?.rows?.[0]?.percentBp === 3000,
+    `post-send edit did not persist live: HTTP ${liveAfterEdit.status}, note=${liveAfterEdit.body?.paymentTermsNote ?? "missing"}`,
+  );
 
   const portal = await openPortalSession(browser, ownerContext, customerId, contexts);
   const portalProposal = await api(portal.context, "GET", `/api/customer-portal/proposals/${proposalId}`);
@@ -414,7 +426,8 @@ try {
   check(
     "editAfterSendPortalStillFrozen",
     portalProposal.status === 200 && portalTermsProblems.length === 0 &&
-      fingerprintsEqual(scheduleFingerprint(portalProposal.body.paymentTerms.rows), scheduleFingerprint(frozenRows)),
+      fingerprintsEqual(scheduleFingerprint(portalProposal.body.paymentTerms.rows), scheduleFingerprint(frozenRows)) &&
+      portalProposal.body.paymentTerms.paymentTermsNote === scheduleV1.paymentTermsNote,
     `portal terms after live edit: HTTP ${portalProposal.status}, problems=${portalTermsProblems.join("; ")} — post-send edit leaked to the customer`,
   );
   check(
@@ -505,7 +518,10 @@ try {
         "Payment schedule",
         "Deposit due",
         labels.deposit,
-        `$${displayDollars(expected.depositCents).toLocaleString("en-US")}`,
+        // Whole dollars only: not a prefix of a cent-exact amount.
+        new RegExp(
+          `\\$${displayDollars(expected.depositCents).toLocaleString("en-US").replace(/,/g, ",")}(?!\\.\\d)`,
+        ),
       ],
       outDir,
       report,
@@ -548,8 +564,15 @@ try {
     baseUrl: parsedBaseUrl.origin,
     contractId,
   });
-  const pdfHasSchedule = [labels.deposit, labels.fixed, labels.final]
-    .every((label) => pdfProseIncludes(contractPdf.text, label));
+  const pdfAmount = (centsValue) =>
+    `$${(centsValue / 100).toLocaleString("en-US", { minimumFractionDigits: 2 })}`;
+  const pdfHasSchedule =
+    [labels.deposit, labels.fixed, labels.final].every((label) =>
+      pdfProseIncludes(contractPdf.text, label),
+    ) &&
+    [expected.depositCents, expected.fixedCents, expected.remainderCents].every((centsValue) =>
+      pdfProseIncludes(contractPdf.text, pdfAmount(centsValue)),
+    );
   report.contractPdf = { bytes: contractPdf.bytes, sha256: contractPdf.sha256, scheduleSectionRendered: pdfHasSchedule };
   if (pdfHasSchedule) {
     legs.contractPdfScheduleSection = true;
@@ -558,8 +581,11 @@ try {
   }
   check(
     "contractPdfScheduleOrGapRecorded",
-    pdfProseIncludes(contractPdf.text, projectName) && cents(snapshot?.contractAmount) === totalCents,
-    "contract PDF does not render the project truthfully",
+    pdfProseIncludes(contractPdf.text, projectName) &&
+      pdfProseIncludes(contractPdf.text, scope) &&
+      pdfProseIncludes(contractPdf.text, pdfAmount(totalCents)) &&
+      cents(snapshot?.contractAmount) === totalCents,
+    "contract PDF does not render project, scope, and amount truthfully",
   );
 
   // Milestone lifecycle: bill deposit -> invoiced; partial payment ->

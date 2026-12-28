@@ -2503,6 +2503,7 @@ test("S102 evidence is opt-in, staging-only, fixture-gated, and cannot pass with
     "negativeSchedulesRefusedNoPartialWrite",
     "termsAuthoredCentExact",
     "proposalSentFrozenTerms",
+    "postSendEditPersistedLive",
     "editAfterSendPortalStillFrozen",
     "acceptanceFreezesBillingPlan",
     "depositDueVisibility",

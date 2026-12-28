@@ -232,6 +232,12 @@ export function assessPlan(plan, { projectId = null, proposalId = null, totalCen
   if (sum !== plan.totalCents) problems.push(`milestones sum ${sum} != plan totalCents ${plan.totalCents}`);
   const paid = plan.milestones.reduce((acc, m) => acc + (isInt(m.paidCents) ? m.paidCents : 0), 0);
   if (plan.paidCents !== paid) problems.push(`plan paidCents ${plan.paidCents} != milestone paid sum ${paid}`);
+  const billed = plan.milestones
+    .filter((m) => m.invoiceId && m.status !== "void")
+    .reduce((acc, m) => acc + (isInt(m.amountCents) ? m.amountCents : 0), 0);
+  if (plan.billedCents !== billed) {
+    problems.push(`plan billedCents ${plan.billedCents} != invoice-linked milestone sum ${billed}`);
+  }
   const deposit = plan.milestones.find((m) => m.kind === "deposit");
   const expectDepositDue = Boolean(deposit) && deposit.status === "due" && deposit.invoiceId === null;
   if (plan.depositDue !== expectDepositDue) {
@@ -275,11 +281,11 @@ export const GAP_DETAILS = Object.freeze({
   "payment-splitting-not-built":
     "Splitting one recorded payment across multiple billing milestones has no endpoint on main (2e0b3f224): payments attach to a single milestone-linked invoice, so a partial payment moving one milestone to partially_paid was asserted instead and cross-milestone allocation was not exercised. If a split endpoint lands before dispatch, this scenario must be extended and the gap retired, not asserted around.",
   "fixed-date-cron-sweep-not-built":
-    "No cron stamps fixed-date milestones due on main (2e0b3f224): due state is derived at read time by date comparison (D4, visibility only, never auto-invoice), so the past-due fixed-date milestone reading as due in the plan and the due queue was asserted instead and no sweep was exercised. A dark fixed-date cron exists only in an unpushed local lane; if it lands and is enabled before dispatch, this scenario must be extended and the gap retired.",
+    "The fixed-date cron sweep exists in code but is dark (flag-gated, not enabled for this run): due state is also derived at read time by date comparison (D4, visibility only, never auto-invoice). The past-due fixed-date milestone reading as due in the plan was asserted, and due-queue presence was asserted only when the bounded queue was provably untruncated; no cron sweep was exercised. If the sweep is enabled before dispatch, this scenario must be extended and the gap retired.",
   "contract-pdf-schedule-section-not-rendered":
     "The contract snapshotJson carries the accepted schedule exact (paymentMilestones + billingPlanId, asserted over HTTP), but the contract PDF renderer on main (2e0b3f224) does not draw a payment-schedule section, so schedule-in-PDF was not exercised; the downloaded PDF was asserted for project/scope/amount truth only. If the PDF schedule section lands before dispatch, this leg is probed live and the gap retires itself.",
   "direct-rls-probe-not-available":
-    "The beta-evidence runner holds no database credential, so no direct SQL probe of forced RLS on proposal_payment_terms / billing_plans / billing_milestones was exercised; tenant isolation was asserted over HTTP (foreign owner read/write denial, portal own-org only). Forced-RLS behavior on these tables is proven at the same SHA by app/tests/rls.integration.ts (S102 tenant-isolation case).",
+    "The beta-evidence runner holds no database credential, so no direct SQL probe of forced RLS on proposal_payment_terms / billing_plans / billing_milestones was exercised; tenant isolation was asserted over HTTP (foreign owner read/write denial, portal own-org only). Forced-RLS behavior on these tables is covered by the S102 tenant-isolation case in app/tests/rls.integration.ts, but this scenario neither runs it nor correlates its result to the staging SHA, so no same-SHA RLS proof is claimed.",
 });
 
 export function gapRecord(code) {
