@@ -29,6 +29,9 @@ export function assessPriceFreshness(
     provenanceStatus?: string;
     source?: string;
     unitOfMeasure?: string;
+    materialId?: string | null;
+    equipmentId?: string | null;
+    subcontractorId?: string | null;
   },
   now: Date = new Date(),
 ): PriceFreshness {
@@ -44,8 +47,15 @@ export function assessPriceFreshness(
     return { status: "unverified", priceAsOf, ageDays: ageDays !== null && ageDays >= 0 ? ageDays : null, labels: [UNVERIFIED_LABEL] };
   }
 
+  // Labor's 12-month window applies only to a pure labor row: a mixed
+  // item selling by the hour still carries material/equipment pricing
+  // on the 90-day clock, and the single oldest-component date must not
+  // borrow labor's longer window.
+  const hasNonLaborComponent = Boolean(row.materialId || row.equipmentId || row.subcontractorId);
   const thresholdDays =
-    priceKindForUnit(row.unitOfMeasure) === "labor" ? LABOR_RATE_STALENESS_DAYS : MATERIAL_PRICE_CURRENT_DAYS;
+    priceKindForUnit(row.unitOfMeasure) === "labor" && !hasNonLaborComponent
+      ? LABOR_RATE_STALENESS_DAYS
+      : MATERIAL_PRICE_CURRENT_DAYS;
   if (ageDays > thresholdDays) {
     return { status: "stale", priceAsOf, ageDays, labels: [STALE_LABEL, UNVERIFIED_LABEL] };
   }

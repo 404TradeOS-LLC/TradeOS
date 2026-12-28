@@ -74,7 +74,8 @@ export interface CostItemDTO {
   referenceUnitCost?: number | null;
   /**
    * ISO date the pricing behind this row was last observed/updated, when
-   * known (org rows: oldest priced-component date; reference rows: corpus
+   * known (org rows: material lastPriceUpdate when material is the sole
+   * priced component; reference rows: corpus
    * sourceDate). Null/absent means no recorded price date — consumers
    * (Athena D1/D2) must label it unverified, never fresh.
    */
@@ -82,6 +83,8 @@ export interface CostItemDTO {
 }
 
 export interface UnitCostBreakdown {
+  /** Price date from the same snapshot as the breakdown; null = undated (label unverified). */
+  priceAsOf?: string | null;
   laborCostPerUnit: number;
   materialCostPerUnit: number;
   equipmentCostPerUnit: number;

@@ -94,11 +94,12 @@ const athenaSpendQueryRaw = jest.fn(async (sql: { sql?: string; values: unknown[
     return [{ reservation_id: id }];
   }
   if (sql.sql?.includes("athena_settle_spend_reservation")) {
-    const [id, status, failureCode, providerVersion, inputTokens, outputTokens, estimatedUsd, latencyMs, , completedAt] =
-      sql.values as [string, string, string | null, string | null, number | null, number | null, number | null, number, string | null, Date];
+    const [id, status, model, failureCode, providerVersion, inputTokens, outputTokens, estimatedUsd, latencyMs, , completedAt] =
+      sql.values as [string, string, string | null, string | null, string | null, number | null, number | null, number | null, number, string | null, Date];
     const row = generationRows.find((r) => r.id === id && r.status === "reserved");
     if (!row) return [{ settled: false }];
     row.status = status;
+    if (model) row.model = model;
     row.failureCode = failureCode ?? undefined;
     row.providerVersion = providerVersion ?? undefined;
     row.inputTokens = inputTokens ?? undefined;

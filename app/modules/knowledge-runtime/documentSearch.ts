@@ -293,10 +293,25 @@ export function isSupersededPlumbingPassage(
 ): boolean {
   if (!row.title || !/^675 IAC 16-1\.4-/.test(row.title)) return false;
   const effective = isoDatePart(row.effectiveFrom);
-  return effective === null || effective < PLUMBING_LSA_26_128_EFFECTIVE_FROM;
+  return effective !== null && effective < PLUMBING_LSA_26_128_EFFECTIVE_FROM;
+}
+
+/** Plumbing row whose effective interval is unknown: unverified, not stale. */
+export function isUndatedPlumbingPassage(
+  row: { title?: string | null; effectiveFrom?: string | null },
+): boolean {
+  return Boolean(row.title && /^675 IAC 16-1\.4-/.test(row.title) && isoDatePart(row.effectiveFrom) === null);
 }
 
 export function freshnessForPassage(row: DocumentPassageRow, now: Date): DocumentFreshness {
+  if (row.publicationState !== "superseded" && isUndatedPlumbingPassage(row)) {
+    return {
+      status: "unverified",
+      label: SUPERSEDED_PLUMBING_LABEL,
+      lastVerified: isoDatePart(row.sourceCheckedAt),
+      supersededByRevisionId: row.supersededByRevisionId,
+    };
+  }
   if (row.publicationState !== "superseded" && isSupersededPlumbingPassage(row)) {
     return {
       status: "stale",

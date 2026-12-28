@@ -148,6 +148,7 @@ export async function reserveDailySpend(input: AthenaSpendReservationInput): Pro
 export interface AthenaSpendSettlementInput {
   reservationId: string;
   status: "succeeded" | "failed" | "cancelled";
+  model?: string;
   failureCode?: string;
   providerVersion?: string;
   inputTokens?: number;
@@ -168,7 +169,7 @@ export async function settleSpendReservation(input: AthenaSpendSettlementInput):
   return runInDatabaseTransaction(basePrisma, async () => {
     const rows = await prisma.$queryRaw<{ settled: boolean }[]>(
       Prisma.sql`select public.athena_settle_spend_reservation(
-        ${input.reservationId}::uuid, ${input.status}, ${input.failureCode ?? null},
+        ${input.reservationId}::uuid, ${input.status}, ${input.model ?? null}, ${input.failureCode ?? null},
         ${input.providerVersion ?? null}, ${input.inputTokens ?? null}, ${input.outputTokens ?? null},
         ${input.estimatedUsd ?? null}, ${input.latencyMs},
         ${input.provenance ? JSON.stringify(input.provenance) : null}::jsonb, ${input.completedAt}

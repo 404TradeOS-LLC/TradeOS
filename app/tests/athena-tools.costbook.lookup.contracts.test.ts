@@ -71,6 +71,8 @@ describe("athena-tools costbook: lookup", () => {
     expect(result.success).toBe(true);
     // Undated org rows label unverified (D2) — never presented bare.
     expect(result.data?.freshnessSummary).toEqual({ current: 0, stale: 0, unverified: 2 });
+    expect(result.data?.costItems.map((i) => i.id)).toEqual([makeCostItem().id]);
+    expect(result.data?.assemblies.map((a) => a.id)).toEqual([makeAssembly().id]);
     expect(result.data?.costItems[0].priceFreshness).toMatchObject({ status: "unverified", labels: ["unverified — reference data, confirm before quoting"] });
     expect(result.warnings.map((w) => w.code)).toEqual(["athena_costbook_lookup_unverified_prices"]);
     expect(deps.costDatabase.search).toHaveBeenCalledWith("framing", "org-1");

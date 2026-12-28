@@ -134,6 +134,7 @@ $function$;
 CREATE OR REPLACE FUNCTION public.athena_settle_spend_reservation(
   p_reservation_id uuid,
   p_status text,
+  p_model text,
   p_failure_code text,
   p_provider_version text,
   p_input_tokens integer,
@@ -163,6 +164,7 @@ BEGIN
 
   UPDATE public.athena_generation_runs
   SET status = p_status,
+      model = COALESCE(p_model, model),
       failure_code = p_failure_code,
       provider_version = COALESCE(p_provider_version, provider_version),
       input_tokens = p_input_tokens,

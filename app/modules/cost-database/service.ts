@@ -51,7 +51,11 @@ export class CostDatabaseService {
 
   async listSubcategoryCostItems(subcategoryId: string, orgId: string): Promise<CostItemDTO[]> {
     await this.assertSubcategoryBelongsToOrganization(orgId, subcategoryId);
-    const rows = await prisma.costItem.findMany({ where: { subcategoryId, orgId }, orderBy: { code: "asc" } });
+    const rows = await prisma.costItem.findMany({
+      where: { subcategoryId, orgId },
+      orderBy: { code: "asc" },
+      include: { material: { select: { lastPriceUpdate: true } } },
+    });
     return rows.map(toDTO);
   }
 
@@ -310,6 +314,12 @@ export class CostDatabaseService {
     }
 
     return {
+      // Same snapshot as the cost above: price date only when the sole
+      // priced component is a dated material (see toDTO).
+      priceAsOf:
+        item.materialId && !item.laborRateId && !item.equipmentId && !item.subcontractorId
+          ? (item.material?.lastPriceUpdate?.toISOString().slice(0, 10) ?? null)
+          : null,
       laborCostPerUnit: round2(laborCostPerUnit),
       materialCostPerUnit: round2(materialCostPerUnit),
       equipmentCostPerUnit: round2(equipmentCostPerUnit),
@@ -396,16 +406,14 @@ function toDTO(row: {
   equipment?: { updatedAt: Date } | null;
   subcontractor?: { updatedAt: Date } | null;
 }): CostItemDTO {
-  // Oldest priced-component date; a priced component with no recorded
-  // date (material never price-updated) makes the whole row undated.
-  const componentDates: Array<Date | null> = [];
-  if (row.materialId) componentDates.push(row.material?.lastPriceUpdate ?? null);
-  if (row.laborRateId) componentDates.push(row.laborRate?.updatedAt ?? null);
-  if (row.equipmentId) componentDates.push(row.equipment?.updatedAt ?? null);
-  if (row.subcontractorId) componentDates.push(row.subcontractor?.updatedAt ?? null);
+  // Only Material.lastPriceUpdate is a price date. Labor/equipment/
+  // subcontractor updatedAt moves on any row edit (name-only PATCH
+  // included), so deriving freshness from it would label stale rates
+  // fresh. A row priced by anything beyond a dated material is
+  // therefore undated here and labels unverified downstream.
   const priceAsOf =
-    componentDates.length > 0 && componentDates.every((d) => d !== null)
-      ? new Date(Math.min(...componentDates.map((d) => (d as Date).getTime()))).toISOString().slice(0, 10)
+    row.materialId && !row.laborRateId && !row.equipmentId && !row.subcontractorId
+      ? (row.material?.lastPriceUpdate?.toISOString().slice(0, 10) ?? null)
       : null;
   return {
     id: row.id,

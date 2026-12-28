@@ -44,7 +44,7 @@ import { AthenaProviderAdapter, GEMINI_DEFAULT_MODEL, GoogleGeminiAthenaProvider
 import { attachClaimsToContextUsed, buildClaims, buildRegistryFactClaimsFromToolData, extractUserSuppliedFacts } from "./claims";
 import { COSTBOOK_CODE_REFERENCES_TOOL_ID } from "../athena-tools/costbook/codeReferences.tool";
 import { assertValidAthenaClaim } from "./resultValidation";
-import { getMonthlySpendStatus, reserveDailySpend, settleSpendReservation } from "./spendCap";
+import { ATHENA_SPEND_RESERVATION_USD, getMonthlySpendStatus, reserveDailySpend, settleSpendReservation } from "./spendCap";
 import { resolveAthenaConfiguration, type AthenaMonthlySpendConfiguration } from "./configuration";
 import { assertValidTelemetryRecord, buildTelemetryRecord } from "./telemetry";
 import { summarizeDraftEvidence, verifyDraftClaims } from "./truthprotocol";
@@ -1174,6 +1174,7 @@ export class AthenaKernelService {
         const settled = await settleSpendReservation({
           reservationId: spendReservationId,
           status: generation.status,
+          model: generation.model,
           failureCode: generation.failureCode,
           providerVersion: generation.providerVersion,
           inputTokens: generation.inputTokens,
@@ -1252,6 +1253,7 @@ export class AthenaKernelService {
       }
 
       const monthly = input.monthlySpend;
+      try {
       if (monthly.state !== "unconfigured") {
         // Re-read the clock here: the daily lookup above awaits a DB read,
         // so a UTC month boundary crossed during it must not apply the
@@ -1273,6 +1275,13 @@ export class AthenaKernelService {
         ) {
           monthlyStatus = await getMonthlySpendStatus({ orgId: input.orgId, capUsd: monthly.capUsd, now: afterMonthlyLookup });
         }
+        // Exclude this request's own $0.01 reservation from monthly
+        // admission: it is an estimate, not settled spend, and must not
+        // trip the monthly cap by itself.
+        if (monthlyStatus !== null && monthly.state === "configured") {
+          const settledUsd = Math.max(0, Math.round((monthlyStatus.spentUsd - ATHENA_SPEND_RESERVATION_USD) * 1e6) / 1e6);
+          monthlyStatus = { ...monthlyStatus, spentUsd: settledUsd, reached: settledUsd >= monthly.capUsd };
+        }
         if (monthlyStatus === null || monthlyStatus.reached) {
           await releaseSpendReservation();
           const message = monthly.state === "invalid"
@@ -1290,6 +1299,10 @@ export class AthenaKernelService {
           if (input.signal.aborted) throw new AthenaAbortedError(input.getCancellationReason() ?? "shutdown");
           return { summary: message, message: null, warnings: [{ code, message }] };
         }
+      }
+      } catch (monthlyError) {
+        await releaseSpendReservation();
+        throw monthlyError;
       }
     }
 
@@ -1370,7 +1383,7 @@ export class AthenaKernelService {
         try {
           await persistGenerationWithinDeadline(
             () =>
-              input.persistGeneration({
+              persistGeneration({
                 provider: "google",
                 model: error.model ?? GEMINI_DEFAULT_MODEL,
                 status: "failed",

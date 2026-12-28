@@ -40,7 +40,7 @@ export interface CostbookRecommendPriceData {
 }
 
 export interface CostbookRecommendPriceToolDeps {
-  costDatabase: Pick<CostDatabaseService, "getUnitCost" | "getById">;
+  costDatabase: Pick<CostDatabaseService, "getUnitCost">;
 }
 
 export function createCostbookRecommendPriceTool(deps: CostbookRecommendPriceToolDeps): AthenaToolDefinition<CostbookRecommendPriceInput, CostbookRecommendPriceData> {
@@ -60,7 +60,7 @@ export function createCostbookRecommendPriceTool(deps: CostbookRecommendPriceToo
       const telemetry = { traceId: execution.traceId, executionId: execution.executionId };
 
       const costBreakdown = await deps.costDatabase.getUnitCost(input.costItemId, input.quantity, input.regionId, execution.orgId);
-      const priceFreshness = assessPriceFreshness(await deps.costDatabase.getById(input.costItemId, execution.orgId));
+      const priceFreshness = assessPriceFreshness({ priceAsOf: costBreakdown.priceAsOf ?? null });
 
       let recommendedPricePerUnit: number;
       try {
