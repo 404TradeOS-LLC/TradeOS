@@ -110,7 +110,8 @@ describe("Proposal PDF Copperline sections (F9)", () => {
     expect(text).toContain("1 job");
     expect(text).toContain("$7,105.07");
     expect(text).toContain("SUBTOTAL");
-    expect(text).toContain("$6,500.00");
+    // Subtotal foots to displayed lines (7105.07), not stale subtotalCost.
+    expect(text).not.toContain("$6,500.00");
     expect(text).toContain("TAX");
     expect(text).toContain("$605.07");
     expect(text).toContain("TOTAL");
@@ -172,7 +173,7 @@ describe("Proposal PDF Copperline sections (F9)", () => {
     expect(text).toContain("Project Photos");
     expect(pdf.toString("latin1")).toContain("/Subtype /Image");
     expect(text).toContain("SUBTOTAL");
-    expect(text).toContain("$6,255.07");
+    expect(text).not.toContain("$6,255.07");
     // Regression: the heading must sit at the left margin (48 pt), not
     // at the Line Item Table's AMOUNT column — PDFKit's text() with no
     // x inherits doc.x, and the table leaves it mid-page.

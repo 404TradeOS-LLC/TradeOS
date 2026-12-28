@@ -435,3 +435,5 @@ exactly when a final price is set, and send/acceptance refuse until priced. Org 
 proposals for review, never auto-applied unseen. No payment collection in
 S102 (S103, hard-gated). Staging/production migration apply and live
 evidence follow merge; production migration approval is Billy's click.
+
+Draft note (2026-12-27, Copperline pixel-pass defects, stacked on #1669, status:do-not-merge): proposal/contract PDFs omit placeholder terms/payment-schedule sections when unsupplied, proposal subtotal foots to displayed lines, D2 label prints once, invoice PDFs drop raw UUID with Progress/Final titles. Not merged/deployed/enabled.

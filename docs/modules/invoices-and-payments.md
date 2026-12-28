@@ -355,3 +355,5 @@ org-wide (deposit first) for invoices-queue/Today visibility, and invoice
 queue items carry milestone kind/label so a billed deposit stays called
 out. Listing/billing never auto-sends or collects. No collection/self-pay
 in S102 (S103, hard-gated).
+
+Draft note (2026-12-27, Copperline pixel-pass defects, stacked on #1669, status:do-not-merge): proposal/contract PDFs omit placeholder terms/payment-schedule sections when unsupplied, proposal subtotal foots to displayed lines, D2 label prints once, invoice PDFs drop raw UUID with Progress/Final titles. Not merged/deployed/enabled.

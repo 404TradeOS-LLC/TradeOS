@@ -141,3 +141,5 @@ Malformed-ID handling (2026-12-14, UUID-gate sweep following #1427): UUID path p
 PDFKit is loaded lazily via `app/modules/documents/pdfkit-loader.ts` (cached dynamic import) at render time, not at module import, so a broken pdfkit/fontkit upgrade fails only PDF endpoints instead of API cold start (#1440 follow-up; pdfkit pinned 0.20.2, Dependabot ignores `>0.20.2`).
 
 S102 (prep, local only, 2026-12-21): contract creation references the frozen billing plan (`billingPlanId` + cent-exact milestone snapshot) instead of keeping a second schedule copy to drift; the legacy `paymentSchedule` snapshot field remains for continuity. Contract lifecycle, signing, and immutability rules are unchanged.
+
+Draft note (2026-12-27, Copperline pixel-pass defects, stacked on #1669, status:do-not-merge): proposal/contract PDFs omit placeholder terms/payment-schedule sections when unsupplied, proposal subtotal foots to displayed lines, D2 label prints once, invoice PDFs drop raw UUID with Progress/Final titles. Not merged/deployed/enabled.

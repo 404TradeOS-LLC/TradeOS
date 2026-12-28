@@ -176,3 +176,5 @@ Studio remains the single branding/document-settings source for the
 renderer. No model, migration, route, send path, or ledger effect is
 wired — those stay separately gated, so no customer-facing credit note
 can be issued from this draft.
+
+Draft note (2026-12-27, Copperline pixel-pass defects, stacked on #1669, status:do-not-merge): proposal/contract PDFs omit placeholder terms/payment-schedule sections when unsupplied, proposal subtotal foots to displayed lines, D2 label prints once, invoice PDFs drop raw UUID with Progress/Final titles. Not merged/deployed/enabled.
