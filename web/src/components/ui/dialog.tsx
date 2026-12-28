@@ -1,12 +1,14 @@
 "use client";
 
-// Code-first primitive (Dec 21, 2026): Figma library search returns zero
-// components for Sheet/Dialog/Toast/Tabs/Bottom Sheet (verified live
-// 2026-12-21, master xImUa9CYUjx3Cb3zTrkfnY), so there is no Figma source
-// to converge with. Built on @base-ui/react (already a dependency, same as
-// Button) and styled only with existing design tokens (graphite/copper,
-// --dur-*/--ease-* motion, 44px minimum targets) so it matches the
-// Figma-sampled surfaces. BottomSheet already exists separately.
+// Code-first primitive (Dec 21, 2026, when Figma library search returned
+// zero Sheet/Dialog/Toast/Tabs components), since reconciled Dec 27, 2026
+// against the Figma TARGET specs built Dec 25/26 and published Dec 26
+// (master xImUa9CYUjx3Cb3zTrkfnY; TARGET is not CANONICAL — canonization
+// remains Billy's call). Built on @base-ui/react (already a dependency,
+// same as Button) and styled only with existing design tokens
+// (graphite/copper, --dur-*/--ease-* motion, 44px minimum targets).
+// TARGET Type=Destructive is composition (outline Keep + destructive
+// Button + border-destructive/30 on DialogContent), not a variant prop.
 
 import { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
 import { X } from "lucide-react";

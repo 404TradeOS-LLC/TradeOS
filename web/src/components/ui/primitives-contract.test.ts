@@ -6,9 +6,9 @@ async function readSource(path: string) {
   return readFile(new URL(path, import.meta.url), "utf8");
 }
 
-// Dec 21, 2026: Figma library search returns zero Sheet/Dialog/Toast/Tabs/
-// Bottom Sheet components, so these are code-first primitives. The contract
-// is token fidelity + accessibility, not Figma-frame matching.
+// Code-first primitives (Dec 21, 2026), reconciled Dec 27, 2026 against
+// the Figma TARGET specs built Dec 25/26 and published Dec 26 (TARGET is
+// not CANONICAL). The contract is token fidelity + accessibility.
 for (const name of ["dialog", "sheet", "tabs", "toast"]) {
   test(`${name} primitive is token-styled with no hardcoded colors`, async () => {
     const source = await readSource(`./${name}.tsx`);
