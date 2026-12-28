@@ -13,6 +13,9 @@ services:
     autoDeploy: false
     buildCommand: npm --prefix app ci --include=dev && NODE_OPTIONS=--max-old-space-size=4096 npm --prefix app run build && npm --prefix web ci --include=dev && NODE_OPTIONS=--max-old-space-size=4096 npm --prefix web run build
     startCommand: node scripts/combined-start.mjs
+    # Web root; launcher waits for API /health before starting web and
+    # propagates either child's exit, so this cannot pass with a dead API.
+    # (The web->API proxy requires auth, so it cannot be the health path.)
     healthCheckPath: /
     envVars:
       - key: NODE_VERSION
@@ -45,6 +48,10 @@ services:
       - key: GEMINI_API_KEY
         sync: false
       - key: RESEND_API_KEY
+        sync: false
+      - key: EMAIL_OUTBOX_SEALING_KEY
+        sync: false # Without it invite/reset/portal email issuance fails closed
+      - key: EMAIL_FROM
         sync: false
       - key: CRON_SECRET
         sync: false
