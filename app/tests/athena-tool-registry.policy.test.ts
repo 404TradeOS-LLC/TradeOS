@@ -30,3 +30,20 @@ describe("evaluateAthenaToolPolicy", () => {
     expect(decision.evaluatedPermissions).not.toContain("dispatch.manage");
   });
 });
+
+describe("evaluateAthenaToolPolicy - confirmationPolicy wiring (audit finding 14, dark)", () => {
+  it.each(["contextual", "always"] as const)("armed default: %s low-risk tool allows with gating absent or off", (confirmationPolicy) => {
+    expect(evaluateAthenaToolPolicy("owner", { permissions: ["crm.read"], risk: "low", confirmationPolicy }).decision).toBe("allow");
+    expect(evaluateAthenaToolPolicy("owner", { permissions: ["crm.read"], risk: "low", confirmationPolicy }, { confirmationPolicyEnabled: false }).decision).toBe("allow");
+  });
+
+  it.each(["contextual", "always"] as const)("enabled: %s low-risk tool requires approval; 'never' allows", (confirmationPolicy) => {
+    expect(evaluateAthenaToolPolicy("owner", { permissions: ["crm.read"], risk: "low", confirmationPolicy }, { confirmationPolicyEnabled: true }).decision).toBe("approval_required");
+    expect(evaluateAthenaToolPolicy("owner", { permissions: ["crm.read"], risk: "low", confirmationPolicy: "never" }, { confirmationPolicyEnabled: true }).decision).toBe("allow");
+  });
+
+  it("enabled: missing declaration fails closed as approval_required; permission denial still wins", () => {
+    expect(evaluateAthenaToolPolicy("owner", { permissions: ["crm.read"], risk: "low" }, { confirmationPolicyEnabled: true }).decision).toBe("approval_required");
+    expect(evaluateAthenaToolPolicy("technician", { permissions: ["dispatch.manage"], risk: "low", confirmationPolicy: "always" }, { confirmationPolicyEnabled: true }).decision).toBe("deny");
+  });
+});
