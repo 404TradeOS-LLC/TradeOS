@@ -673,14 +673,27 @@ try {
     ["POST", `/api/proxy/billing-milestones/${fixedMilestone.id}/waive`, { reason: "S102 foreign probe" }],
   ]) {
     const probe = await api(foreignContext, method, route, data);
-    foreignProbes.push({ actor: "foreign-owner", route: `${method} ${route}`, status: probe.status });
+    // Org-filtered billing-plan reads return 200 with null/[] for a
+    // foreign project (isolation working, nothing leaked); every
+    // other probe must be a hard denial.
+    const emptyScoped =
+      method === "GET" &&
+      route.includes("/billing-plan") &&
+      probe.status === 200 &&
+      (probe.body === null || (Array.isArray(probe.body) && probe.body.length === 0));
+    foreignProbes.push({
+      actor: "foreign-owner",
+      route: `${method} ${route}`,
+      status: probe.status,
+      emptyScoped,
+    });
   }
   const foreignDue = await api(foreignContext, "GET", "/api/proxy/billing-milestones/due?limit=100");
   report.denialProbes.push(...foreignProbes);
   const runMilestoneIds = new Set(plan.milestones.map((m) => m.id));
   check(
     "foreignTenantDenied",
-    foreignProbes.every((probe) => denied(probe.status)) &&
+    foreignProbes.every((probe) => denied(probe.status) || probe.emptyScoped) &&
       foreignDue.status === 200 &&
       (Array.isArray(foreignDue.body) ? foreignDue.body : []).every((entry) => !runMilestoneIds.has(entry.id)),
     `foreign tenant denial failed: probes=${foreignProbes.map((p) => p.status).join(",")}, due HTTP ${foreignDue.status}`,
