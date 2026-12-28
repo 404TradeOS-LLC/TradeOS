@@ -80,8 +80,10 @@ test("CO, Closeout, and Photos forms are gated to backend permissions", () => {
   assert.match(workspace, /editable=\{hasPermission\(currentRole, "crm\.write"\)\}/);
   assert.ok(!workspace.includes("\n          editable\n"));
   // Closeout: crm.write forms, manager-only ready/handoff.
-  assert.match(workspace, /canWrite=\{hasPermission\(currentRole, "crm\.write"\)\}/);
-  assert.match(workspace, /canManage=\{\["owner", "admin", "dispatcher"\]\.includes\(currentRole\)\}/);
+  assert.match(workspace, /canWrite=\{canCrmWrite\}/);
+  assert.match(workspace, /const canCrmWrite = hasPermission\(currentRole, "crm\.write"\);/);
+  assert.match(workspace, /canManage=\{isManager\}/);
+  assert.match(workspace, /const isManager = \["owner", "admin", "dispatcher"\]\.includes\(currentRole\);/);
   assert.match(workspace, /closeout\.status === "ready" && canManage/);
   assert.match(workspace, /canWrite \? \(\s*<CloseoutStartForm/);
   assert.match(workspace, /\{canWrite \? <DeleteWarrantyForm/);

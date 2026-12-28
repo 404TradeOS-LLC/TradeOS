@@ -1,4 +1,5 @@
 import { deleteProjectFileAction } from "@/app/actions/projects";
+import { ConfirmSubmitButton } from "@/components/projects/confirm-submit-button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import type { ProjectFile } from "@/lib/api";
@@ -40,7 +41,7 @@ export async function ProjectPhotoPanel({
                 </a>
                 <div className="space-y-2 p-3">
                   <div className="font-medium text-foreground">{file.fileName}</div>
-                  <div className="text-sm text-muted-foreground">{describeFileSource(file.accessUrl, file.accessMode)}</div>
+                  <div className="text-sm text-muted-foreground">Uploaded {new Date(file.createdAt).toLocaleDateString()}</div>
                   <div className="flex flex-wrap gap-2">
                     <a
                       href={file.accessUrl}
@@ -60,12 +61,12 @@ export async function ProjectPhotoPanel({
                         <input type="hidden" name="projectId" value={projectId} />
                         <input type="hidden" name="fileId" value={file.id} />
                         <input type="hidden" name="storagePath" value={file.storagePath ?? ""} />
-                        <button
-                          type="submit"
+                        <ConfirmSubmitButton
+                          confirmMessage={`Delete photo "${file.fileName}"? This permanently removes it from the project and cannot be undone.`}
                           className="inline-flex rounded-md border border-destructive/30 px-3 py-1.5 text-sm text-destructive outline-none transition-colors hover:bg-destructive/10 focus-visible:ring-3 focus-visible:ring-ring/50"
                         >
-                              Delete photo
-                        </button>
+                          Delete photo
+                        </ConfirmSubmitButton>
                       </form>
                     )}
                   </div>
@@ -79,13 +80,3 @@ export async function ProjectPhotoPanel({
   );
 }
 
-function describeFileSource(url: string, accessMode: "public" | "private-proxy" | "legacy") {
-  try {
-    const hostname = new URL(url).hostname;
-    if (accessMode === "private-proxy") return "TradeOS • private authenticated access";
-    if (accessMode === "public") return `${hostname} • storage public URL`;
-    return `${hostname} • saved file URL`;
-  } catch {
-    return accessMode === "private-proxy" ? "Private authenticated access" : "Saved file URL";
-  }
-}
