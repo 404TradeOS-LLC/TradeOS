@@ -3242,3 +3242,5 @@ As of 2026-12-27, the following draft PRs were `status:do-not-merge` — not mer
 | #1660 | feat(abc): fail-closed production environment gate, sandbox default (#719) |
 | #1661 | feat(field): dark offline note outbox + clientMutationId dedupe, migration staged |
 | #1662 | feat(s103): dispute card/banner, Stripe link-out, portal-silent, gated re-request (dark, sandbox only) |
+
+Note (2026-12-28, S094 Today bootstrap aggregate, #1613): `GET /api/v1/today/bootstrap` is on `main` as prep — one authenticated request in one request-scoped RLS transaction returning every Today queue section with payloads verbatim from the individual endpoints and role gating mirroring `loadTodayData` (never wider than the raw endpoints). This is the conditional S094 pair with #1665; S094 remains not DONE — retained `s094` evidence at the exact promoted SHA is still owed, and no serving/promotion claim follows from this merge.
