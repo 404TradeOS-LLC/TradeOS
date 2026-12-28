@@ -30,6 +30,7 @@ export async function POST(request: Request): Promise<Response> {
       let chunk: ReadableStreamReadResult<Uint8Array>;
       try {
         chunk = await reader.read();
+      // eslint-disable-next-line tradeos/no-silent-action-error -- aborted report stream, nothing to log or recover
       } catch {
         break;
       }
