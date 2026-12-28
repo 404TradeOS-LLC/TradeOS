@@ -2,9 +2,9 @@ import { assertApprovedRcUrl } from "./rc-target.mjs";
 
 const UUID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 
-// Positive control for the S065 foreign project fixture: a deleted or
-// mistyped project UUID returns the same 403/404 as a real cross-tenant
-// project, so takeoff denial probes alone cannot prove tenant isolation.
+// Positive control for the S061/S062/S063/S065 foreign project fixture: a
+// deleted or mistyped project UUID returns the same 403/404 as a real
+// cross-tenant project, so denial probes alone cannot prove isolation.
 // Require the foreign owner session to load the exact project (200,
 // matching id) in a verified distinct tenant before any denial is
 // accepted, and re-verify existence after the smoke denial. Mirrors the
