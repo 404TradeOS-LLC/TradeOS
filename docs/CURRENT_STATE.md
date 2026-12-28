@@ -3204,3 +3204,22 @@ promotion; no production deletion is part of that proof.
 
 Note (2026-12-24, web-research Slices S-A + S-B, dark): S-A policy (`app/modules/athena-kernel/webResearchPolicy.ts`) plus S-B research tool — Gemini grounding client, citation validation against grounding metadata, publisher-domain tier post-filter, PII-redacted server-built queries, injection/price rejection, org-scoped forced-RLS finding store (`athena_web_research_findings`), and D4 ledger attribution — behind `ATHENA_WEB_RESEARCH_ENABLED` (default OFF) and per-org `allowWebResearch` opt-in (default OFF). The tool is not registered or routed; S-C UX and S-D eval/staging evidence remain, and nothing is enabled in production. See docs/athena/roadmap/athena-web-research-design.md.
 S102 deposit + payment-schedule terms: design approved by Billy 2026-12-21 (D1–D9), implemented in PR #1604 (relational terms, frozen billing plan at acceptance, milestone billing, org defaults, due visibility; no payment collection — S103 owns portal self-pay, livemode fence untouched). Acceptance freezes the terms package actually shown to the customer; milestone amounts are frozen against invoice edits/sends, net of succeeded refunds, and change-order adjustments reconcile with the Option A billing ledger. The additive migration `20261224120000_add_payment_terms_billing_milestones` applies after merge (manifest 116, alongside the two other 20261224120000 migrations); staging live-RLS/browser evidence and Billy's same-day production-migration click follow merge. S102 is not DONE until that evidence lands.
+
+## Observability / a11y / CI Node 24 — 2026-12-27 (draft, held)
+
+Audit lane 15/17 fixes, draft held PR only (no merge/deploy/spend): every
+workflow `node-version` pin is now 24, matching `engines: 24.x` and the new
+`.nvmrc` (42 pins were Node 20); verification scope detection moved to the
+unit-tested, fail-closed `scripts/ci-scope.mjs` (unclassified paths and
+diff failures run every suite; a new Root script tests job runs `pr:test`
+for `scripts/`/`forge-*` changes instead of both aggregates passing
+vacuously; aggregates fail on a missing scope verdict). `--input` diverges
+from Figma inputs-only to `#857a6a` (3.87:1 on background vs 1.33:1;
+`--border` unchanged), field-page links meet 44px, and an axe WCAG 2.1 AA
+component gate covers the real form primitives. SLO journey signals now
+aggregate in-process (bounded ring buffer, per-instance scope labeled in
+the `/ready` payload, throttled `slo.aggregation_warning` log, process-CPU
+proxy warning) — no external vendor or signup; a durable fleet aggregate
+still needs a founder-gated log-drain decision. Coverage thresholds remain
+un-set pending a measured baseline (an unmeasured threshold would be
+another vacuous gate).

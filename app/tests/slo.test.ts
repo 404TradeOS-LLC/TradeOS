@@ -9,6 +9,8 @@ import {
   evaluatePerformanceBudget,
   nearestRankPercentile,
   performanceBudgetSummary,
+  resetSloAggregationForTests,
+  sloAggregationSummary,
   sloRegistrySummary,
 } from "../backend/slo";
 import { requestLogger } from "../backend/middleware/productionHardening";
@@ -424,5 +426,67 @@ describe("S094 critical workflow performance budgets", () => {
         "thresholdAction",
       ]);
     }
+  });
+});
+
+describe("in-process SLO aggregation (2026-12-27 observability audit)", () => {
+  beforeEach(() => {
+    resetSloAggregationForTests();
+    jest.spyOn(console, "log").mockImplementation(() => undefined);
+    jest.spyOn(console, "warn").mockImplementation(() => undefined);
+  });
+  afterEach(() => jest.restoreAllMocks());
+
+  it("reports no_data with instance scope before any signal", () => {
+    const summary = sloAggregationSummary();
+    expect(summary.scope).toBe("instance");
+    expect(summary.status).toBe("no_data");
+    expect(summary.bufferedSignals).toBe(0);
+    expect(summary.journeys).toHaveLength(SLO_JOURNEYS.length);
+    expect(summary.cpu.warningThreshold).toBe(0.8);
+    expect(summary.cpu.cpuRatio).toBeGreaterThanOrEqual(0);
+  });
+
+  it("aggregates emitted signals into a per-journey verdict", () => {
+    for (let i = 0; i < 10; i++) {
+      emitJourneySignal({ method: "GET", path: "/api/v1/projects", statusCode: 200, durationMs: 50 });
+    }
+    emitJourneySignal({ method: "GET", path: "/api/v1/projects", statusCode: 500, durationMs: 50 });
+    const summary = sloAggregationSummary();
+    expect(summary.bufferedSignals).toBe(11);
+    const journey = summary.journeys.find((entry) => entry.journey === "today-and-projects");
+    expect(journey?.samples).toBe(11);
+    expect(journey?.serverErrors).toBe(1);
+    // 1/11 server errors against a 0.5% budget is exhausted, and the
+    // summary status is the worst journey status.
+    expect(journey?.status).toBe("exhausted");
+    expect(summary.status).toBe("exhausted");
+  });
+
+  it("logs a throttled aggregation warning when a journey burns budget", () => {
+    const warnSpy = console.warn as jest.Mock;
+    emitJourneySignal({ method: "GET", path: "/api/v1/customers", statusCode: 500, durationMs: 10 });
+    emitJourneySignal({ method: "GET", path: "/api/v1/customers", statusCode: 500, durationMs: 10 });
+    const warnings = warnSpy.mock.calls
+      .map((call) => JSON.parse(String(call[0])) as { message: string; journey?: string })
+      .filter((entry) => entry.message === "slo.aggregation_warning");
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]?.journey).toBe("customers");
+  });
+
+  it("bounds the buffer and leaks no raw path into the summary", () => {
+    for (let i = 0; i < 1_050; i++) {
+      emitJourneySignal({
+        method: "GET",
+        path: "/api/v1/projects/secret-project-id?token=secret",
+        statusCode: 200,
+        durationMs: 10,
+      });
+    }
+    const summary = sloAggregationSummary();
+    expect(summary.bufferedSignals).toBe(summary.bufferLimit);
+    const serialized = JSON.stringify(summary);
+    expect(serialized).not.toContain("secret-project-id");
+    expect(serialized).not.toContain("token");
   });
 });

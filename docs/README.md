@@ -668,3 +668,12 @@ and Supabase `session_id`-bound proof, org `mfa_policy` default
 `optional`. Enablement still requires staging migration + evidence,
 key placement, Billy-approved production migration, and Billy's own
 enrollment custody step.
+CI runtime note (2026-12-27, draft held): all workflow `node-version` pins
+are Node 24, matching `engines: 24.x` in root/app/web `package.json` and
+`.nvmrc`; `scripts/__tests__/ci-scope.test.mjs` guards the pin so CI cannot
+drift back to Node 20 silently. Verify-repository scope detection is the
+fail-closed `scripts/ci-scope.mjs`: unclassified paths, empty diffs, and
+diff failures run app + web + root script suites, `scripts/`/`forge-*`
+changes run the Root script tests (`pr:test`) job, and the aggregate
+required checks fail when scope detection produces no verdict instead of
+passing vacuously.

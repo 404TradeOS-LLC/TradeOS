@@ -146,7 +146,16 @@
   --info: #2d6ded;
   --info-foreground: #ffffff;
   --border: #dbd6cd;
-  --input: #dbd6cd;
+  /* Deliberate Figma divergence, inputs only (Forge recommendation,
+     2026-12-27 audit): --border stays the Figma #dbd6cd for decorative
+     separators, but a form control's boundary is a non-text UI component
+     needing WCAG 1.4.11's 3:1 against adjacent surfaces — #dbd6cd is
+     1.33:1 on --background and 1.42:1 on --card, so field inputs were
+     nearly invisible in sunlight. #857a6a is 3.87:1 background, 4.14:1
+     card, 3.63:1 muted, 3.43:1 accent (computed; pinned by
+     globals-tokens.test.ts). Only border-input consumers change:
+     Input, SelectField, Textarea, Checkbox, outline Button (dark). */
+  --input: #857a6a;
   /* Not var(--copper): the focus ring/border is a non-text UI component,
      needing WCAG 1.4.11's 3:1 against the surfaces it appears on - copper
      itself only reaches 1.7-1.93:1 against background/card/input here
@@ -206,7 +215,11 @@
   --info: #6d9bff;
   --info-foreground: #0d0a07;
   --border: oklch(1 0 0 / 12%);
-  --input: oklch(1 0 0 / 14%);
+  /* Inputs-only divergence as in light: white/14% composited over the
+     dark card is ~1.6:1, under WCAG 1.4.11's 3:1 for control boundaries.
+     Solid #8a7f72 is ~4.3:1 on card / ~4.7:1 on background, and the
+     dark:bg-input/30 tint it produces matches the old white/14% fill. */
+  --input: #8a7f72;
   /* Focus ring is copper here, unlike light's #5c3814: #b87333 clears
      WCAG 1.4.11's 3:1 against the dark surfaces (4.95:1 background,
      4.55:1 card, 3.35:1 input — recomputed). */
@@ -307,7 +320,7 @@
     --secondary: #f4f4f4;
     --secondary-foreground: #111111;
     --border: #dddddd;
-    --input: #dddddd;
+    --input: #857a6a;
   }
 
   header,
