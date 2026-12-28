@@ -139,11 +139,12 @@ describe("admin passes CRM gates", () => {
 
 describe("expenses role gate", () => {
   const createBody = { amountCents: 1000, category: "material", incurredOn: "2026-12-01" };
-  it.each(["owner", "admin", "dispatcher", "estimator", "technician"])("%s may create", async (role) => {
+  it.each(["owner", "admin", "dispatcher", "technician"])("%s may create", async (role) => {
     await expensesController.create(req(role, { body: createBody }), res());
     expect(expenseService.create).toHaveBeenCalled();
   });
-  it("viewer cannot create, update, attach receipt, or void", async () => {
+  it("estimator cannot create (jobs-RLS visibility), viewer cannot create/update/receipt/void", async () => {
+    await expect(expensesController.create(req("estimator", { body: createBody }), res())).rejects.toMatchObject({ statusCode: 403 });
     await expect(expensesController.create(req("viewer", { body: createBody }), res())).rejects.toMatchObject({ statusCode: 403 });
     await expect(expensesController.update(req("viewer", { body: { amountCents: 5 } }), res())).rejects.toMatchObject({ statusCode: 403 });
     await expect(expensesController.attachReceipt(req("viewer", {

@@ -11,10 +11,9 @@
 -- No technician DELETE policy: capture is create/complete, never removal.
 -- Legacy viewer gets nothing here (raw role check, no normalization).
 --
--- Expense estimator alignment: legacy estimator normalizes to dispatcher
--- in the app layer, but job_expenses insert/update listed dispatcher only,
--- so estimator expense writes failed at RLS. Align the role list; voiding
--- stays owner/admin at the app layer.
+-- Expenses need no policy change: viewer already denies at RLS, estimator
+-- expense writes fail closed on jobs-visibility, and voiding is narrowed
+-- to owner/admin at the app layer.
 
 create policy site_visits_technician_capture_insert_policy on public.site_visits
 for insert with check (
@@ -82,60 +81,5 @@ for insert with check (
       and a.user_id = (select public.current_app_user_id())
       and a.removed_at is null
       and a.declined_at is null
-  )
-);
-
-drop policy if exists job_expenses_insert_policy on public.job_expenses;
-create policy job_expenses_insert_policy on public.job_expenses
-for insert with check (
-  org_id = (select public.current_app_org_id())
-  and exists (
-    select 1 from public.jobs j
-    where j.id = job_expenses.job_id
-      and j.org_id = (select public.current_app_org_id())
-      and (
-        (select public.current_app_role()) in ('owner', 'admin', 'dispatcher', 'estimator')
-        or exists (
-          select 1 from public.job_assignments a
-          where a.job_id = j.id
-            and a.user_id = (select public.current_app_user_id())
-            and a.removed_at is null
-        )
-      )
-  )
-);
-
-drop policy if exists job_expenses_update_policy on public.job_expenses;
-create policy job_expenses_update_policy on public.job_expenses
-for update using (
-  exists (
-    select 1 from public.jobs j
-    where j.id = job_expenses.job_id
-      and j.org_id = (select public.current_app_org_id())
-      and (
-        (select public.current_app_role()) in ('owner', 'admin', 'dispatcher', 'estimator')
-        or exists (
-          select 1 from public.job_assignments a
-          where a.job_id = j.id
-            and a.user_id = (select public.current_app_user_id())
-            and a.removed_at is null
-        )
-      )
-  )
-) with check (
-  org_id = (select public.current_app_org_id())
-  and exists (
-    select 1 from public.jobs j
-    where j.id = job_expenses.job_id
-      and j.org_id = (select public.current_app_org_id())
-      and (
-        (select public.current_app_role()) in ('owner', 'admin', 'dispatcher', 'estimator')
-        or exists (
-          select 1 from public.job_assignments a
-          where a.job_id = j.id
-            and a.user_id = (select public.current_app_user_id())
-            and a.removed_at is null
-        )
-      )
   )
 );

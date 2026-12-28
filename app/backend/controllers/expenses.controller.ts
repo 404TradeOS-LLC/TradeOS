@@ -70,9 +70,11 @@ export const expensesController = {
     res.json(await service.listAuditEvents(req.params.expenseId, requireOrgId(req), req.params.jobId));
   },
   async create(req: Request, res: Response) {
-    // Expense writes: field/office roles only. Legacy viewer is read-only
+    // Expense writes: field/office roles only. Legacy viewer is read-only;
+    // legacy estimator is denied here matching jobs-RLS visibility (estimator
+    // cannot see unassigned jobs, so DB expense writes fail closed).
     // (exact-role gate: normalization to technician must not escalate it).
-    const auth = requireExactRoles(req, ["owner", "admin", "dispatcher", "estimator", "technician"]);
+    const auth = requireExactRoles(req, ["owner", "admin", "dispatcher", "technician"]);
     const body = createExpenseSchema.parse(req.body);
     res.status(201).json(await service.create({
       orgId: requireOrgId(req), jobId: req.params.jobId, actorUserId: auth.userId,
@@ -84,7 +86,7 @@ export const expensesController = {
     }));
   },
   async update(req: Request, res: Response) {
-    const auth = requireExactRoles(req, ["owner", "admin", "dispatcher", "estimator", "technician"]);
+    const auth = requireExactRoles(req, ["owner", "admin", "dispatcher", "technician"]);
     const body = updateExpenseSchema.parse(req.body);
     res.json(await service.update({
       id: req.params.expenseId, orgId: requireOrgId(req), jobId: req.params.jobId,
@@ -96,7 +98,7 @@ export const expensesController = {
     }));
   },
   async attachReceipt(req: Request, res: Response) {
-    const auth = requireExactRoles(req, ["owner", "admin", "dispatcher", "estimator", "technician"]);
+    const auth = requireExactRoles(req, ["owner", "admin", "dispatcher", "technician"]);
     const body = receiptSchema.parse(req.body);
     res.json(await service.attachReceipt({
       id: req.params.expenseId, jobId: req.params.jobId, orgId: requireOrgId(req),

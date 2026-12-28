@@ -1293,8 +1293,8 @@ export const POLICY_MATRIX: TableDeclaration[] = [
     targetNote: "target: expense on org A job; insert: expense on org A job",
     cells: {
       select: row("0AAA0A000000AA"),
-      insert: row("EAAAAAEEEEEEAA"),
-      update: row("0AAAAA000000AA"),
+      insert: row("EAAAEAEEEEEEAA"),
+      update: row("0AAA0A000000AA"),
       delete: row("0AAA0A000000AA"),
     },
   },
