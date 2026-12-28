@@ -210,3 +210,7 @@ authorized staff; the portal neither displays the staff note nor implies that
 an email or electronic signature exists. Access checks against the
 authenticated organization and customer remain unchanged. Portal/PDF
 projections require staging acceptance before release.
+
+## Legacy staff portal deleted (2026-12-27, draft PR #1681)
+
+The authenticated staff preview under `web/src/app/(app)/portal/**` (`/portal/projects/[id]`, `/portal/proposals/[proposalId]`, `/portal/contracts/[contractId]`, `/portal/invoices/[invoiceId]`) is deleted, with its proposal actions component, portal redirect branches in `web/src/app/actions/proposals.ts`, the `/portal/:path*` proxy matcher entry, and staff links into it. Staff could mark viewed / accept / decline as the customer there; that surface no longer exists. The magic-link `/customer-portal/*` portal, its accept/decline path, and the verified-snapshot Investment rendering on the customer page are unchanged. Route lists above describing `/portal/*` are superseded by this note.

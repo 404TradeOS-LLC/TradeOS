@@ -41,7 +41,7 @@ function createFakeCrm(): CustomerSearchToolDeps["crm"] {
     getCustomer: jest.fn(
       async (_orgId: string, customerId: string): Promise<CustomerDetail> => ({
         ...fakeCustomerRow({ id: customerId }),
-        notes: [],
+        customerNotes: [],
         projects: [],
         serviceAddresses: [],
         equipmentAssets: [],

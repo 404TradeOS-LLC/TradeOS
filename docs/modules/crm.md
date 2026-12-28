@@ -130,3 +130,5 @@ Customer-scoped Athena remains deferred while the contractor workspace is not au
 Malformed-ID handling (2026-12-14, UUID-gate sweep following #1427): customer, service-address, customer-equipment, job-notes, and invoice-payments UUID path parameters return `400 Validation failed` when malformed, before the controller. The notes list `?entityId=` query parameter is likewise UUID-validated in the controller. Well-formed IDs, authorization, and tenant scoping are unchanged.
 
 S102 (prep, local only, 2026-12-21): recording a payment against a milestone-linked invoice recomputes the milestone's cached status (partially paid / paid) inside the same transaction; payment amount caps, terminal-invoice refusals, and reconciliation behavior are unchanged. No customer, address, or agreement behavior changes.
+
+Note (2026-12-27, draft PR #1681): `GET /api/v1/customers/:id` returns scalar `notes` text plus the comment thread as `customerNotes`. The thread previously overwrote `notes` with a `Comment[]`, crashing the customer detail render whenever a customer had any comment. No permission, schema, or tenant-scoping change.
