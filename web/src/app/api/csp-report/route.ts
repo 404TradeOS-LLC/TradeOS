@@ -27,11 +27,17 @@ export async function POST(request: Request): Promise<Response> {
   let total = 0;
   if (reader) {
     for (;;) {
-      const { done, value } = await reader.read().catch(() => ({ done: true, value: undefined }));
-      if (done) break;
+      let chunk: ReadableStreamReadResult<Uint8Array>;
+      try {
+        chunk = await reader.read();
+      } catch {
+        break;
+      }
+      const { done, value } = chunk;
+      if (done || !value) break;
       total += value.byteLength;
       if (total > MAX_BODY_BYTES) {
-        await reader.cancel().catch(() => undefined);
+        await reader.cancel().catch(() => undefined); // eslint-disable-line tradeos/no-silent-action-error -- oversized report body, nothing to log
         return new Response(null, { status: 413 });
       }
       chunks.push(value);
