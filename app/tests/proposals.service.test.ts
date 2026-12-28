@@ -224,6 +224,36 @@ describe("ProposalsService", () => {
     );
   });
 
+  it("inherits the project scope on estimate-backed create when no scope is supplied", async () => {
+    mockPrisma.estimate.findFirst.mockResolvedValue({
+      id: "estimate-1", projectId: "project-1", orgId: "org-1", status: "ready", totalPrice: 970,
+    });
+    mockPrisma.project.findFirst.mockResolvedValue({ simpleScope: "Demo and cleanout, cabinets stay." });
+    mockPrisma.proposal.create.mockResolvedValue({ id: "proposal-1", projectId: "project-1", estimateId: "estimate-1", status: "draft", deliveries: [] });
+
+    await new ProposalsService().create({ orgId: "org-1", estimateId: "estimate-1" });
+
+    expect(mockPrisma.proposal.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ scopeOfWork: "Demo and cleanout, cabinets stay." }),
+      })
+    );
+  });
+
+  it("keeps caller-supplied scope on estimate-backed create instead of inheriting", async () => {
+    mockPrisma.estimate.findFirst.mockResolvedValue({
+      id: "estimate-1", projectId: "project-1", orgId: "org-1", status: "ready", totalPrice: 970,
+    });
+    mockPrisma.proposal.create.mockResolvedValue({ id: "proposal-1", projectId: "project-1", estimateId: "estimate-1", status: "draft", deliveries: [] });
+
+    await new ProposalsService().create({ orgId: "org-1", estimateId: "estimate-1", scopeOfWork: "Edited scope." });
+
+    expect(mockPrisma.project.findFirst).not.toHaveBeenCalled();
+    expect(mockPrisma.proposal.create).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ scopeOfWork: "Edited scope." }) })
+    );
+  });
+
   it("returns the original proposal for a repeated key and unchanged payload", async () => {
     const input = { orgId: "org-1", estimateId: "estimate-1", finalPrice: 7125.37 };
     mockPrisma.estimate.findFirst.mockResolvedValue({
@@ -491,6 +521,36 @@ describe("ProposalsService", () => {
       })
     );
     expect(mockPrisma.proposal.update).not.toHaveBeenCalled();
+  });
+
+  it("refuses a stale-editor update with the revision-conflict code", async () => {
+    mockPrisma.proposal.findFirst.mockResolvedValue(proposalRow("draft"));
+
+    await expect(
+      new ProposalsService().update(
+        "proposal-1",
+        { finalPrice: 7200, expectedUpdatedAt: "2026-11-13T11:00:00.000Z" },
+        "org-1",
+      )
+    ).rejects.toMatchObject({ statusCode: 409, details: { code: "proposal_revision_conflict" } });
+    expect(mockPrisma.proposal.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("predicates the update on the expected revision when it matches", async () => {
+    mockPrisma.proposal.findFirst.mockResolvedValue(proposalRow("draft"));
+    mockPrisma.proposal.updateMany.mockResolvedValue({ count: 1 });
+
+    await new ProposalsService().update(
+      "proposal-1",
+      { finalPrice: 7200, expectedUpdatedAt: proposalUpdatedAt.toISOString() },
+      "org-1",
+    );
+
+    expect(mockPrisma.proposal.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ updatedAt: proposalUpdatedAt }),
+      })
+    );
   });
 
   it("sends a draft proposal and stamps sentAt", async () => {

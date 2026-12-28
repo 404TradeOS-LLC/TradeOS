@@ -11,11 +11,11 @@ import { ActivityTimelineService } from "../intelligence/service";
 import { getDefaultAthenaEventService } from "../athena-events/service";
 import { legacyProjectStatusMap, legacyProposalStatusMap, normalizeEstimateStatus, normalizeProposalStatus } from "../../domain";
 import { verifyDraftClaims } from "../athena-kernel/truthprotocol";
-import { buildSendClaimsForEstimate, latestVerifiedSnapshot } from "./sendClaims";
+import { buildSendClaimsForEstimate, frozenSnapshotText, latestVerifiedSnapshot } from "./sendClaims";
 import type { SendRefusedLine, SendSnapshot } from "./sendClaims";
 import { clampQueueLimit, decodeUpdatedAtCursor, encodeUpdatedAtCursor, buildUpdatedAtRange, QueuePage } from "../shared/pagination";
 import { expandCanonicalStatusFilter } from "../shared/statusFilter";
-import { CreateProposalAllowanceInput, CreateProposalInput, CreateProposalSelectionInput, ProposalAllowanceDTO, ProposalDTO, ProposalDeliveryDTO, ProposalDraftPreviewDTO, ProposalQueueFilters, ProposalQueueItemDTO, ProposalSelectionDTO, ProposalSelectionStatus, UpdateProposalAllowanceInput, UpdateProposalSelectionInput } from "./types";
+import { CreateProposalAllowanceInput, CreateProposalInput, CreateProposalSelectionInput, ProposalAllowanceDTO, ProposalDTO, ProposalDeliveryDTO, ProposalDraftPreviewDTO, ProposalQueueFilters, ProposalQueueItemDTO, ProposalSelectionDTO, ProposalSelectionStatus, UpdateProposalAllowanceInput, UpdateProposalInput, UpdateProposalSelectionInput } from "./types";
 import { isValidSignatureDataUrl } from "./signatureValidation";
 import {
   assertDocumentEmailConfigured,
@@ -660,13 +660,22 @@ export class ProposalsService {
     };
   }
 
-  async update(id: string, input: Omit<CreateProposalInput, "estimateId" | "projectId">, orgId?: string): Promise<ProposalDTO> {
+  async update(id: string, input: UpdateProposalInput, orgId?: string): Promise<ProposalDTO> {
     // Lock before reading/revalidating terms: a concurrent terms PUT must
     // not commit between revalidation and applyRevalidatedTerms, or the
     // stale prepared package would silently restore the old schedule.
     return this.inProposalMutationTransaction(async () => {
     await this.lockProposalForMutation(id);
     const existing = await this.findOrThrow(id, orgId);
+    // Optimistic concurrency (pages audit §5.3): refuse a save from a
+    // stale editor instead of silently overwriting a newer edit. The
+    // row lock above serializes writers, and the updateMany predicate
+    // below re-checks atomically. Stable details.code so the web can
+    // tell a revision conflict from the immutability 409.
+    const expectedUpdatedAt = parseExpectedUpdatedAt(input.expectedUpdatedAt);
+    if (expectedUpdatedAt && existing.updatedAt.getTime() !== expectedUpdatedAt.getTime()) {
+      throw new ApiError(409, "This proposal changed since you opened it — reload the page to see the latest version before saving.", { code: "proposal_revision_conflict" });
+    }
     // Lane B: validate the merged money fields — a partial update that
     // only raises priceLow can still invert the stored range.
     assertProposalMoney({
@@ -686,6 +695,7 @@ export class ProposalsService {
         project: orgId ? { orgId } : undefined,
         status: { not: "accepted" },
         contracts: { none: {} },
+        ...(expectedUpdatedAt ? { updatedAt: expectedUpdatedAt } : {}),
       },
       data: {
         companyName: input.companyName,
@@ -742,13 +752,16 @@ export class ProposalsService {
     return this.proposalGenerator.generateProposal({
       estimateId: row.estimateId,
       orgId,
-      companyName: row.companyName ?? undefined,
-      showLineItemDetail: row.showLineItemDetail,
-      termsAndConditions: row.termsAndConditions ?? undefined,
-      scopeOfWork: row.scopeOfWork ?? undefined,
-      assumptions: row.assumptions ?? undefined,
-      exclusions: row.exclusions ?? undefined,
-      timeline: row.timeline ?? undefined,
+      // Frozen snapshot text wins over the live row, including frozen
+      // nulls — same rule as the amounts. A legacy snapshot without
+      // text fields (field absent) falls back to the live row.
+      companyName: frozenSnapshotText(snapshot, "companyName", row.companyName) ?? undefined,
+      showLineItemDetail: snapshot?.showLineItemDetail ?? row.showLineItemDetail,
+      termsAndConditions: frozenSnapshotText(snapshot, "termsAndConditions", row.termsAndConditions) ?? undefined,
+      scopeOfWork: frozenSnapshotText(snapshot, "scopeOfWork", row.scopeOfWork) ?? undefined,
+      assumptions: frozenSnapshotText(snapshot, "assumptions", row.assumptions) ?? undefined,
+      exclusions: frozenSnapshotText(snapshot, "exclusions", row.exclusions) ?? undefined,
+      timeline: frozenSnapshotText(snapshot, "timeline", row.timeline) ?? undefined,
       priceLow: row.priceLow != null ? Number(row.priceLow) : null,
       priceHigh: row.priceHigh != null ? Number(row.priceHigh) : null,
       finalPrice: row.finalPrice != null ? Number(row.finalPrice) : null,
@@ -960,7 +973,21 @@ export class ProposalsService {
    * (`app/modules/proposals/service.ts`, `assertOwnerStatedSendGate`).
    */
   private async assertSendGate(
-    row: { id: string; projectId: string; estimateId?: string | null; finalPrice?: unknown; priceLow?: unknown; priceHigh?: unknown },
+    row: {
+      id: string;
+      projectId: string;
+      estimateId?: string | null;
+      finalPrice?: unknown;
+      priceLow?: unknown;
+      priceHigh?: unknown;
+      companyName?: string | null;
+      showLineItemDetail?: boolean;
+      scopeOfWork?: string | null;
+      assumptions?: string | null;
+      exclusions?: string | null;
+      timeline?: string | null;
+      termsAndConditions?: string | null;
+    },
     orgId?: string,
   ): Promise<SendSnapshot> {
     const estimate = row.estimateId
@@ -1009,6 +1036,18 @@ export class ProposalsService {
           description: allowance.description,
           amount: toNullableNumber(allowance.amount) ?? 0,
         })),
+      },
+      // Freeze the customer-visible text with the amounts: the portal
+      // and PDF render the snapshot, so a post-send scope/timeline edit
+      // stays invisible until a re-gated resend (pages audit §5.3).
+      proposalText: {
+        companyName: row.companyName ?? null,
+        showLineItemDetail: row.showLineItemDetail ?? false,
+        scopeOfWork: row.scopeOfWork ?? null,
+        assumptions: row.assumptions ?? null,
+        exclusions: row.exclusions ?? null,
+        timeline: row.timeline ?? null,
+        termsAndConditions: row.termsAndConditions ?? null,
       },
       orgId: orgId ?? estimate?.orgId ?? "",
     });
@@ -1688,6 +1727,21 @@ export class ProposalsService {
     }
     const finalizedEstimatePrice = estimate.totalPrice;
     const hasExplicitRange = input.priceLow != null || input.priceHigh != null;
+    // Pages audit §8: an estimate-backed proposal inherits the scope the
+    // estimate was built from, not a fresh intake draft. The estimate
+    // row carries no scope text of its own — the builder's Scope stage
+    // writes the project's simpleScope — so that is the inherited text
+    // when the caller supplies none. Assumptions/exclusions/timeline
+    // have no estimate-side source and stay caller-supplied (the form
+    // prefills them from the intake draft only for intake-only creates).
+    let inheritedScope: string | undefined;
+    if (!input.scopeOfWork?.trim()) {
+      const project = await prisma.project.findFirst({
+        where: { id: estimate.projectId, orgId: input.orgId },
+        select: { simpleScope: true },
+      });
+      inheritedScope = project?.simpleScope?.trim() ? project.simpleScope : undefined;
+    }
     // Beta item #11: a proposal created without a company name stores the
     // org's configured company (the same default the form shows), not null,
     // so the stored name agrees with what the PDF prints.
@@ -1707,7 +1761,7 @@ export class ProposalsService {
         estimateId: input.estimateId,
         companyName: resolvedCompanyName,
         showLineItemDetail: input.showLineItemDetail ?? false,
-        scopeOfWork: input.scopeOfWork,
+        scopeOfWork: input.scopeOfWork?.trim() ? input.scopeOfWork : inheritedScope,
         assumptions: input.assumptions,
         exclusions: input.exclusions,
         timeline: input.timeline,

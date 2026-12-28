@@ -5,7 +5,7 @@ import { ApiError } from "../../backend/middleware/errorHandler";
 import { getDocumentBrand } from "../documents/branding";
 import { loadOrganizationPdfLogo } from "../documents/pdf-logo-storage";
 import { isValidSignatureDataUrl } from "../proposals/signatureValidation";
-import type { SendSnapshot } from "../proposals/sendClaims";
+import { frozenSnapshotText, type SendSnapshot } from "../proposals/sendClaims";
 import type { DocumentFrameBrand } from "../documents/frame";
 import { formatDocumentCurrency, formatDocumentDate, formatDocumentNumber } from "../documents/format";
 import {
@@ -101,7 +101,7 @@ export class ProposalGeneratorService {
     });
     if (!proposal) throw new ApiError(404, `Proposal ${input.proposalId} not found`);
 
-    const brand = await getDocumentBrand(input.orgId, proposal.companyName ?? proposal.project.organization?.name ?? "Your Company Name");
+    const brand = await getDocumentBrand(input.orgId, frozenSnapshotText(input.verifiedSnapshot, "companyName", proposal.companyName) ?? proposal.project.organization?.name ?? "Your Company Name");
     const logoImage = await loadOrganizationPdfLogo(input.orgId);
     // A caller-supplied schedule is the S102 frozen package (possibly []
     // for frozen-no-terms); only legacy/no-freeze renders read live terms.
@@ -335,15 +335,17 @@ export async function renderProjectProposalPdf(
                 : "Pricing in progress",
       },
     ]);
-    writeScopeSection(doc, fonts, proposal.scopeOfWork, proposal.estimate?.lineItems ?? null, proposal.showLineItemDetail ?? false);
+    // Frozen snapshot text wins over the live row (pages audit §5.3):
+    // a post-send scope edit is invisible until a re-gated resend.
+    writeScopeSection(doc, fonts, frozenSnapshotText(opts?.verifiedSnapshot, "scopeOfWork", proposal.scopeOfWork), proposal.estimate?.lineItems ?? null, opts?.verifiedSnapshot?.showLineItemDetail ?? proposal.showLineItemDetail ?? false);
     writePhotoBlock(doc, fonts, opts?.projectImages);
     writeSelectionsAndAllowances(doc, fonts, proposal.selections ?? [], proposal.allowances ?? []);
-    writeTextSection(doc, fonts, "Assumptions", proposal.assumptions ?? "This draft assumes currently documented site conditions and available access.");
-    writeTextSection(doc, fonts, "Exclusions", proposal.exclusions ?? "Exclusions will be finalized before issue.");
-    writeTextSection(doc, fonts, "Estimated Timeline", proposal.timeline ?? "Scheduling to be confirmed after scope approval.");
+    writeTextSection(doc, fonts, "Assumptions", frozenSnapshotText(opts?.verifiedSnapshot, "assumptions", proposal.assumptions) ?? "This draft assumes currently documented site conditions and available access.");
+    writeTextSection(doc, fonts, "Exclusions", frozenSnapshotText(opts?.verifiedSnapshot, "exclusions", proposal.exclusions) ?? "Exclusions will be finalized before issue.");
+    writeTextSection(doc, fonts, "Estimated Timeline", frozenSnapshotText(opts?.verifiedSnapshot, "timeline", proposal.timeline) ?? "Scheduling to be confirmed after scope approval.");
     writePaymentScheduleSection(doc, fonts, opts?.paymentScheduleJson ?? proposal.paymentScheduleJson, opts?.paymentTermsNote);
     writeWarrantySection(doc, fonts, proposal.project.warrantyRecords);
-    writeTextSection(doc, fonts, "Terms & Conditions", proposal.termsAndConditions ?? DEFAULT_TERMS);
+    writeTextSection(doc, fonts, "Terms & Conditions", frozenSnapshotText(opts?.verifiedSnapshot, "termsAndConditions", proposal.termsAndConditions) ?? DEFAULT_TERMS);
     writeAcceptanceBlock(doc, fonts, {
       signerName: proposal.signerName ?? null,
       signerEmail: proposal.signerEmail ?? null,

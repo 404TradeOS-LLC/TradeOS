@@ -172,6 +172,8 @@ export async function updateProposalAction(_prev: FormActionState, formData: For
   const priceLowRaw = String(formData.get("priceLow") ?? "").trim();
   const priceHighRaw = String(formData.get("priceHigh") ?? "").trim();
   const finalPriceRaw = String(formData.get("finalPrice") ?? "").trim();
+  const expectedUpdatedAt = String(formData.get("expectedUpdatedAt") ?? "").trim() || undefined;
+  const showLineItemDetail = formData.get("showLineItemDetail") === "on";
   const paymentSchedule = readPaymentTerms(formData);
 
   if ("error" in paymentSchedule) {
@@ -192,6 +194,8 @@ export async function updateProposalAction(_prev: FormActionState, formData: For
         priceLow: priceLowRaw ? Number(priceLowRaw) : null,
         priceHigh: priceHighRaw ? Number(priceHighRaw) : null,
         finalPrice: finalPriceRaw ? Number(finalPriceRaw) : null,
+        showLineItemDetail,
+        expectedUpdatedAt,
         paymentTerms: paymentSchedule.value,
       }),
     });

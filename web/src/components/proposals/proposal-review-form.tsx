@@ -16,6 +16,9 @@ export function ProposalReviewForm({ projectId, proposal }: { projectId: string;
     <form action={formAction} className="grid gap-5" onReset={(event) => event.preventDefault()}>
       <input type="hidden" name="projectId" value={projectId} />
       <input type="hidden" name="proposalId" value={proposal.id} />
+      {/* Optimistic concurrency: the revision this editor rendered. A
+          stale save is refused instead of overwriting a newer edit. */}
+      {proposal.updatedAt ? <input type="hidden" name="expectedUpdatedAt" value={proposal.updatedAt} /> : null}
 
       <div className="grid gap-5 md:grid-cols-2">
         <div className="flex flex-col gap-2">
@@ -64,6 +67,11 @@ export function ProposalReviewForm({ projectId, proposal }: { projectId: string;
         <Textarea id="termsAndConditions" name="termsAndConditions" rows={6} defaultValue={proposal.termsAndConditions ?? ""} />
       </div>
 
+      <label className="flex min-h-11 items-center gap-2 text-sm">
+        <input type="checkbox" name="showLineItemDetail" defaultChecked={proposal.showLineItemDetail} />
+        Show line-item detail on the proposal
+      </label>
+
       <PaymentScheduleFields
         schedule={Array.isArray(proposal.paymentScheduleJson) ? (proposal.paymentScheduleJson as Array<{ label: string; amountPercent: number; notes?: string }>) : []}
         terms={proposal.paymentTerms ?? null}
@@ -74,7 +82,7 @@ export function ProposalReviewForm({ projectId, proposal }: { projectId: string;
       {state?.error && <p className="text-sm text-destructive">{state.error}</p>}
 
       <Button type="submit" disabled={isPending} className="w-full md:w-auto">
-        {isPending ? "Saving proposal…" : "Save proposal draft"}
+        {isPending ? "Saving proposal…" : "Save proposal"}
       </Button>
     </form>
   );

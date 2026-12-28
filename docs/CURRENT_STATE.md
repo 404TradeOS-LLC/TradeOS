@@ -3303,6 +3303,14 @@ As of 2026-12-27, the following draft PRs were `status:do-not-merge` — not mer
 Note (2026-12-28, S094 Today bootstrap aggregate, #1613): PR #1613 adds `GET /api/v1/today/bootstrap` as prep (pending until this PR merges) — one authenticated request in one request-scoped RLS transaction returning every Today queue section with payloads verbatim from the individual endpoints and role gating mirroring `loadTodayData` (never wider than the raw endpoints). This is the conditional S094 pair with #1665; S094 remains not DONE — retained `s094` evidence at the exact promoted SHA is still owed, and no serving/promotion claim follows from the merge.
 
 Note (2026-12-28, auth signup fixes, #1628): signup success slot, 44px auth touch targets, and login-verify Card rendering fixes land with PR #1628; no auth contract, route, or permission change.
+Proposal cleanup lane 1 (Dec 27 2026, draft stacked on Lane B traps
+#1676): send snapshot freezes customer-visible text with the amounts
+(portal/PDF/staff read the frozen record), proposal update optimistic
+concurrency (`expectedUpdatedAt`), estimate-backed create inherits
+project scope, new-form defaults follow the selected source, detail
+page leads with lifecycle actions and a status-aware editor. No
+schema/route/permission change; nothing sent, merged, or deployed.
+
 Lane B traps (Dec 27 2026, draft stacked on #1627): `partially_paid`
 invoices keep staff Record Payment + mark-paid (backend and UI), staff
 payment history is listed cent-exact, Send/Void/Mark-paid are

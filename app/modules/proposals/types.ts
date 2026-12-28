@@ -115,6 +115,19 @@ export interface CreateProposalInput {
   confirmedNoMatch?: boolean;
 }
 
+export interface UpdateProposalInput extends Omit<CreateProposalInput, "estimateId" | "projectId" | "confirmedNoMatch"> {
+  /**
+   * Optimistic concurrency (pages audit §5.3): the proposal revision
+   * (updatedAt ISO string) the editor rendered. When supplied, the
+   * update refuses with 409 `proposal_revision_conflict` if another
+   * tab/staff edit (or a selections/allowances change, which bumps the
+   * revision) landed first, instead of silently last-write-wins on
+   * price/scope/terms. Omitted by older clients — the accepted/contract
+   * immutability predicate remains the guard then.
+   */
+  expectedUpdatedAt?: string;
+}
+
 export interface ProposalDTO {
   id: string;
   projectId: string;

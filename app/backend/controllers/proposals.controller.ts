@@ -76,6 +76,9 @@ export const proposalUpdateSchema = z.object({
   paymentScheduleJson: z.unknown().optional(),
   paymentTerms: paymentTermsSchema.nullable().optional(),
   termsAndConditions: z.string().optional(),
+  // Optimistic concurrency: the revision the editor rendered. The
+  // service refuses a stale save with 409 proposal_revision_conflict.
+  expectedUpdatedAt: z.string().datetime().optional(),
 }).strict().superRefine(refinePriceRange);
 
 const offlineAcceptanceSchema = z.object({

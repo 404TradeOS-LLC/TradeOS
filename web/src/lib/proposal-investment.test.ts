@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { proposalInvestmentLabels, resolveProposalInvestment } from "./proposal-investment.ts";
+import { proposalInvestmentLabels, resolveProposalInvestment, resolveProposalSnapshotText } from "./proposal-investment.ts";
 import type { ProposalInvestmentSource } from "./proposal-investment.ts";
 import type { ProposalSendSnapshot } from "@/lib/api";
 
@@ -206,4 +206,22 @@ test("a high-only range warning names its endpoint, distinct from a low-only war
   });
   assert.deepEqual(proposalInvestmentLabels(lowOnly), [`Low: ${CONTRACTOR_STATED}`]);
   assert.notEqual(proposalInvestmentLabels(highOnly)[0], proposalInvestmentLabels(lowOnly)[0]);
+});
+
+test("frozen snapshot scope/timeline win over live post-send edits", () => {
+  const source = { sendSnapshot: snapshot({ scopeOfWork: "Sent scope", timeline: "Sent timeline" }) };
+  assert.equal(resolveProposalSnapshotText(source, "scopeOfWork", "Edited scope"), "Sent scope");
+  assert.equal(resolveProposalSnapshotText(source, "timeline", "Edited timeline"), "Sent timeline");
+});
+
+test("a frozen null stays null; a legacy snapshot without text falls back to live", () => {
+  assert.equal(
+    resolveProposalSnapshotText({ sendSnapshot: snapshot({ scopeOfWork: null }) }, "scopeOfWork", "Edited scope"),
+    null,
+  );
+  assert.equal(
+    resolveProposalSnapshotText({ sendSnapshot: snapshot() }, "scopeOfWork", "Live scope"),
+    "Live scope",
+  );
+  assert.equal(resolveProposalSnapshotText({ sendSnapshot: null }, "scopeOfWork", "Live scope"), "Live scope");
 });

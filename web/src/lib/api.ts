@@ -1556,6 +1556,16 @@ export interface ProposalSendSnapshot {
   priceHigh: number | null;
   rangeLabels: { low: string | null; high: string | null };
   allowances: Array<{ id: string; description: string; amount: number; label: string | null }>;
+  // Customer-visible text frozen at the same gated transition. Optional:
+  // snapshots frozen before text capture (or an older API) omit these —
+  // absent means live fallback, a present null is the frozen value.
+  companyName?: string | null;
+  showLineItemDetail?: boolean;
+  scopeOfWork?: string | null;
+  assumptions?: string | null;
+  exclusions?: string | null;
+  timeline?: string | null;
+  termsAndConditions?: string | null;
 }
 
 
