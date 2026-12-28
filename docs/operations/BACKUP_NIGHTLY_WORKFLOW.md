@@ -16,22 +16,58 @@ Exporter/restore/freshness tools: `scripts/storage-backup-*.mjs`
 main-only, `environment: staging|production` (production dispatch
 needs Billy's environment approval). Modes:
 
-- `dry-run` (default): exporter inventory (list-only), `pg_isready`,
-  R2 bucket reachability. Writes nothing anywhere.
-- `execute`: `pg_dump` (custom format, session pooler) + storage
-  export via the #1654 exporter with `--verify`; both age-encrypted
-  to `BACKUP_AGE_RECIPIENT`; uploaded with `rclone copy --immutable`
-  to a fresh dated prefix `<target>/YYYY/MM/DD/HHMMSS/` in the R2
-  bucket with a `MANIFEST.sha256` of the ciphertext. Copy only —
-  never sync, never delete, never overwrite an earlier backup.
-  Retention pruning (>14 d daily / weekly keep) is a separate later
-  gated change, deliberately not in v1.
-- `restore-verify`: downloads the latest dated prefix, checks the
-  ciphertext manifest, decrypts, restores the dump into a throwaway
-  Postgres service container, counts `customers` / `projects` /
-  `invoices` / `storage.objects`, unpacks the storage export and
-  re-verifies every object hash plus the restore planner and
-  freshness checker. Production is never touched by the drill.
+- `dry-run` (default): database-identity validation (below),
+  exporter inventory (list-only), `pg_isready`, R2 bucket
+  reachability. Writes nothing anywhere.
+- `execute`: database-identity validation, then `pg_dump` (custom
+  format, session pooler) with `customers` / `projects` /
+  `invoices` / `storage.objects` counts recorded from the dump's
+  own exported snapshot (`scripts/backup-nightly-verify.mjs
+  snapshot-dump`), plus the storage export via the #1654 exporter
+  with `--verify`. Dump, storage tar, and counts are each
+  age-encrypted to `BACKUP_AGE_RECIPIENT` and uploaded
+  `--immutable` to a fresh dated prefix
+  `<target>/YYYY/MM/DD/HHMMSS/` in the R2 bucket.
+  `MANIFEST.sha256` (ciphertext hashes) is published **last**, as
+  the completion marker: the three encrypted objects upload and
+  verify first, so a prefix without the marker is an interrupted
+  upload, not a backup. Copy only — never sync, never delete,
+  never overwrite an earlier backup. Retention pruning (>14 d
+  daily / weekly keep) is a separate later gated change,
+  deliberately not in v1.
+- `restore-verify`: selects the newest **complete** dated prefix
+  (both encrypted objects + encrypted counts + the
+  `MANIFEST.sha256` completion marker; an interrupted upload's
+  incomplete newest prefix is skipped for the newest complete
+  backup, and no complete prefix is a FAIL), checks the ciphertext
+  manifest, decrypts, restores the dump into a throwaway Postgres
+  service container, and requires all of: `pg_restore` errors
+  classified clean (below), restored row counts **exactly equal**
+  to the counts recorded at dump time, every storage object hash
+  re-verified, the restore planner passing with the restored
+  database's storage references supplied via `--row-paths` (zero
+  DB references to missing objects — `project_files`,
+  `attachments`, `job_expenses.receipt_storage_path`, and
+  `settings_asset_uploads` paths), and the freshness checker.
+  Production is never touched by the drill.
+
+Database identity: the storage exporter validates
+`BACKUP_SUPABASE_URL`, not `BACKUP_DATABASE_URL`, so both backup
+jobs validate the database URL against the target's project ref
+before any `pg_isready`/`pg_dump` — otherwise a production DB URL
+placed beside staging storage secrets would dump production under
+the staging prefix. The check is fail-closed (direct host or
+pooler username must carry the target ref, port 5432 session
+pooler/direct only, no connection-redirecting parameters or `PG*`
+environment overrides) and never prints the URL.
+
+Restore diagnostics: `pg_restore` stderr is captured to a
+mode-0600 file and never printed — COPY/constraint diagnostics can
+include customer row values that Actions secret masking does not
+cover. Only explicit extension/role error classes (Supabase
+objects stock Postgres cannot have) pass classification; any other
+error, or an unexplained non-zero exit, fails the drill. There is
+no blanket `|| true`, and printed counts alone are not a pass.
 
 Fail-closed throughout: absent secret, non-main ref, ref mismatch,
 verify failure, or upload failure is a non-zero BLOCKED/FAIL with
@@ -83,9 +119,18 @@ and plaintext dumps/exports never leave the runner.
   is the RPO signal working, not a restore defect — read a red drill
   accordingly and re-run it after a fresh backup.
 - Drill restores into stock `postgres:17`; Supabase-specific
-  extensions/roles may make `pg_restore` report errors — the
-  row-count + hash checks are the pass bar, and the first drill's
-  output decides what needs `--section`/extension handling.
+  extensions/roles may make `pg_restore` report errors — only the
+  explicitly permitted extension/role classes in
+  `scripts/backup-nightly-verify.mjs` pass, and the first drill
+  decides whether another class must be added explicitly (never a
+  blanket pass). Exact recorded-vs-restored counts, object hashes,
+  and zero missing-object references remain the pass bar.
+- Backups taken before the completion-marker/counts protocol have
+  no encrypted counts object and are not drill-selectable; run a
+  fresh `execute` to produce a drillable backup. An interrupted
+  execute upload likewise leaves an incomplete prefix that the
+  drill skips (it is never deleted by v1; retention pruning is the
+  later gated change).
 - Single destination (R2) until the B2 second copy lands with the
   PITR gate. Bucket usage must be watched against the 10 GB free
   tier (warn >7 GB) once nightly runs start.

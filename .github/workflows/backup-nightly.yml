@@ -56,6 +56,25 @@ name: Backup (DB + storage, encrypted, dispatch-only)
 # - Absent secret, ref mismatch, verify failure, or upload failure is
 #   a non-zero BLOCKED/FAIL, never a skip-as-pass. Secret values are
 #   never printed; logs carry names, sizes, counts, hashes only.
+# - BACKUP_DATABASE_URL identity is validated against the target ref
+#   (scripts/backup-nightly-verify.mjs) before any pg_isready/pg_dump:
+#   the storage exporter validates SUPABASE_URL only, so without this
+#   a production DB URL beside staging storage secrets would dump
+#   production under the staging prefix.
+# - Upload completion protocol: both encrypted objects and the
+#   encrypted snapshot counts upload and verify FIRST;
+#   MANIFEST.sha256 is published LAST as the completion marker. The
+#   drill selects the newest prefix carrying the marker (plus all
+#   three objects), so an interrupted upload's incomplete prefix is
+#   skipped in favour of the newest complete backup.
+# - The drill never prints pg_restore stderr (COPY/constraint
+#   diagnostics can carry customer row values secret masking does not
+#   cover): stderr is captured to a mode-0600 file and classified —
+#   only explicit extension/role error classes pass — then restored
+#   row counts must equal the counts recorded from the dump's own
+#   snapshot, and the storage planner receives the restored
+#   database's storage references via --row-paths (zero references to
+#   missing objects is the bar).
 
 on:
   workflow_dispatch:
@@ -147,6 +166,16 @@ jobs:
         with:
           node-version: 24
 
+      - name: Validate BACKUP_DATABASE_URL identity against target ref
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Before pg_isready/pg_dump in either mode. The exporter
+          # validates SUPABASE_URL, not the database URL; this closes
+          # the mismatched-environment-secret hole. URL never printed.
+          node scripts/backup-nightly-verify.mjs validate-db-identity \
+            --expected-ref "$SOURCE_REF"
+
       - name: Install age, rclone, postgresql-client
         shell: bash
         run: |
@@ -181,13 +210,21 @@ jobs:
           mkdir -p "$work"
           prefix="r2:$BACKUP_R2_BUCKET/$TARGET/$stamp"
 
-          # 1. DB dump (custom format) -> age encrypt. Plaintext never
-          #    leaves the runner and is removed before upload finishes.
-          pg_dump --format=custom --no-owner --no-privileges \
-            --dbname="$BACKUP_DATABASE_URL" --file="$work/db.dump"
+          # 1. DB dump (custom format) + key-table counts recorded
+          #    from the dump's own exported snapshot, so the drill
+          #    compares restored counts against the dump's instant.
+          #    Identity is re-validated inside the helper before any
+          #    connection. Plaintext never leaves the runner and is
+          #    removed before upload finishes.
+          node scripts/backup-nightly-verify.mjs snapshot-dump \
+            --expected-ref "$SOURCE_REF" \
+            --dump-out "$work/db.dump" --counts-out "$work/counts.json"
           age --recipient "$BACKUP_AGE_RECIPIENT" \
             --output "$work/db.dump.age" "$work/db.dump"
           rm -f "$work/db.dump"
+          age --recipient "$BACKUP_AGE_RECIPIENT" \
+            --output "$work/counts.json.age" "$work/counts.json"
+          rm -f "$work/counts.json"
 
           # 2. Storage export via the #1654 exporter (read-only source,
           #    SHA-256 manifest), verify, tar, encrypt.
@@ -203,13 +240,21 @@ jobs:
             --output "$work/storage-export.tar.age" "$work/storage-export.tar"
           rm -rf "$work/storage-export" "$work/storage-export.tar"
 
-          # 3. Manifest of ciphertext hashes, then upload. rclone copy
-          #    only adds objects under a fresh dated prefix; it never
-          #    deletes or overwrites an earlier backup.
-          (cd "$work" && sha256sum db.dump.age storage-export.tar.age > MANIFEST.sha256)
-          rclone copy "$work" "$prefix" --immutable
+          # 3. Manifest of ciphertext hashes, then upload with
+          #    MANIFEST.sha256 published LAST as the completion
+          #    marker: both encrypted objects and the encrypted
+          #    counts upload and verify first, so a prefix without
+          #    the marker is an interrupted upload the drill skips.
+          #    rclone only adds objects under a fresh dated prefix;
+          #    it never deletes or overwrites an earlier backup.
+          (cd "$work" && sha256sum db.dump.age storage-export.tar.age counts.json.age > MANIFEST.sha256)
+          rclone copyto "$work/db.dump.age" "$prefix/db.dump.age" --immutable
+          rclone copyto "$work/storage-export.tar.age" "$prefix/storage-export.tar.age" --immutable
+          rclone copyto "$work/counts.json.age" "$prefix/counts.json.age" --immutable
+          rclone check "$work" "$prefix" --one-way --exclude MANIFEST.sha256
+          rclone copyto "$work/MANIFEST.sha256" "$prefix/MANIFEST.sha256" --immutable
           rclone check "$work" "$prefix" --one-way
-          echo "Backup uploaded: $prefix"
+          echo "Backup uploaded (complete, marker published): $prefix"
           find "$work" -maxdepth 1 -type f -printf '%s %f\n'
 
   backup-production:
@@ -273,6 +318,16 @@ jobs:
         with:
           node-version: 24
 
+      - name: Validate BACKUP_DATABASE_URL identity against target ref
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Before pg_isready/pg_dump in either mode. The exporter
+          # validates SUPABASE_URL, not the database URL; this closes
+          # the mismatched-environment-secret hole. URL never printed.
+          node scripts/backup-nightly-verify.mjs validate-db-identity \
+            --expected-ref "$SOURCE_REF"
+
       - name: Install age, rclone, postgresql-client
         shell: bash
         run: |
@@ -307,13 +362,21 @@ jobs:
           mkdir -p "$work"
           prefix="r2:$BACKUP_R2_BUCKET/$TARGET/$stamp"
 
-          # 1. DB dump (custom format) -> age encrypt. Plaintext never
-          #    leaves the runner and is removed before upload finishes.
-          pg_dump --format=custom --no-owner --no-privileges \
-            --dbname="$BACKUP_DATABASE_URL" --file="$work/db.dump"
+          # 1. DB dump (custom format) + key-table counts recorded
+          #    from the dump's own exported snapshot, so the drill
+          #    compares restored counts against the dump's instant.
+          #    Identity is re-validated inside the helper before any
+          #    connection. Plaintext never leaves the runner and is
+          #    removed before upload finishes.
+          node scripts/backup-nightly-verify.mjs snapshot-dump \
+            --expected-ref "$SOURCE_REF" \
+            --dump-out "$work/db.dump" --counts-out "$work/counts.json"
           age --recipient "$BACKUP_AGE_RECIPIENT" \
             --output "$work/db.dump.age" "$work/db.dump"
           rm -f "$work/db.dump"
+          age --recipient "$BACKUP_AGE_RECIPIENT" \
+            --output "$work/counts.json.age" "$work/counts.json"
+          rm -f "$work/counts.json"
 
           # 2. Storage export via the #1654 exporter (read-only source,
           #    SHA-256 manifest), verify, tar, encrypt.
@@ -329,13 +392,21 @@ jobs:
             --output "$work/storage-export.tar.age" "$work/storage-export.tar"
           rm -rf "$work/storage-export" "$work/storage-export.tar"
 
-          # 3. Manifest of ciphertext hashes, then upload. rclone copy
-          #    only adds objects under a fresh dated prefix; it never
-          #    deletes or overwrites an earlier backup.
-          (cd "$work" && sha256sum db.dump.age storage-export.tar.age > MANIFEST.sha256)
-          rclone copy "$work" "$prefix" --immutable
+          # 3. Manifest of ciphertext hashes, then upload with
+          #    MANIFEST.sha256 published LAST as the completion
+          #    marker: both encrypted objects and the encrypted
+          #    counts upload and verify first, so a prefix without
+          #    the marker is an interrupted upload the drill skips.
+          #    rclone only adds objects under a fresh dated prefix;
+          #    it never deletes or overwrites an earlier backup.
+          (cd "$work" && sha256sum db.dump.age storage-export.tar.age counts.json.age > MANIFEST.sha256)
+          rclone copyto "$work/db.dump.age" "$prefix/db.dump.age" --immutable
+          rclone copyto "$work/storage-export.tar.age" "$prefix/storage-export.tar.age" --immutable
+          rclone copyto "$work/counts.json.age" "$prefix/counts.json.age" --immutable
+          rclone check "$work" "$prefix" --one-way --exclude MANIFEST.sha256
+          rclone copyto "$work/MANIFEST.sha256" "$prefix/MANIFEST.sha256" --immutable
           rclone check "$work" "$prefix" --one-way
-          echo "Backup uploaded: $prefix"
+          echo "Backup uploaded (complete, marker published): $prefix"
           find "$work" -maxdepth 1 -type f -printf '%s %f\n'
 
   restore-verify-staging:
@@ -412,18 +483,15 @@ jobs:
           set -euo pipefail
           work="$RUNNER_TEMP/drill"
           mkdir -p "$work"
-          # Latest dated prefix under <target>/ (lexicographic = chronological).
-          latest="$(rclone lsf "r2:$BACKUP_R2_BUCKET/$TARGET/" --dirs-only | sort | tail -1)"
-          latest="${latest%/}"
-          # Walk year/month/day/time levels to the leaf prefix.
-          prefix="$TARGET/$latest"
-          for _ in 1 2 3; do
-            next="$(rclone lsf "r2:$BACKUP_R2_BUCKET/$prefix/" --dirs-only | sort | tail -1)"
-            next="${next%/}"
-            [ -n "$next" ] || break
-            prefix="$prefix/$next"
-          done
-          echo "Drill source prefix: $prefix"
+          # Newest COMPLETE dated prefix under <target>/: both
+          # encrypted objects + encrypted counts + the
+          # MANIFEST.sha256 completion marker the execute job
+          # publishes last. An interrupted upload's incomplete newest
+          # prefix is skipped for the newest complete backup; no
+          # complete prefix is a FAIL, never a drill on partial data.
+          prefix="$(rclone lsf "r2:$BACKUP_R2_BUCKET/$TARGET/" --recursive --files-only \
+            | node scripts/backup-nightly-verify.mjs select-restore-prefix --target "$TARGET")"
+          echo "Drill source prefix (complete, marker present): $prefix"
           rclone copy "r2:$BACKUP_R2_BUCKET/$prefix" "$work"
           (cd "$work" && sha256sum --check --strict MANIFEST.sha256)
 
@@ -433,26 +501,69 @@ jobs:
             --output "$work/db.dump" "$work/db.dump.age"
           age --decrypt --identity "$work/identity.txt" \
             --output "$work/storage-export.tar" "$work/storage-export.tar.age"
+          age --decrypt --identity "$work/identity.txt" \
+            --output "$work/counts.json" "$work/counts.json.age"
+          chmod 600 "$work/counts.json"
           rm -f "$work/identity.txt"
 
-          # DB half: restore into throwaway Postgres, count key tables.
-          # --no-owner/--no-privileges; extension/role errors are reported
-          # but the row-count checks below are the pass bar.
+          # DB half: restore into throwaway Postgres. pg_restore
+          # stderr goes to a mode-0600 capture file, NEVER the job
+          # log: COPY/constraint diagnostics can include customer
+          # row values that secret masking does not cover. The
+          # classifier passes only explicit extension/role error
+          # classes (Supabase objects stock Postgres cannot have);
+          # every other error, or an unexplained non-zero exit,
+          # fails the drill — no blanket `|| true`.
+          restore_status=0
           pg_restore --host=localhost --username=postgres --dbname=postgres \
-            --no-owner --no-privileges "$work/db.dump" || true
-          for table in public.customers public.projects public.invoices storage.objects; do
-            count="$(psql --host=localhost --username=postgres --dbname=postgres \
-              --tuples-only --no-align --command="SELECT count(*) FROM $table")"
-            echo "row count $table = $count"
-          done
+            --no-owner --no-privileges "$work/db.dump" \
+            >"$work/pg-restore.stdout" 2>"$work/pg-restore.stderr" \
+            || restore_status=$?
+          chmod 600 "$work/pg-restore.stdout" "$work/pg-restore.stderr"
+          node scripts/backup-nightly-verify.mjs classify-restore \
+            --stderr-file "$work/pg-restore.stderr" \
+            --exit-code "$restore_status"
+
+          # Restored counts must equal the counts recorded from the
+          # dump's own snapshot, exactly — printed counts alone let
+          # an empty restore pass. psql stderr is captured, not
+          # printed, on the same diagnostics rule.
+          if ! psql --host=localhost --username=postgres --dbname=postgres \
+              -X -At -v ON_ERROR_STOP=1 \
+              --command="$(node scripts/backup-nightly-verify.mjs counts-sql)" \
+              >"$work/counts-actual.json" 2>"$work/psql-counts.stderr"; then
+            echo "::error::FAIL: restored-count query failed (diagnostics withheld from logs)."
+            exit 1
+          fi
+          chmod 600 "$work/counts-actual.json" "$work/psql-counts.stderr"
+          node scripts/backup-nightly-verify.mjs compare-counts \
+            --expected "$work/counts.json" --actual "$work/counts-actual.json"
+
+          # Storage references from the restored database, for the
+          # planner's missing-object check below. The path list
+          # embeds org/project ids: mode-0600 file, never printed
+          # (the planner reports counts unless --show-paths, which
+          # this workflow never passes).
+          if ! psql --host=localhost --username=postgres --dbname=postgres \
+              -X -At -v ON_ERROR_STOP=1 \
+              --command="$(node scripts/backup-nightly-verify.mjs row-paths-sql)" \
+              >"$work/row-paths.json" 2>"$work/psql-row-paths.stderr"; then
+            echo "::error::FAIL: storage-reference query failed (diagnostics withheld from logs)."
+            exit 1
+          fi
+          chmod 600 "$work/row-paths.json" "$work/psql-row-paths.stderr"
 
           # Storage half: unpack and re-verify every object hash, then
-          # the #1654 restore planner (dry-run) against the export.
+          # the #1654 restore planner (dry-run) against the export
+          # WITH the restored database's references: zero DB
+          # references to missing objects is the pass bar, and
+          # omitting --row-paths would skip that check entirely.
           tar -C "$work" -xf "$work/storage-export.tar"
           node scripts/storage-backup-export.mjs --verify \
             --dest-dir "$work/storage-export"
           node scripts/storage-backup-restore.mjs \
-            --export-dir "$work/storage-export"
+            --export-dir "$work/storage-export" \
+            --row-paths "$work/row-paths.json"
           # Freshness uses the 26 h default: a drill run >26 h after the
           # last backup fails here even if the restore itself is perfect.
           # That red is the RPO signal working, not a restore defect —
@@ -534,18 +645,15 @@ jobs:
           set -euo pipefail
           work="$RUNNER_TEMP/drill"
           mkdir -p "$work"
-          # Latest dated prefix under <target>/ (lexicographic = chronological).
-          latest="$(rclone lsf "r2:$BACKUP_R2_BUCKET/$TARGET/" --dirs-only | sort | tail -1)"
-          latest="${latest%/}"
-          # Walk year/month/day/time levels to the leaf prefix.
-          prefix="$TARGET/$latest"
-          for _ in 1 2 3; do
-            next="$(rclone lsf "r2:$BACKUP_R2_BUCKET/$prefix/" --dirs-only | sort | tail -1)"
-            next="${next%/}"
-            [ -n "$next" ] || break
-            prefix="$prefix/$next"
-          done
-          echo "Drill source prefix: $prefix"
+          # Newest COMPLETE dated prefix under <target>/: both
+          # encrypted objects + encrypted counts + the
+          # MANIFEST.sha256 completion marker the execute job
+          # publishes last. An interrupted upload's incomplete newest
+          # prefix is skipped for the newest complete backup; no
+          # complete prefix is a FAIL, never a drill on partial data.
+          prefix="$(rclone lsf "r2:$BACKUP_R2_BUCKET/$TARGET/" --recursive --files-only \
+            | node scripts/backup-nightly-verify.mjs select-restore-prefix --target "$TARGET")"
+          echo "Drill source prefix (complete, marker present): $prefix"
           rclone copy "r2:$BACKUP_R2_BUCKET/$prefix" "$work"
           (cd "$work" && sha256sum --check --strict MANIFEST.sha256)
 
@@ -555,26 +663,69 @@ jobs:
             --output "$work/db.dump" "$work/db.dump.age"
           age --decrypt --identity "$work/identity.txt" \
             --output "$work/storage-export.tar" "$work/storage-export.tar.age"
+          age --decrypt --identity "$work/identity.txt" \
+            --output "$work/counts.json" "$work/counts.json.age"
+          chmod 600 "$work/counts.json"
           rm -f "$work/identity.txt"
 
-          # DB half: restore into throwaway Postgres, count key tables.
-          # --no-owner/--no-privileges; extension/role errors are reported
-          # but the row-count checks below are the pass bar.
+          # DB half: restore into throwaway Postgres. pg_restore
+          # stderr goes to a mode-0600 capture file, NEVER the job
+          # log: COPY/constraint diagnostics can include customer
+          # row values that secret masking does not cover. The
+          # classifier passes only explicit extension/role error
+          # classes (Supabase objects stock Postgres cannot have);
+          # every other error, or an unexplained non-zero exit,
+          # fails the drill — no blanket `|| true`.
+          restore_status=0
           pg_restore --host=localhost --username=postgres --dbname=postgres \
-            --no-owner --no-privileges "$work/db.dump" || true
-          for table in public.customers public.projects public.invoices storage.objects; do
-            count="$(psql --host=localhost --username=postgres --dbname=postgres \
-              --tuples-only --no-align --command="SELECT count(*) FROM $table")"
-            echo "row count $table = $count"
-          done
+            --no-owner --no-privileges "$work/db.dump" \
+            >"$work/pg-restore.stdout" 2>"$work/pg-restore.stderr" \
+            || restore_status=$?
+          chmod 600 "$work/pg-restore.stdout" "$work/pg-restore.stderr"
+          node scripts/backup-nightly-verify.mjs classify-restore \
+            --stderr-file "$work/pg-restore.stderr" \
+            --exit-code "$restore_status"
+
+          # Restored counts must equal the counts recorded from the
+          # dump's own snapshot, exactly — printed counts alone let
+          # an empty restore pass. psql stderr is captured, not
+          # printed, on the same diagnostics rule.
+          if ! psql --host=localhost --username=postgres --dbname=postgres \
+              -X -At -v ON_ERROR_STOP=1 \
+              --command="$(node scripts/backup-nightly-verify.mjs counts-sql)" \
+              >"$work/counts-actual.json" 2>"$work/psql-counts.stderr"; then
+            echo "::error::FAIL: restored-count query failed (diagnostics withheld from logs)."
+            exit 1
+          fi
+          chmod 600 "$work/counts-actual.json" "$work/psql-counts.stderr"
+          node scripts/backup-nightly-verify.mjs compare-counts \
+            --expected "$work/counts.json" --actual "$work/counts-actual.json"
+
+          # Storage references from the restored database, for the
+          # planner's missing-object check below. The path list
+          # embeds org/project ids: mode-0600 file, never printed
+          # (the planner reports counts unless --show-paths, which
+          # this workflow never passes).
+          if ! psql --host=localhost --username=postgres --dbname=postgres \
+              -X -At -v ON_ERROR_STOP=1 \
+              --command="$(node scripts/backup-nightly-verify.mjs row-paths-sql)" \
+              >"$work/row-paths.json" 2>"$work/psql-row-paths.stderr"; then
+            echo "::error::FAIL: storage-reference query failed (diagnostics withheld from logs)."
+            exit 1
+          fi
+          chmod 600 "$work/row-paths.json" "$work/psql-row-paths.stderr"
 
           # Storage half: unpack and re-verify every object hash, then
-          # the #1654 restore planner (dry-run) against the export.
+          # the #1654 restore planner (dry-run) against the export
+          # WITH the restored database's references: zero DB
+          # references to missing objects is the pass bar, and
+          # omitting --row-paths would skip that check entirely.
           tar -C "$work" -xf "$work/storage-export.tar"
           node scripts/storage-backup-export.mjs --verify \
             --dest-dir "$work/storage-export"
           node scripts/storage-backup-restore.mjs \
-            --export-dir "$work/storage-export"
+            --export-dir "$work/storage-export" \
+            --row-paths "$work/row-paths.json"
           # Freshness uses the 26 h default: a drill run >26 h after the
           # last backup fails here even if the restore itself is perfect.
           # That red is the RPO signal working, not a restore defect —
