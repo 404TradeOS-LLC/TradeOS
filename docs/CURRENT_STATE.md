@@ -101,6 +101,21 @@ related_code:
   - .github/workflows/verify-repository.yml
 ---
 
+## Costbook catalog stale-price label — draft PR #1678, dark, not merged (2026-12-27)
+
+Branch `fix/costbook-catalog-stale-label-dec27` (draft PR #1678,
+`status:do-not-merge`; serving paused, nothing merged or deployed from
+this PR) adds the AIE-003 D1/D2 downgrade to catalog Material pricing
+presentation (`web/src/components/costbook/pricing-provenance.tsx` via
+`catalogPriceAge` in `research-review-model.ts`): a stored price past
+the 90-day material window, or with no usable update date, renders
+"Stale price — unverified reference data, confirm before quoting" with
+its age, instead of reading as current under a "Current price" heading.
+Display-only — no price, date, resolver, or estimate behavior changes,
+and supplier/date facts are still never upgraded into a confidence or
+verified-price claim. Pixel proof and any merge wait for serving
+restore and the merge train.
+
 ## Athena Q4 actuals learning — first slice on branch, dark, not enabled (2026-12-24)
 
 Branch `feat/athena-actuals-learning-phase1` (PR #1605) carries the Q4
