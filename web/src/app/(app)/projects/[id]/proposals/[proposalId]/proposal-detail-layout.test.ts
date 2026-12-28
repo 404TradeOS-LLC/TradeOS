@@ -16,6 +16,9 @@ test("proposal detail leads with lifecycle actions and a status-aware editor", a
   assert.match(page, /const editorCollapsed = proposal\.status === "sent" \|\| proposal\.status === "viewed";/);
   assert.match(page, /Edit proposal — changes reach the customer only after you resend/);
   assert.match(page, /proposal\.status === "accepted"/);
-  // Staff snapshot amounts come from the frozen investment resolver.
-  assert.match(page, /resolveProposalInvestment\(proposal\)/);
+  // Staff snapshot metrics read each frozen field directly (a single
+  // range endpoint is not a final price).
+  assert.match(page, /proposal\.sendSnapshot\.priceLow/);
+  assert.match(page, /proposal\.sendSnapshot\.priceHigh/);
+  assert.match(page, /proposal\.sendSnapshot\.finalPrice/);
 });
