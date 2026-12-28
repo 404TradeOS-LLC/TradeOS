@@ -986,3 +986,4 @@ As of 2026-12-27, the following draft PRs were `status:do-not-merge` — not mer
 | #1638 | feat(518): catalog price-freshness surfacing + estimate-line recipe snapshots |
 | #1661 | feat(field): dark offline note outbox + clientMutationId dedupe, migration staged |
 | #1662 | feat(s103): dispute card/banner, Stripe link-out, portal-silent, gated re-request (dark, sandbox only) |
+| #1702 | feat(field): dark offline foundation — SW app-shell + dedupe scope hardening (stacked on #1661, held) |
