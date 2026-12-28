@@ -16,6 +16,10 @@ related_code:
 
 Workspace Settings and CRM company profile saves serialize updates to the shared organization settings document. Concurrent writes preserve keys owned by the other save path.
 
+## Athena chat rate limit (dark)
+
+`POST /api/v1/athena/chat` carries a per-user rate limiter (`athenaChatRateLimit.ts`, keyed `orgId:userId` from the authenticated context) that is inert unless `ATHENA_CHAT_RATE_LIMIT_ENABLED` is exactly `"true"`. When enabled, the default budget is 30 requests per 5 minutes per user (`ATHENA_CHAT_RATE_LIMIT_WINDOW_MS` / `ATHENA_CHAT_RATE_LIMIT_MAX` override); excess requests receive HTTP 429 with `{ error: "Too many Athena chat requests, try again later" }` and standard `RateLimit` headers. The Gemini daily spend cap is separate and unchanged. Not enabled in any environment as of 2026-12-27.
+
 ## Athena daily spend visibility
 
 `GET /api/v1/athena/observability/daily-spend` uses the existing owner/admin observability gate. When real Gemini drafts are configured, returns `{ state, estimatedSpendUsd, capUsd, resetsAt }` for the authenticated organization and current UTC day. State is `below_limit` or `reached`. Deployments with inactive Gemini drafts receive `{ state: "inactive" }`. The endpoint reads the kernel’s existing recorded-spend ledger. A zero cap is reported as reached and continues to pause real drafts after the UTC reset.

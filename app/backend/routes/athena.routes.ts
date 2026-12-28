@@ -6,6 +6,7 @@ import { athenaConversationsController } from "../controllers/athenaConversation
 import { athenaMaterialIntakeController } from "../controllers/athenaMaterialIntake.controller";
 import { athenaMemoryController } from "../controllers/athenaMemory.controller";
 import { asyncHandler } from "../middleware/asyncHandler";
+import { athenaChatRateLimit } from "../middleware/athenaChatRateLimit";
 
 // Fluid PR-4: POST /chat runs outside the request-scoped RLS transaction so
 // the Gemini wait holds no pool connection. This router is mounted before
@@ -14,7 +15,12 @@ import { asyncHandler } from "../middleware/asyncHandler";
 // and every Athena persist opens its own short RLS session from it; the
 // remaining Athena routes stay behind databaseSession unchanged.
 export const athenaChatRouter = Router();
-athenaChatRouter.post("/chat", asyncHandler(athenaController.chat));
+// Per-user chat rate limit (lane5 security residue): dark behind
+// ATHENA_CHAT_RATE_LIMIT_ENABLED (inert unless exactly "true"), keyed
+// orgId:userId from the requireAuth context that runs before this
+// router in server.ts. Bounds request rate against the Gemini spend
+// surface; the daily spend cap itself is unchanged.
+athenaChatRouter.post("/chat", athenaChatRateLimit, asyncHandler(athenaController.chat));
 
 // S094: GET /capabilities answers from deployment configuration only —
 // it reads no database rows — so it mounts before databaseSession like

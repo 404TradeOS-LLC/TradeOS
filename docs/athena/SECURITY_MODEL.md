@@ -34,6 +34,10 @@ The server-only deployment configuration snapshot classifies credential presence
 Provider selection and capability discovery share the same server-side decision. Configuration contains no credential value. Tenant requests do not select an adapter or supply deployment credentials.
 
 
+## Chat request-rate limit (dark)
+
+`POST /api/v1/athena/chat` is guarded by a per-user rate limiter keyed on the verified `orgId:userId` pair (credential-hash fallback only if no auth context is present; never IP-keyed, because the web proxy egresses from shared IPs). It is inert unless `ATHENA_CHAT_RATE_LIMIT_ENABLED` is exactly `"true"`; when enabled the default budget is 30 requests per 5 minutes per user, excess returns HTTP 429 before the controller runs. This bounds request rate against the provider-spend surface; the per-organization daily/monthly spend guards remain authoritative and unchanged. Counts are per-instance (memory store), the same accepted limitation as the auth/memberships limiters.
+
 ## Trust boundaries
 
 1. HTTP caller to backend:

@@ -23,6 +23,8 @@ Material intake (2026-12-24, dark, PR #1599) does not assemble Athena context: `
 
 Deployment draft availability is resolved independently of context assembly. The configuration snapshot contains no context, actor identity, or credential value. The resolved deployment adapter controls delivery of the context already admitted by the kernel. The authenticated capability response exposes draft configuration without assembling context. Context providers continue to apply their existing scope and disclosure rules.
 
+Chat request rate is bounded separately from context assembly: `POST /api/v1/athena/chat` carries a dark per-user rate limiter (`ATHENA_CHAT_RATE_LIMIT_ENABLED`, default off; 30 requests / 5 minutes per `orgId:userId` when enabled) that rejects excess requests with HTTP 429 before any context is assembled. It changes no context section, budget, or provider contract.
+
 ## Required Context Sections
 
 Required means Athena recognizes the section contract, not that every section is
