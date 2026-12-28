@@ -88,6 +88,19 @@ describe("invoices", () => {
     ).toThrow(/lineTotal/);
   });
 
+  it("accepts progress-scaler residual distributed across multiple lines", () => {
+    // 10 x (0.1 x $10.03): products $1.003 each, cent-rounded $1.00,
+    // $0.03 residual distributed as +$0.01 on three lines.
+    const lines = Array.from({ length: 10 }, (_, i) => ({
+      description: `L${i}`,
+      quantity: 0.1,
+      unitOfMeasure: "each",
+      unitPrice: 10.03,
+      lineTotal: i < 3 ? 1.01 : 1.0,
+    }));
+    expect(invoiceCreateSchema.parse({ projectId: guid, lineItems: lines }).lineItems).toHaveLength(10);
+  });
+
   it("rejects many lines each deviating within the per-line bound in aggregate", () => {
     const lines = Array.from({ length: 100 }, (_, i) => ({
       description: `L${i}`,

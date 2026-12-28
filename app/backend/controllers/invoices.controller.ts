@@ -40,21 +40,18 @@ export const invoiceLineItemSchema = z.object({
 }).strict();
 
 const lineItemsSchema = z.array(invoiceLineItemSchema).superRefine((lines, ctx) => {
-  // Per-line cent rounding deviates <= half a cent; exactly one line
-  // (the largest) may additionally absorb the footing residual
+  // Per-line cent rounding deviates <= half a cent; the progress
+  // scaler may distribute the footing residual across several lines
   // (<= half a cent per line). The aggregate supplied total must
   // still match the aggregate product within rounding, so the
   // per-line allowance cannot compound across many lines.
   const deviations = lines.map((line) =>
     line.lineTotal === undefined ? null : line.lineTotal - line.quantity * line.unitPrice,
   );
-  const residualCarriers = deviations.filter(
-    (deviation) => deviation !== null && Math.abs(deviation) > 0.005 + 1e-9,
-  ).length;
   deviations.forEach((deviation, index) => {
     if (deviation === null) return;
     const roundingBound = 0.005 + 0.005 * lines.length;
-    if (Math.abs(deviation) > roundingBound + 1e-9 || residualCarriers > 1) {
+    if (Math.abs(deviation) > roundingBound + 1e-9) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: [index, "lineTotal"],
