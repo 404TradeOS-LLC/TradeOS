@@ -51,8 +51,7 @@ const lineItemsSchema = z.array(invoiceLineItemSchema).superRefine((lines, ctx) 
   const residualCarriers = deviations.filter(
     (deviation) => deviation !== null && Math.abs(deviation) > 0.005 + 1e-9,
   ).length;
-  lines.forEach((line, index) => {
-    const deviation = deviations[index];
+  deviations.forEach((deviation, index) => {
     if (deviation === null) return;
     const roundingBound = 0.005 + 0.005 * lines.length;
     if (Math.abs(deviation) > roundingBound + 1e-9 || residualCarriers > 1) {
