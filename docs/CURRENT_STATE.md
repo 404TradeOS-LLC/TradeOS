@@ -101,6 +101,28 @@ related_code:
   - .github/workflows/verify-repository.yml
 ---
 
+## Athena operator cleanup — on branch, dark, not deployed (2026-12-27)
+
+Branch `prep/cleanup-athena-operator-dec27` (PR #1687, stacked on
+`prep/lane6-athena-enable-dec26`) collapses the seven Athena operator
+tabs to four — Operations, Approvals, Traces, and Models & Cost
+(`web/src/lib/athena-operator-nav.ts`). Overview, Events & DLQ, and Tool
+health become views inside Operations (`?view=overview|events|tools`,
+beside the default Recovery view; only the selected view loads its
+data), and the legacy `/athena/ops`, `/athena/events`, and
+`/athena/tools` routes redirect to the matching view with the window
+preserved. Same backends and the same owner/admin
+`getAthenaOperatorContext()` gate; no new permissions. The approvals
+queue is review/audit only: the manual "submit approval request" form
+and its server action are removed (the kernel submits approvals; the
+backend submission route is unchanged). On `/athena`, starter prompts
+only fill the composer (tapping never sends) and the workspace states
+whether a record is attached to requests or Athena is answering from
+the whole business. This is a dark draft only — not merged, not
+deployed, and no behavior changes in any running environment until it
+lands through the normal merge/deploy path. See `docs/athena/README.md`
+and `docs/modules/settings-and-operations.md`.
+
 ## Athena Q4 actuals learning — first slice on branch, dark, not enabled (2026-12-24)
 
 Branch `feat/athena-actuals-learning-phase1` (PR #1605) carries the Q4
