@@ -5,6 +5,7 @@ import {
   GEMINI_USD_PER_MILLION_INPUT_TOKENS,
   GEMINI_USD_PER_MILLION_OUTPUT_TOKENS,
 } from "../modules/athena-kernel/provider";
+import { EVAL_ROUTING_ACCURACY_FLOOR } from "../modules/athena-eval/runner";
 import {
   compareRoutingCandidates,
   createIncumbentRoutingCandidate,
@@ -28,21 +29,26 @@ import {
  * comparison in the first place).
  *
  * Fail-closed: refuses to run unless ATHENA_ROUTING_LIVE_EVAL=1 and
- * GEMINI_API_KEY is present, and the run budget stays at or below
- * the existing daily spend cap (ATHENA_DAILY_SPEND_CAP_USD, default
- * $1) with no cap change. Cases run sequentially; the harness stops
- * before starting a new case once estimated spend reaches the
- * budget, and a truncated run is recorded as blocked — never
- * retried with a bigger budget. There is no per-case retry either:
- * a provider error scores that case wrong, so spend is never burned
- * invisibly. CI never sets the opt-in.
+ * GEMINI_API_KEY is present, and the PER-RUN budget stays at or
+ * below the daily-cap value (ATHENA_DAILY_SPEND_CAP_USD, default $1)
+ * with no cap change. This is a per-run limit only: persisted daily
+ * spend is neither consulted nor recorded, so repeated invocations
+ * each receive a fresh per-run allowance — it does not enforce the
+ * $1/day cap. Cases run sequentially; the harness admits a case
+ * only when spend so far plus a conservative reserved per-case
+ * bound fits the budget, and a truncated or below-floor run is
+ * recorded as blocked — never retried with a bigger budget. There
+ * is no per-case retry either: a provider error scores that case
+ * wrong, so spend is never burned invisibly. CI never sets the
+ * opt-in.
  *
  * Run (from app/, in an environment that actually has the key):
  *   ATHENA_ROUTING_LIVE_EVAL=1 npm run athena:eval:routing-live
  *
- * Exit codes: 0 = comparison completed (any accuracy — supplemental,
- * not a gate); 2 = gate refused (no opt-in / no key / over cap);
- * 3 = budget-truncated, recorded as blocked.
+ * Exit codes: 0 = comparison completed at or above the
+ * deterministic floor (supplemental, not a gate); 2 = gate refused
+ * (no opt-in / no key / over cap); 3 = blocked (budget-truncated,
+ * incomplete spend accounting, or below the deterministic floor).
  */
 
 // Classification answers are one small JSON object; 256 output
@@ -51,6 +57,16 @@ import {
 // and the incumbent it is compared against is deterministic.
 const ROUTING_LIVE_EVAL_MAX_OUTPUT_TOKENS = 256;
 const ROUTING_LIVE_EVAL_TIMEOUT_MS = 30_000;
+// Conservative per-case reservation bound: the fixed classification
+// prompt plus a fixture message is well under 8,192 input tokens,
+// and output is capped above. The harness reserves this bound
+// before admitting each case, so estimated spend cannot cross the
+// per-run budget by starting one call too many; unmeasured usage is
+// charged at the bound instead of reading as free.
+const ROUTING_LIVE_EVAL_RESERVED_CASE_USD =
+  (8192 / 1_000_000) * GEMINI_USD_PER_MILLION_INPUT_TOKENS +
+  (ROUTING_LIVE_EVAL_MAX_OUTPUT_TOKENS / 1_000_000) *
+    GEMINI_USD_PER_MILLION_OUTPUT_TOKENS;
 
 interface GeminiGenerateContentResponse {
   candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
@@ -58,6 +74,7 @@ interface GeminiGenerateContentResponse {
     promptTokenCount?: number;
     candidatesTokenCount?: number;
     thoughtsTokenCount?: number;
+    totalTokenCount?: number;
   };
   modelVersion?: string;
 }
@@ -107,12 +124,27 @@ async function main(): Promise<void> {
       .map((part) => part.text ?? "")
       .join("");
     const inputTokens = payload.usageMetadata?.promptTokenCount;
-    const outputTokens =
+    let outputTokens =
       payload.usageMetadata?.candidatesTokenCount !== undefined ||
       payload.usageMetadata?.thoughtsTokenCount !== undefined
         ? (payload.usageMetadata?.candidatesTokenCount ?? 0) +
           (payload.usageMetadata?.thoughtsTokenCount ?? 0)
         : undefined;
+    // Aggregate fallback (mirrors the production provider): with no
+    // output breakdown, validated total - prompt is the output count,
+    // so calculable usage is never dropped to unmeasured.
+    const totalTokens = payload.usageMetadata?.totalTokenCount;
+    if (
+      outputTokens === undefined &&
+      inputTokens !== undefined &&
+      Number.isSafeInteger(inputTokens) &&
+      inputTokens >= 0 &&
+      totalTokens !== undefined &&
+      Number.isSafeInteger(totalTokens) &&
+      totalTokens >= inputTokens
+    ) {
+      outputTokens = totalTokens - inputTokens;
+    }
     const estimatedUsd =
       inputTokens !== undefined && outputTokens !== undefined
         ? (inputTokens / 1_000_000) * GEMINI_USD_PER_MILLION_INPUT_TOKENS +
@@ -139,6 +171,7 @@ async function main(): Promise<void> {
   const candidate = await runRoutingCandidateEval(
     createModelRoutingCandidate({
       label: `C1 model-routed intent classification (${model})`,
+      reservedCaseUsd: ROUTING_LIVE_EVAL_RESERVED_CASE_USD,
       generate,
     }),
     { budgetUsd: gate.budgetUsd },
@@ -152,7 +185,18 @@ async function main(): Promise<void> {
   console.log(
     "Supplemental only: no routing change follows from this run without the recorded decision (Volume 12).",
   );
-  if (!candidate.complete) process.exitCode = 3;
+  // Documented live procedure (Volume 12): a run below the
+  // deterministic floor stops and is recorded as blocked, exactly
+  // like a budget-truncated run — never a quiet pass. This live-run
+  // status is separate from the unchanged deterministic CI gate.
+  const belowFloor =
+    candidate.intentAccuracyReport.rate < EVAL_ROUTING_ACCURACY_FLOOR;
+  if (!candidate.complete || !candidate.accountingComplete || belowFloor) {
+    console.log(
+      `BLOCKED: ${!candidate.complete ? "budget-truncated run" : !candidate.accountingComplete ? "incomplete spend accounting" : `intent accuracy ${candidate.intentAccuracyReport.rate.toFixed(4)} below the deterministic floor ${EVAL_ROUTING_ACCURACY_FLOOR.toFixed(4)}`}; recorded as blocked, not retried with a bigger budget.`,
+    );
+    process.exitCode = 3;
+  }
 }
 
 main().catch((error: unknown) => {

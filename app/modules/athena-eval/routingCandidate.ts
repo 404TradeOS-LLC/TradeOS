@@ -25,13 +25,16 @@
  * gate. Live numbers produced through this harness are supplemental
  * only, never the gate (Volume 12 live-scoring rules).
  *
- * Spend discipline (Volume 12): a live run stays inside the existing
- * Gemini $1/day spend cap with no cap change. The harness runs cases
- * sequentially, accumulates each case's estimated USD, and stops
- * before starting a new case once the budget is reached — a run that
- * hits the budget is recorded as truncated/blocked, never retried
- * with a bigger budget. The budget may only be set at or below the
- * parsed daily cap (`parseDailySpendCapUsd`); see
+ * Spend discipline (Volume 12): the per-run budget may only be set at
+ * or below the parsed daily-cap value (`parseDailySpendCapUsd`), but
+ * this is a PER-RUN limit, not enforcement of the $1/day cap: these
+ * direct calls neither consult persisted daily spend nor write the
+ * generation records the daily control reads, so repeated manual
+ * invocations each receive a fresh per-run allowance. The harness
+ * runs cases sequentially and admits a case only when cumulative
+ * estimated spend plus a conservative reserved per-case cost bound
+ * stays within the budget — a run that hits the budget is recorded
+ * as truncated/blocked, never retried with a bigger budget. See
  * `resolveRoutingLiveEvalGate`.
  */
 import {
@@ -95,7 +98,31 @@ export interface EvalRoutingCandidateAnswer {
 export interface EvalRoutingCandidate {
   id: string;
   label: string;
+  /**
+   * Conservative upper bound on one case's estimated USD, reserved
+   * against the budget before the case is admitted. Spend-incurring
+   * candidates must declare it; when neither the candidate nor the
+   * run options declare a bound, the harness reserves the whole
+   * budget per case (fail-safe: at most one unmeasured call runs).
+   * Zero is only honest for candidates that cannot spend (C0).
+   */
+  reservedCaseUsd?: number;
   route(message: string): Promise<EvalRoutingCandidateAnswer>;
+}
+
+/**
+ * Candidate failure that still incurred (or may have incurred) spend:
+ * carries the generation usage so the harness charges it against the
+ * budget even though the case scores wrong. A malformed model answer
+ * with billed usage must never read as zero cost.
+ */
+export class EvalRoutingCandidateError extends Error {
+  readonly usage?: EvalRoutingCandidateUsage;
+  constructor(message: string, usage?: EvalRoutingCandidateUsage) {
+    super(message);
+    this.name = "EvalRoutingCandidateError";
+    this.usage = usage;
+  }
 }
 
 export interface EvalRoutingCandidateCaseResult {
@@ -131,6 +158,11 @@ export interface EvalRoutingCandidateReport {
   budgetUsd: number;
   /** Cases whose candidate reported no estimatedUsd (spend unmeasured). */
   usageUnknownCount: number;
+  /**
+   * False when a case's spend was unmeasured and no reserved bound
+   * covered it; admission stops there and the run cannot decide.
+   */
+  accountingComplete: boolean;
   totalLatencyMs: number;
 }
 
@@ -142,6 +174,14 @@ export interface RunRoutingCandidateEvalOptions {
    * cap (the live gate enforces this). 0 runs no cases.
    */
   budgetUsd?: number;
+  /**
+   * Conservative per-case cost bound reserved before admission;
+   * overrides the candidate's own `reservedCaseUsd`. A case is
+   * admitted only when spend so far plus this bound fits the budget,
+   * so a budget smaller than one request runs no cases. Unmeasured
+   * usage is charged at this bound.
+   */
+  reservedCaseUsd?: number;
   /** Injectable clock for latency measurement (tests). */
   now?: () => number;
 }
@@ -173,38 +213,60 @@ export async function runRoutingCandidateEval(
   const budgetUsd = options.budgetUsd ?? ATHENA_DEFAULT_DAILY_SPEND_CAP_USD;
   const now = options.now ?? Date.now;
 
+  const declaredBound = options.reservedCaseUsd ?? candidate.reservedCaseUsd;
+  const reservedCaseUsd =
+    declaredBound !== undefined &&
+    Number.isFinite(declaredBound) &&
+    declaredBound >= 0
+      ? declaredBound
+      : Math.max(budgetUsd, 0);
+
   const results: EvalRoutingCandidateCaseResult[] = [];
   const notRunCaseIds: string[] = [];
   let totalEstimatedUsd = 0;
   let totalLatencyMs = 0;
   let usageUnknownCount = 0;
+  let accountingComplete = true;
 
   for (const c of cases) {
-    if (totalEstimatedUsd >= budgetUsd) {
+    if (
+      budgetUsd <= 0 ||
+      !accountingComplete ||
+      totalEstimatedUsd + reservedCaseUsd > budgetUsd
+    ) {
       notRunCaseIds.push(c.id);
       continue;
     }
     const startedAt = now();
     let answer: EvalRoutingCandidateAnswer | null = null;
     let errorDetail: string | null = null;
+    let errorUsage: EvalRoutingCandidateUsage | undefined;
     try {
       answer = await candidate.route(c.message);
     } catch (error) {
       errorDetail =
         error instanceof Error ? error.message : "Unknown candidate error";
+      if (error instanceof EvalRoutingCandidateError) {
+        errorUsage = error.usage;
+      }
     }
     const latencyMs = Math.max(0, now() - startedAt);
     totalLatencyMs += latencyMs;
 
-    const estimatedUsd = answer?.usage?.estimatedUsd;
-    const usageUnknown = estimatedUsd === undefined;
-    if (usageUnknown) usageUnknownCount += 1;
-    const caseUsd =
+    const estimatedUsd = (answer?.usage ?? errorUsage)?.estimatedUsd;
+    const usageMeasured =
       estimatedUsd !== undefined &&
       Number.isFinite(estimatedUsd) &&
-      estimatedUsd > 0
-        ? estimatedUsd
-        : 0;
+      estimatedUsd >= 0;
+    const usageUnknown = !usageMeasured;
+    if (usageUnknown) {
+      usageUnknownCount += 1;
+      // Unmeasured is never free: retain the reserved bound as the
+      // charge. With no positive bound there is no safe charge, so
+      // stop admitting further calls and mark accounting incomplete.
+      if (reservedCaseUsd <= 0) accountingComplete = false;
+    }
+    const caseUsd = usageMeasured ? estimatedUsd : reservedCaseUsd;
     totalEstimatedUsd += caseUsd;
 
     const intentCorrect = answer !== null && answer.intent === c.expectedIntent;
@@ -253,6 +315,7 @@ export async function runRoutingCandidateEval(
     totalEstimatedUsd,
     budgetUsd,
     usageUnknownCount,
+    accountingComplete,
     totalLatencyMs,
   };
 }
@@ -268,6 +331,7 @@ export function createIncumbentRoutingCandidate(): EvalRoutingCandidate {
   return {
     id: "c0-keyword-classifier",
     label: "C0 incumbent keyword classifier (athena-router)",
+    reservedCaseUsd: 0,
     async route(message: string): Promise<EvalRoutingCandidateAnswer> {
       const decision = routeAthenaRequest(message).decision;
       return {
@@ -320,8 +384,8 @@ export function buildRoutingCandidatePrompt(message: string): string {
     "",
     "Requested context intents (exact set, may be empty):",
     "- dispatch_overview: include for dispatch_overview intent.",
-    "- knowledge_lookup and costbook_lookup: include both for knowledge_lookup intent.",
-    "- estimate_review and costbook_lookup: include both when the message asks to review, price, or build an estimate.",
+    "- knowledge_lookup and costbook_lookup: include both for knowledge_lookup intent, except estimate questions (next rule).",
+    "- estimate_review and costbook_lookup: include both INSTEAD of the knowledge pair when the message asks about an estimate — review, price, build, or read-only total/quote questions about an estimate use this pair, never knowledge_lookup context.",
     "- memory_preferences: add when the message explicitly asks to use remembered preferences, usual markup, or past choices.",
     "- code_references and mutate_business_record request no context: use [].",
     "",
@@ -402,19 +466,31 @@ export function parseRoutingCandidateAnswer(
 export function createModelRoutingCandidate(input: {
   id?: string;
   label?: string;
+  /** Conservative per-case cost bound reserved before admission. */
+  reservedCaseUsd?: number;
   generate: EvalRoutingModelGenerate;
 }): EvalRoutingCandidate {
   return {
     id: input.id ?? "c1-model-routed",
     label: input.label ?? "C1 model-routed intent classification",
+    reservedCaseUsd: input.reservedCaseUsd,
     async route(message: string): Promise<EvalRoutingCandidateAnswer> {
       const generation = await input.generate(
         buildRoutingCandidatePrompt(message),
       );
-      return {
-        ...parseRoutingCandidateAnswer(generation.text),
-        usage: generation.usage,
-      };
+      try {
+        return {
+          ...parseRoutingCandidateAnswer(generation.text),
+          usage: generation.usage,
+        };
+      } catch (error) {
+        // The call was billed whether or not the answer parses:
+        // carry usage through the error so the harness charges it.
+        throw new EvalRoutingCandidateError(
+          error instanceof Error ? error.message : "Unknown candidate error",
+          generation.usage,
+        );
+      }
     },
   };
 }
@@ -444,6 +520,19 @@ export function compareRoutingCandidates(
       verdict: "inconclusive_incomplete_run",
       detail:
         "A truncated run cannot decide the comparison; finish the full case set inside the budget first.",
+    };
+  }
+  const incumbentCaseIds = incumbent.cases.map((c) => c.id).sort();
+  const candidateCaseIds = candidate.cases.map((c) => c.id).sort();
+  if (
+    incumbent.intentAccuracyReport.n !== candidate.intentAccuracyReport.n ||
+    incumbentCaseIds.length !== candidateCaseIds.length ||
+    incumbentCaseIds.some((id, index) => id !== candidateCaseIds[index])
+  ) {
+    return {
+      verdict: "inconclusive_incomplete_run",
+      detail:
+        "The reports cover different case sets (case IDs or n differ); a comparison is only valid on the identical case set.",
     };
   }
   const incumbentRate = incumbent.intentAccuracyReport;
@@ -521,9 +610,12 @@ export type RoutingLiveEvalGate =
  * Fail-closed gate for the manual live C1 run. All of: explicit
  * opt-in (`ATHENA_ROUTING_LIVE_EVAL=1`), a GEMINI_API_KEY present in
  * the environment (presence only — the value is never read here,
- * echoed, or logged), and a budget at or below the existing daily
- * spend cap (no cap change; a 0 cap is the kill switch and blocks).
- * CI never sets the opt-in, so the live half cannot run by accident.
+ * echoed, or logged), and a PER-RUN budget at or below the parsed
+ * daily-cap value (no cap change; a 0 cap is the kill switch and
+ * blocks). This does not enforce the daily cap itself: persisted
+ * daily spend is neither consulted nor recorded, so each manual
+ * invocation receives its own per-run allowance. CI never sets the
+ * opt-in, so the live half cannot run by accident.
  */
 export function resolveRoutingLiveEvalGate(
   env: NodeJS.ProcessEnv,
@@ -555,7 +647,7 @@ export function resolveRoutingLiveEvalGate(
       );
     } else if (parsed > capUsd) {
       reasons.push(
-        `${ROUTING_LIVE_EVAL_BUDGET_ENV_VAR} exceeds the daily spend cap; the live run stays inside the existing cap with no cap change`,
+        `${ROUTING_LIVE_EVAL_BUDGET_ENV_VAR} exceeds the daily-cap value; the per-run budget stays at or below it with no cap change`,
       );
     } else {
       budgetUsd = parsed;

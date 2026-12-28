@@ -371,12 +371,16 @@ The floor stays 1.0.
 
 ### Live-scoring design (harness built Dec 25, 2026; live run not yet run)
 
-When C1 is scored live, the run stays inside the existing Gemini $1/day
-spend cap with no cap change, uses the same RO case set plus the grown
+When C1 is scored live, the per-run budget stays at or below the Gemini
+$1/day cap value with no cap change (a per-run limit only: persisted
+daily spend is neither consulted nor recorded, so repeated invocations
+each receive a fresh allowance — this does not enforce the daily cap),
+uses the same RO case set plus the grown
 routing set, and reports intent / risk-hint / context-intents accuracy
 with n + 95% intervals beside the deterministic numbers — live numbers
-are supplemental, never the gate, and a live run that exceeds the cap or
-falls below the deterministic floor stops and is recorded as blocked, not
+are supplemental, never the gate, and a live run that exceeds its
+per-run budget or falls below the deterministic floor stops and is
+recorded as blocked (exit 3), not
 retried with a bigger budget.
 
 C1 is deliberately NOT implemented as a production routing strategy:
@@ -387,9 +391,10 @@ every caller. Instead the comparison runs through an eval-only harness
 candidate interface inside athena-eval that scores any candidate on the
 same 44 `EVAL_ROUTING_CASES` with the same metrics, applies the decision
 rule above (strictly higher intent accuracy AND non-overlapping 95%
-intervals — while C0 is 44/44 a candidate can at best tie), and stops
-before starting a new case once cumulative estimated spend reaches the
-budget. Scoring C0 through the harness reproduces the deterministic gate
+intervals — while C0 is 44/44 a candidate can at best tie), and admits
+a case only when cumulative estimated spend plus a conservative
+reserved per-case cost bound fits the budget (unmeasured usage is
+charged at the bound; billed usage on a malformed answer still counts). Scoring C0 through the harness reproduces the deterministic gate
 exactly (44/44 intent at the 1.0 floor, case-by-case parity asserted in
 `app/tests/athena-eval-routing-candidate.test.ts`, which runs inside
 `npm run athena:eval`). Malformed model answers and provider errors score
@@ -402,8 +407,9 @@ The live run itself is manual and fail-closed
 `ATHENA_ROUTING_LIVE_EVAL=1 npm run athena:eval:routing-live` from
 `app/`): it refuses without the explicit opt-in and a `GEMINI_API_KEY` in
 the environment (lane/CI environments have no key — it lives only on
-Vercel env vars), the budget may only be set at or below the parsed daily
-cap, and a budget-truncated run exits as blocked. The next step is
+Vercel env vars), the per-run budget may only be set at or below the
+parsed daily-cap value, and a budget-truncated, accounting-incomplete,
+or below-floor run exits as blocked. The next step is
 running that comparison once in an environment that has the key and
 recording the supplemental numbers here; no routing change follows
 without the recorded decision.

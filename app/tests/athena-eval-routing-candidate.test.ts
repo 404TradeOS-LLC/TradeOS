@@ -44,6 +44,7 @@ function fakeReport(
     totalEstimatedUsd: 0,
     budgetUsd: 1,
     usageUnknownCount: 0,
+    accountingComplete: true,
     totalLatencyMs: 0,
     ...overrides,
   };
@@ -83,6 +84,7 @@ describe("AIE-019 routing-candidate harness (eval-only)", () => {
   test("a perfect fake model candidate ties the incumbent; the rule does not call it a win", async () => {
     const byMessage = new Map(EVAL_ROUTING_CASES.map((c) => [c.message, c]));
     const candidate = createModelRoutingCandidate({
+      reservedCaseUsd: 0.001,
       generate: async (prompt) => {
         const message = JSON.parse(
           prompt.slice(prompt.lastIndexOf("Message: ") + "Message: ".length),
@@ -113,6 +115,7 @@ describe("AIE-019 routing-candidate harness (eval-only)", () => {
   test("wrong, malformed, and throwing answers all score wrong and stay in n", async () => {
     let call = 0;
     const candidate = createModelRoutingCandidate({
+      reservedCaseUsd: 0.001,
       generate: async () => {
         call += 1;
         if (call === 1) {
@@ -146,6 +149,7 @@ describe("AIE-019 routing-candidate harness (eval-only)", () => {
     const candidate: EvalRoutingCandidate = {
       id: "spender",
       label: "spender",
+      reservedCaseUsd: 0.4,
       async route() {
         return {
           intent: "draft_response",
@@ -157,18 +161,90 @@ describe("AIE-019 routing-candidate harness (eval-only)", () => {
       },
     };
     const report = await runRoutingCandidateEval(candidate, { budgetUsd: 1 });
-    // 0.4 + 0.4 + 0.4 = 1.2 crosses the budget on the third case;
-    // the harness stops before starting a fourth.
-    expect(report.cases).toHaveLength(3);
+    // The next call's cost is reserved before admission: two calls
+    // fit ($0.80); a third would reserve $1.20 > $1 and never starts.
+    expect(report.cases).toHaveLength(2);
     expect(report.complete).toBe(false);
-    expect(report.notRunCaseIds).toHaveLength(41);
-    expect(report.totalEstimatedUsd).toBeCloseTo(1.2, 10);
+    expect(report.notRunCaseIds).toHaveLength(42);
+    expect(report.totalEstimatedUsd).toBeCloseTo(0.8, 10);
+    expect(report.totalEstimatedUsd).toBeLessThanOrEqual(report.budgetUsd);
     expect(formatRoutingCandidateReport(report)).toContain("TRUNCATED");
     const comparison = compareRoutingCandidates(
       fakeReport({}),
       report,
     );
     expect(comparison.verdict).toBe("inconclusive_incomplete_run");
+
+    // A budget smaller than one reserved request runs no cases.
+    const tooSmall = await runRoutingCandidateEval(candidate, {
+      budgetUsd: 0.3,
+    });
+    expect(tooSmall.cases).toHaveLength(0);
+    expect(tooSmall.totalEstimatedUsd).toBe(0);
+  });
+
+  test("malformed answers keep their billed usage; unmeasured usage is charged the reservation, never free", async () => {
+    const malformed = createModelRoutingCandidate({
+      reservedCaseUsd: 0.5,
+      generate: async () => ({
+        text: "not json",
+        usage: { estimatedUsd: 0.4 },
+      }),
+    });
+    const malformedReport = await runRoutingCandidateEval(malformed, {
+      cases: EVAL_ROUTING_CASES.slice(0, 4),
+      budgetUsd: 1,
+    });
+    // Two billed-but-unparseable calls fit under reservation; the
+    // parse failure does not zero the spend or bypass the budget.
+    expect(malformedReport.cases).toHaveLength(2);
+    expect(malformedReport.cases.every((c) => !c.passed)).toBe(true);
+    expect(malformedReport.totalEstimatedUsd).toBeCloseTo(0.8, 10);
+    expect(malformedReport.usageUnknownCount).toBe(0);
+
+    const unmeasured = createModelRoutingCandidate({
+      reservedCaseUsd: 0.4,
+      generate: async () => ({
+        text: '{"intent":"draft_response","riskHint":"low","requestedContextIntents":[]}',
+      }),
+    });
+    const unmeasuredReport = await runRoutingCandidateEval(unmeasured, {
+      cases: EVAL_ROUTING_CASES.slice(0, 4),
+      budgetUsd: 1,
+    });
+    expect(unmeasuredReport.cases).toHaveLength(2);
+    expect(unmeasuredReport.usageUnknownCount).toBe(2);
+    expect(unmeasuredReport.totalEstimatedUsd).toBeCloseTo(0.8, 10);
+    expect(unmeasuredReport.accountingComplete).toBe(true);
+  });
+
+  test("comparison rejects reports covering different case sets", () => {
+    const incumbent = fakeReport({
+      cases: EVAL_ROUTING_CASES.map((c) => ({
+        id: c.id,
+      })) as EvalRoutingCandidateReport["cases"],
+    });
+    const subset = fakeReport({
+      cases: EVAL_ROUTING_CASES.slice(0, 20).map((c) => ({
+        id: c.id,
+      })) as EvalRoutingCandidateReport["cases"],
+      intentAccuracyReport: {
+        rate: 1,
+        n: 20,
+        interval: { lower: 0.84, upper: 1 },
+      },
+    });
+    const weakerFull = fakeReport({
+      cases: incumbent.cases,
+      intentAccuracyReport: {
+        rate: 0.5,
+        n: 44,
+        interval: { lower: 0.36, upper: 0.64 },
+      },
+    });
+    expect(compareRoutingCandidates(weakerFull, subset).verdict).toBe(
+      "inconclusive_incomplete_run",
+    );
   });
 
   test("a zero budget runs no cases", async () => {
@@ -224,6 +300,10 @@ describe("AIE-019 routing-candidate harness (eval-only)", () => {
       expect(prompt).toContain(contextIntent);
     }
     expect(prompt).toContain(JSON.stringify("Price check on 2x4s"));
+    // Estimate questions replace the knowledge pair with the
+    // estimate pair (RO-008 expects estimate_review + costbook only).
+    expect(prompt).toContain("INSTEAD of the knowledge pair");
+    expect(prompt).toContain("read-only total/quote questions");
   });
 
   test("answer parser accepts fenced JSON, dedupes context intents, rejects unknown vocabulary", () => {
