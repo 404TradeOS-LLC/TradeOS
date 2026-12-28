@@ -57,6 +57,10 @@ The deployment configuration resolver in `app/modules/athena-kernel/configuratio
 
 The runtime adapter factory and draft capability use one provider decision. Google reads `ATHENA_GEMINI_MODEL` and defaults to `gemini-3.5-flash-lite` when unset or blank. Google without a configured key resolves to the disabled adapter. Fake mode remains deployment-selected.
 
+## Chat rate limit (dark, 2026-12-27)
+
+`POST /api/v1/athena/chat` carries a per-user (`orgId:userId`) rate limiter, inert unless `ATHENA_CHAT_RATE_LIMIT_ENABLED` is exactly `"true"` (default 30 requests / 5 minutes when enabled). It bounds request rate against the Gemini spend surface; the daily spend cap is unchanged and spend reservation remains a follow-up after the #1631 enable stack. Not enabled in any environment.
+
 ## Binding Decisions
 
 1. Athena is one assistant that dynamically adopts different capabilities.

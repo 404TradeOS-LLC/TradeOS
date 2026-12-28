@@ -53,6 +53,7 @@ jest.mock("../backend/controllers/settings.controller", () => new Proxy({}, { ge
 jest.mock("../backend/controllers/supplierDatabase.controller", () => new Proxy({}, { get: () => stubController }));
 jest.mock("../backend/controllers/supplierIntegration.controller", () => new Proxy({}, { get: () => stubController }));
 jest.mock("../backend/middleware/aiEstimateRateLimit", () => ({ aiEstimateRateLimit: passThrough }));
+jest.mock("../backend/middleware/athenaChatRateLimit", () => ({ athenaChatRateLimit: passThrough }));
 jest.mock("../backend/middleware/auth", () => ({ requireAuth: passThrough }));
 jest.mock("../backend/middleware/customerPortal", () => ({
   requireCustomerPortalSession: passThrough,
