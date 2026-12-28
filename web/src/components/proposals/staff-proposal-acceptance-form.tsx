@@ -12,7 +12,7 @@ import { Label } from "@/components/ui/label";
  * acceptance captures who accepted. The beta run showed a one-click
  * "Mark accepted" with no signer, so the acceptance carried no proof of
  * who accepted — and the staff portal preview's "Accept proposal" had
- * the same gap. Both surfaces share this form, which requires all
+ * the same gap. This form requires all
  * three, mirroring the governed portal approval form (DES-10-F7): the
  * customer's printed name, a drawn signature, and staff confirmation
  * that the customer provided them. A typed name alone is not
@@ -30,12 +30,10 @@ import { Label } from "@/components/ui/label";
 export function StaffProposalAcceptanceForm({
   projectId,
   proposalId,
-  portal = false,
   submitLabel = "Mark accepted",
 }: {
   projectId: string;
   proposalId: string;
-  portal?: boolean;
   submitLabel?: string;
 }) {
   const [acceptState, acceptAction, acceptPending] = useActionState(acceptProposalAction, undefined);
@@ -49,7 +47,6 @@ export function StaffProposalAcceptanceForm({
     <form action={acceptAction} className="space-y-3 rounded-lg border border-border/70 bg-muted/20 p-4">
       <input type="hidden" name="proposalId" value={proposalId} />
       <input type="hidden" name="projectId" value={projectId} />
-      {portal ? <input type="hidden" name="portal" value="true" /> : null}
       <div>
         <p className="font-medium">Record customer acceptance</p>
         <p className="mt-1 text-xs text-muted-foreground">

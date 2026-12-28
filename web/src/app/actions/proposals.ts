@@ -382,7 +382,6 @@ export async function markProposalViewedAction(_prev: FormActionState, formData:
   const token = await getSessionToken();
   const id = String(formData.get("proposalId") ?? "");
   const projectId = String(formData.get("projectId") ?? "");
-  const portal = String(formData.get("portal") ?? "") === "true";
 
   try {
     await apiFetch(`/api/v1/proposals/${id}/mark-viewed`, { method: "POST", token: token ?? undefined });
@@ -391,9 +390,6 @@ export async function markProposalViewedAction(_prev: FormActionState, formData:
   }
 
   revalidatePath(`/projects/${projectId}/proposals/${id}`);
-  if (portal) {
-    redirect(`/portal/proposals/${id}`);
-  }
   redirect(`/projects/${projectId}/proposals/${id}`);
 }
 
@@ -401,14 +397,10 @@ export async function markProposalViewedSubmit(formData: FormData): Promise<void
   const token = await getSessionToken();
   const id = String(formData.get("proposalId") ?? "");
   const projectId = String(formData.get("projectId") ?? "");
-  const portal = String(formData.get("portal") ?? "") === "true";
 
   await apiFetch(`/api/v1/proposals/${id}/mark-viewed`, { method: "POST", token: token ?? undefined });
 
   revalidatePath(`/projects/${projectId}/proposals/${id}`);
-  if (portal) {
-    redirect(`/portal/proposals/${id}`);
-  }
   redirect(`/projects/${projectId}/proposals/${id}`);
 }
 
@@ -416,7 +408,6 @@ export async function acceptProposalAction(_prev: FormActionState, formData: For
   const token = await getSessionToken();
   const id = String(formData.get("proposalId") ?? "");
   const projectId = String(formData.get("projectId") ?? "");
-  const portal = String(formData.get("portal") ?? "") === "true";
   // Beta fix-list item #7 (first slice): the staff "Mark accepted" was a
   // one-click submit with no signer captured, so the acceptance carried
   // no proof of who accepted. Staff acceptance now requires the same
@@ -443,9 +434,6 @@ export async function acceptProposalAction(_prev: FormActionState, formData: For
   }
 
   revalidatePath(`/projects/${projectId}/proposals/${id}`);
-  if (portal) {
-    redirect(`/portal/projects/${projectId}`);
-  }
   redirect(`/projects/${projectId}/proposals/${id}`);
 }
 
@@ -453,7 +441,6 @@ export async function acceptProposalSubmit(formData: FormData): Promise<void> {
   const token = await getSessionToken();
   const id = String(formData.get("proposalId") ?? "");
   const projectId = String(formData.get("projectId") ?? "");
-  const portal = String(formData.get("portal") ?? "") === "true";
   // Same staff-acceptance proof as acceptProposalAction: a signer name
   // plus a drawn signature, confirmed as customer-provided.
   const signerName = String(formData.get("signerName") ?? "").trim();
@@ -470,9 +457,6 @@ export async function acceptProposalSubmit(formData: FormData): Promise<void> {
   });
 
   revalidatePath(`/projects/${projectId}/proposals/${id}`);
-  if (portal) {
-    redirect(`/portal/projects/${projectId}`);
-  }
   redirect(`/projects/${projectId}/proposals/${id}`);
 }
 
@@ -599,7 +583,6 @@ export async function rejectProposalAction(_prev: FormActionState, formData: For
   const token = await getSessionToken();
   const id = String(formData.get("proposalId") ?? "");
   const projectId = String(formData.get("projectId") ?? "");
-  const portal = String(formData.get("portal") ?? "") === "true";
 
   try {
     await apiFetch(`/api/v1/proposals/${id}/reject`, { method: "POST", token: token ?? undefined });
@@ -608,9 +591,6 @@ export async function rejectProposalAction(_prev: FormActionState, formData: For
   }
 
   revalidatePath(`/projects/${projectId}/proposals/${id}`);
-  if (portal) {
-    redirect(`/portal/projects/${projectId}`);
-  }
   redirect(`/projects/${projectId}/proposals/${id}`);
 }
 

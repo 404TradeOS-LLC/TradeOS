@@ -1,4 +1,3 @@
-import Link from "next/link";
 import { voidContractAction } from "@/app/actions/contracts";
 import { ActivityTimeline } from "@/components/shared/activity-timeline";
 import { PageHeader } from "@/components/shared/page-header";
@@ -107,9 +106,6 @@ export default async function ContractDetailPage({ params }: { params: Promise<{
             Download PDF
           </a>
 
-          <Link href={`/portal/contracts/${contract.id}`} className={buttonVariants({ variant: "outline" })}>
-            Open customer portal view
-          </Link>
 
           {contract.status !== "signed" && contract.status !== "voided" && (
             <>

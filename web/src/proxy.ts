@@ -17,7 +17,6 @@ export const config = {
     "/finish-setup/:path*",
     "/field/:path*",
     "/onboarding/:path*",
-    "/portal/:path*",
     "/projects/:path*",
     "/settings/:path*",
     "/team-time/:path*",

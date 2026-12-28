@@ -81,12 +81,17 @@ export class CrmService {
     });
     if (!row) throw new ApiError(404, `Customer ${customerId} not found`);
 
-    const notes = await prisma.comment.findMany({
+    const customerNotes = await prisma.comment.findMany({
       where: { orgId, entityType: "customer", entityId: customerId },
       orderBy: { createdAt: "desc" },
     });
 
-    return { ...row, notes };
+    // The comment thread must not shadow the scalar Customer.notes text:
+    // returning it as `notes` made the customer detail page render a
+    // Comment[] as a React child (throw with >=1 comment, stray empty
+    // "Notes" heading with none). Scalar stays `notes`; thread is
+    // `customerNotes`.
+    return { ...row, customerNotes };
   }
 
   async updateCustomer(orgId: string, customerId: string, input: UpdateCustomerInput) {
