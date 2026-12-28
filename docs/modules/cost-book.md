@@ -573,3 +573,6 @@ The same proposed pilot registers `tradeos.athena.tools.costbook.code.references
 
 
 Malformed-ID handling (2026-12-14, UUID-gate sweep following #1427): UUID path parameters across cost-database, labor, materials, equipment, assemblies, and costbook routes (including codes permit-task/fee-review/estimate IDs) return `400 Validation failed` when malformed, before the controller. The starter-catalog `:templateId` is a slug (e.g. `site-excavation`) and the ABC `:itemNumber` is an opaque item number; neither is UUID-gated. The permit-task and fee-review list `?projectId=` query parameter is likewise UUID-validated in the controller.
+
+
+Note (2026-12-28, Athena honesty lane, held draft): Costbook rows carry additive `priceAsOf` (oldest priced-component date for org rows, corpus sourceDate for reference rows) and Athena Costbook tools label D1/D2 freshness (material 90 days, labor 12 months, undated/non-documented reference pricing unverified). Pre-LSA-#26-128 Indiana plumbing passages (675 IAC 16-1.4 effective before 2026-11-27) are stale-labelled "unverified — reference data, confirm before quoting" until recollection. Athena generation ledger gains a `reserved` status for reserve-before-call/settle-after daily spend accounting (cap unchanged). Nothing merged, deployed, or enabled.

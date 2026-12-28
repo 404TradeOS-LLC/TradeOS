@@ -125,3 +125,6 @@ This reduces unrelated catalog suggestions in advisory retrieval.
 Malformed-ID handling (2026-12-14, UUID-gate sweep following #1427): UUID path parameters on these routes are rejected with the central Zod `400 Validation failed` before the controller runs, instead of reaching Prisma's UUID columns and returning a generic `500`. Well-formed UUIDs, authorization, and tenant scoping are unchanged.
 
 - 2026-12-21 (PR #1516): AI estimate-assist gains ask-first scope questions and visible waste math (see `modules/ai-estimate-assist.md`); noted here only because this doc shares the same `DOC_OWNERSHIP.yml` grouping — it did not change activity events, notifications, or anything in `app/modules/intelligence/*`
+
+
+Note (2026-12-28, Athena honesty lane, held draft): Costbook rows carry additive `priceAsOf` (oldest priced-component date for org rows, corpus sourceDate for reference rows) and Athena Costbook tools label D1/D2 freshness (material 90 days, labor 12 months, undated/non-documented reference pricing unverified). Pre-LSA-#26-128 Indiana plumbing passages (675 IAC 16-1.4 effective before 2026-11-27) are stale-labelled "unverified — reference data, confirm before quoting" until recollection. Athena generation ledger gains a `reserved` status for reserve-before-call/settle-after daily spend accounting (cap unchanged). Nothing merged, deployed, or enabled.
