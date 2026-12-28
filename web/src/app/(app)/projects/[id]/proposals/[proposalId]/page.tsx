@@ -19,7 +19,6 @@ import { buildProposalTimeline, formatInvoiceCurrency, getProposalDisplayStatus 
 import { PROPOSAL_REPLAY_NOTICE, isValidIdempotencyKey } from "@/lib/proposal-status-check";
 import { ClearProposalAttemptKey } from "@/components/proposals/clear-proposal-attempt-key";
 import { getSessionToken } from "@/lib/session";
-import { resolveProposalInvestment } from "@/lib/proposal-investment";
 
 export default async function ProposalDetailPage({
   params,
@@ -46,12 +45,13 @@ export default async function ProposalDetailPage({
   const editorCollapsed = proposal.status === "sent" || proposal.status === "viewed";
   // Staff snapshot shows the frozen amounts the customer sees, not live
   // edits that have not been resent.
-  const investment = resolveProposalInvestment(proposal);
   // Drafts (no snapshot yet) show the live fields as entered; once sent,
   // the card shows the frozen record the customer has.
-  const snapshotLow = proposal.sendSnapshot ? (investment.kind === "range" ? investment.low : null) : proposal.priceLow;
-  const snapshotHigh = proposal.sendSnapshot ? (investment.kind === "range" ? investment.high : null) : proposal.priceHigh;
-  const snapshotFinal = proposal.sendSnapshot ? (investment.kind === "final" ? investment.amount : null) : proposal.finalPrice;
+  // Read each metric from its own frozen field: a single range
+  // endpoint displays as one amount but is not a final price.
+  const snapshotLow = proposal.sendSnapshot ? proposal.sendSnapshot.priceLow : proposal.priceLow;
+  const snapshotHigh = proposal.sendSnapshot ? proposal.sendSnapshot.priceHigh : proposal.priceHigh;
+  const snapshotFinal = proposal.sendSnapshot ? proposal.sendSnapshot.finalPrice : proposal.finalPrice;
   // DES-10 status check (S2): a replay must never look identical to a
   // fresh create. The redirect lands here with ?replayed=1 and the notice
   // says the draft already existed. Both landing markers also clear the
