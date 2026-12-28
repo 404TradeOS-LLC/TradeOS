@@ -1,6 +1,8 @@
+import { createHash, timingSafeEqual } from "node:crypto";
 import { Request, Response } from "express";
 import { z } from "zod";
 import { prisma } from "../../db/client";
+import { ApiError } from "../middleware/errorHandler";
 import { requireAuthContext, requireOrgId } from "../requestContext";
 import { jobStatuses } from "../../domain/contracts";
 import { jobAssignmentRoles, jobPriorities } from "../../modules/jobs/types";
@@ -124,13 +126,54 @@ const scheduleConflictsQuerySchema = z.object({
   scheduledTo: z.string().datetime(),
 });
 
-const noteSchema = z.object({
-  body: z.string().trim().min(1),
-  // Offline outbox dedupe (dark, 2026-12-26): present only when the
-  // field client flushes a note queued on-device. See
-  // docs/field-offline-decision-packet-2026-12-26.md.
-  clientMutationId: z.guid().optional(),
-});
+const noteSchema = z
+  .object({
+    body: z.string().trim().min(1),
+    // Offline outbox dedupe (dark, 2026-12-26): present only when the
+    // field client flushes a note queued on-device. See
+    // docs/field-offline-decision-packet-2026-12-26.md.
+    clientMutationId: z.guid().optional(),
+  })
+  // A queued note is bounded by the on-device outbox (5,000 chars);
+  // enforce the same bound server-side for the dedupe path only, so
+  // the online note contract is unchanged.
+  .refine((value) => !value.clientMutationId || value.body.length <= 5_000, {
+    message: "Queued notes are limited to 5,000 characters",
+    path: ["body"],
+  });
+
+function noteBodyHash(body: string): Buffer {
+  return createHash("sha256").update(body, "utf8").digest();
+}
+
+/**
+ * Dedupe scope check (audit finding, 2026-12-27): the unique key is
+ * (orgId, clientMutationId), so a replayed id alone does not prove
+ * this request is the same note. Returning the existing row without
+ * verifying job, author, and body would silently drop a different
+ * note that reused the id (the client removes it from the outbox as
+ * "sent") and could hand one job's/author's note body to another.
+ * A mismatch is a definitive refusal (409): the outbox parks the
+ * entry for human review instead of retrying or discarding it. The
+ * error deliberately carries none of the existing note's content.
+ */
+function assertNoteReplayMatches(
+  existing: { entityType: string; entityId: string; authorUserId: string | null; body: string },
+  expected: { jobId: string; authorUserId: string; body: string },
+): void {
+  const bodyMatches = timingSafeEqual(noteBodyHash(existing.body), noteBodyHash(expected.body));
+  if (
+    existing.entityType !== "job" ||
+    existing.entityId !== expected.jobId ||
+    existing.authorUserId !== expected.authorUserId ||
+    !bodyMatches
+  ) {
+    throw new ApiError(
+      409,
+      "This saved note conflicts with a note already recorded. Review it before resending.",
+    );
+  }
+}
 
 export const jobsController = {
   async createFromAcceptedProposal(req: Request, res: Response) {
@@ -424,12 +467,20 @@ export const jobsController = {
     const orgId = requireOrgId(req);
     await service.getById(orgId, req.params.jobId, auth);
     // Idempotent replay: a flush whose response was lost retries with
-    // the same clientMutationId and must land the note exactly once.
+    // the same clientMutationId and must land the note exactly once —
+    // but only when job, author, and body all match the recorded
+    // note (see assertNoteReplayMatches); a reused id with different
+    // content is rejected, never silently treated as sent.
     if (body.clientMutationId) {
       const existing = await prisma.comment.findFirst({
         where: { orgId, clientMutationId: body.clientMutationId },
       });
       if (existing) {
+        assertNoteReplayMatches(existing, {
+          jobId: req.params.jobId,
+          authorUserId: auth.userId,
+          body: body.body,
+        });
         res.status(200).json(existing);
         return;
       }
@@ -457,6 +508,13 @@ export const jobsController = {
           where: { orgId, clientMutationId: body.clientMutationId },
         });
         if (existing) {
+          // Same scope check as the pre-flight replay: the race
+          // winner is only this note if job/author/body match.
+          assertNoteReplayMatches(existing, {
+            jobId: req.params.jobId,
+            authorUserId: auth.userId,
+            body: body.body,
+          });
           res.status(200).json(existing);
           return;
         }

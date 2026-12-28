@@ -79,7 +79,10 @@ test("canonical field workspace does not advertise unconnected field capabilitie
   // outbox, but only behind the server-resolved gate that stays off in
   // production — never as an unconditional advertised capability.
   assert.match(page, /isFieldOfflineQueueEnabled\(\) && Boolean\(settings\.currentUserId\)/);
-  assert.match(page, /offlineQueueEnabled \? \(\s*<FieldConnectivityNotice/);
+  assert.match(
+    page,
+    /offlineQueueEnabled \? \(\s*<>\s*<FieldServiceWorkerRegistration \/>\s*<FieldConnectivityNotice/,
+  );
   assert.doesNotMatch(page, /inventory/i);
   assert.doesNotMatch(page, /create or send an invoice.*button/i);
 });
@@ -160,6 +163,15 @@ test("dark offline slice queues notes only and states its limits honestly", asyn
   assert.doesNotMatch(notice, /everything (?:is|will be) (?:saved|queued)/i);
   // Flush uses the same gated server action path, without a redirect
   // that would hijack the page mid-flush.
+  // Shell worker registers only from the gated page render, and its
+  // script route serves the kill switch whenever the gate is off.
+  const registration = await readSource("./field-service-worker-registration.tsx");
+  assert.match(registration, /navigator\.serviceWorker/);
+  assert.match(registration, /scope: FIELD_SERVICE_WORKER_SCOPE/);
+  const swRoute = await readSource("../../app/field-sw.js/route.ts");
+  assert.match(swRoute, /isFieldOfflineQueueEnabled\(\)/);
+  assert.match(swRoute, /buildFieldServiceWorkerKillSwitchSource/);
+  assert.match(swRoute, /"Service-Worker-Allowed": FIELD_SERVICE_WORKER_SCOPE/);
   assert.match(actions, /export async function flushFieldJobNoteAction/);
   assert.match(notice, /flushFieldJobNoteAction\(entry\.jobId, entry\.body, entry\.clientMutationId\)/);
 });

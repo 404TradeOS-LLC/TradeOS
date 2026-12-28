@@ -46,6 +46,8 @@ export function FieldNoteForm({
           setQueueError("Too many notes are waiting on this device. Reconnect to send them before adding more.");
         } else if (result.reason === "too-long") {
           setQueueError("Keep notes to 5,000 characters or fewer.");
+        } else if (result.reason === "conflict" || result.reason === "duplicate") {
+          setQueueError("This note conflicts with a note already saved on this device. Review the saved notes above before resending.");
         } else {
           setQueueError("Write a note before saving.");
         }

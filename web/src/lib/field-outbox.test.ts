@@ -60,10 +60,20 @@ test("enqueue refuses empty, oversized, duplicate, and over-cap notes", () => {
     ok: false,
     reason: "too-long",
   });
+  assert.deepEqual(
+    enqueueFieldNote([note()], { ...base, body: note().body }),
+    { ok: false, reason: "duplicate" },
+  );
+  // Same id, different content is a conflict to surface, not a
+  // silent duplicate drop (mirrors the server replay scope check).
   assert.deepEqual(enqueueFieldNote([note()], { ...base, body: "again" }), {
     ok: false,
-    reason: "duplicate",
+    reason: "conflict",
   });
+  assert.deepEqual(
+    enqueueFieldNote([note()], { ...base, jobId: "job-2", body: note().body }),
+    { ok: false, reason: "conflict" },
+  );
   const full = Array.from({ length: FIELD_OUTBOX_MAX_ENTRIES }, (_, i) =>
     note({ clientMutationId: `mut-${i}` }),
   );
@@ -94,10 +104,21 @@ test("parse tolerates corrupt, foreign, and partially invalid storage", () => {
       note({ clientMutationId: "mut-5", attempts: -1 }),
     ],
   });
+  const parsed = parseFieldOutbox(mixed);
   assert.deepEqual(
-    parseFieldOutbox(mixed).map((entry) => entry.clientMutationId),
+    parsed.map((entry) => entry.clientMutationId),
     ["mut-1"],
   );
+  // The stored duplicate id carried a different body, so the retained
+  // entry parks for review instead of auto-sending either version.
+  assert.match(parsed[0].parkedReason ?? "", /conflicts/);
+});
+
+test("parse drops an exact stored duplicate without parking the original", () => {
+  const raw = JSON.stringify({ version: 1, entries: [note(), note()] });
+  const parsed = parseFieldOutbox(raw);
+  assert.equal(parsed.length, 1);
+  assert.equal(parsed[0].parkedReason, undefined);
 });
 
 test("sendable entries are oldest-first and skip parked and stale notes", () => {
@@ -106,6 +127,7 @@ test("sendable entries are oldest-first and skip parked and stale notes", () => 
     note({ clientMutationId: "older", queuedAt: "2026-12-26T22:00:00.000Z" }),
     note({ clientMutationId: "parked", parkedReason: "Refused." }),
     note({ clientMutationId: "stale", queuedAt: "2026-12-01T00:00:00.000Z" }),
+    note({ clientMutationId: "exhausted", attempts: FIELD_OUTBOX_MAX_ATTEMPTS }),
   ];
   assert.deepEqual(
     sendableFieldOutboxEntries(entries, NOW).map((entry) => entry.clientMutationId),
