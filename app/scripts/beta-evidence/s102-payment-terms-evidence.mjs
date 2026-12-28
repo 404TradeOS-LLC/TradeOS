@@ -520,7 +520,7 @@ try {
         labels.deposit,
         // Whole dollars only: not a prefix of a cent-exact amount.
         new RegExp(
-          `\\$${displayDollars(expected.depositCents).toLocaleString("en-US").replace(/,/g, ",")}(?!\\.\\d)`,
+          `\\$${displayDollars(expected.depositCents).toLocaleString("en-US")}(?!\\.\\d)`,
         ),
       ],
       outDir,
