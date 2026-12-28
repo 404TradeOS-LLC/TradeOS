@@ -42,7 +42,9 @@
     "forge:gate": "node scripts/forge-gatekeeper.mjs",
     "forge:test": "node --test scripts/__tests__/forge-gatekeeper.test.mjs",
     "forge:worker:test": "npm --prefix forge-worker test",
-    "forge:worker:check": "npm --prefix forge-worker run check"
+    "forge:worker:check": "npm --prefix forge-worker run check",
+    "heroku-postbuild": "npm --prefix app ci --include=dev && NODE_OPTIONS=--max-old-space-size=4096 npm --prefix app run build && npm --prefix web ci --include=dev && NODE_OPTIONS=--max-old-space-size=4096 npm --prefix web run build",
+    "start": "node scripts/heroku-start.mjs"
   },
   "dependencies": {
     "js-yaml": "^4.3.3",
