@@ -38,8 +38,33 @@ import type { AuthedRequest } from "./auth";
  * call with the named import (CodeQL missing-rate-limiting modeling);
  * the factory exists only so tests can inject a store/budget/flag.
  */
-const windowMs = Number(process.env.ATHENA_CHAT_RATE_LIMIT_WINDOW_MS) || 5 * 60 * 1000;
-const limit = Number(process.env.ATHENA_CHAT_RATE_LIMIT_MAX) || 30;
+const DEFAULT_WINDOW_MS = 5 * 60 * 1000;
+const DEFAULT_LIMIT = 30;
+// Node timers overflow above 2^31-1 ms (fires every millisecond), and a
+// negative/Infinity limit either 429s everything or disables throttling.
+// Invalid configuration falls back to the defaults, never to a broken
+// or absent limit.
+const MAX_WINDOW_MS = 2_147_483_647;
+
+export function resolveAthenaChatRateLimitConfig(
+  rawWindowMs: unknown,
+  rawLimit: unknown,
+): { windowMs: number; limit: number } {
+  const parsedWindow = Number(rawWindowMs);
+  const parsedLimit = Number(rawLimit);
+  return {
+    windowMs:
+      Number.isInteger(parsedWindow) && parsedWindow > 0 && parsedWindow <= MAX_WINDOW_MS
+        ? parsedWindow
+        : DEFAULT_WINDOW_MS,
+    limit: Number.isInteger(parsedLimit) && parsedLimit > 0 ? parsedLimit : DEFAULT_LIMIT,
+  };
+}
+
+const { windowMs, limit } = resolveAthenaChatRateLimitConfig(
+  process.env.ATHENA_CHAT_RATE_LIMIT_WINDOW_MS,
+  process.env.ATHENA_CHAT_RATE_LIMIT_MAX,
+);
 
 function athenaChatKey(req: Request): string {
   const authed = req as AuthedRequest;
@@ -56,7 +81,12 @@ function athenaChatRateLimitEnabled(): boolean {
 }
 
 const tooMany = (_req: Request, res: Response) => {
-  res.status(429).json({ error: "Too many Athena chat requests, try again later" });
+  // Deployment contract: error responses carry requestId (the central
+  // error handler is bypassed here, so include res.locals.requestId).
+  res.status(429).json({
+    error: "Too many Athena chat requests, try again later",
+    ...(res.locals.requestId ? { requestId: res.locals.requestId } : {}),
+  });
 };
 
 export const athenaChatRateLimit = rateLimit({
@@ -77,9 +107,13 @@ export function createAthenaChatRateLimit(options: {
   store?: InstanceType<typeof MemoryStore>;
   enabled?: boolean;
 } = {}) {
+  const resolved = resolveAthenaChatRateLimitConfig(
+    options.windowMs ?? windowMs,
+    options.limit ?? limit,
+  );
   return rateLimit({
-    windowMs: options.windowMs ?? windowMs,
-    limit: options.limit ?? limit,
+    windowMs: resolved.windowMs,
+    limit: resolved.limit,
     ...(options.store ? { store: options.store } : {}),
     keyGenerator: athenaChatKey,
     skip: () => !(options.enabled ?? athenaChatRateLimitEnabled()),

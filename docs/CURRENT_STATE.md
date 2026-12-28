@@ -137,9 +137,10 @@ deployed, no behavior change for valid first-party payloads.
 Branch `feat/athena-chat-ratelimit-dec27` adds a per-user (`orgId:userId`)
 rate limiter on `POST /api/v1/athena/chat`, inert unless
 `ATHENA_CHAT_RATE_LIMIT_ENABLED` is exactly `"true"` (default budget
-30 requests / 5 minutes, env-overridable). It bounds request rate
-against the Gemini spend surface so a loop cannot burn the daily
-budget in minutes; the $1/day spend cap itself is unchanged, and the
+30 requests / 5 minutes, env-overridable). It reduces per-user request
+rate against the Gemini spend surface (per-instance counts, so it is
+a rate reducer, not a spend guarantee); the $1/day spend cap itself
+is unchanged, and the
 spend-reservation design remains a follow-up after the #1631 enable
 stack. Per-instance memory store, same accepted limitation as the
 other limiters. Not enabled in any environment; enablement is a
