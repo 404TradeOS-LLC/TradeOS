@@ -31,7 +31,7 @@ import { PriceDelta } from "@/components/motion/price-delta";
 import { nextRecalculationSnapshot, toMinorUnits } from "@/lib/motion/price-delta";
 import type { RecalculationSnapshot } from "@/lib/motion/price-delta";
 import { groupSavedDirectCosts } from "@/lib/estimate-direct-costs";
-import { isHourlyUnitOfMeasure } from "@/lib/estimate-units";
+import { CUSTOM_UNIT_SUGGESTIONS, isHourlyUnitOfMeasure } from "@/lib/estimate-units";
 import { allowanceCountFor, isLowGrossMargin, isStatedTotalLaborOnly, OWNER_STATED_LABEL, OWNER_STATED_MARGIN_NOTE, priceReadinessCountsFor, statedTotalVariance as computeStatedTotalVariance, summarizePriceReadiness } from "@/lib/estimate-price-readiness";
 import { canAddReviewedEstimateCatalogItem } from "@/lib/estimate-catalog-review";
 import { applyChecklistAttestation, applyChecklistValue, lineIntentFingerprint, mergeChecklistFieldsWrittenSince, resolveLineIntent, type ChecklistField, type LineIntent } from "@/lib/estimate-builder-save-state";
@@ -1133,6 +1133,13 @@ function EstimateStageFlow({
                   onRetry={() => void clarification.refetch()}
                   onReviewInScope={() => void goToStage("scope")}
                 />
+                <PriceReadinessSignals
+                  lineItems={estimate.lineItems}
+                  marginPct={runningTotals.marginPct}
+                  pricingBasis={estimate.pricingBasis}
+                  onReviewPrices={() => void goToStage("items")}
+                />
+                <PricingProvenanceDisclosure lineItems={estimate.lineItems} onReviewPrices={() => void goToStage("items")} />
                 <EstimateReviewChecklist
                   estimateId={estimateId}
                   exclusionsReviewedAt={estimate.exclusionsReviewedAt}
@@ -2492,7 +2499,10 @@ function LineItemPicker({ estimateId, onAdded, currentTotalMinor, active }: { es
           </Button>
           <div className="space-y-1.5">
             <Label className="leading-5" htmlFor="custom-unit">Unit</Label>
-            <Input className="h-11 lg:h-8" id="custom-unit" value={custom.unitOfMeasure} onChange={(e) => setCustom({ ...custom, unitOfMeasure: e.target.value })} />
+            <Input className="h-11 lg:h-8" id="custom-unit" list="custom-unit-suggestions" value={custom.unitOfMeasure} onChange={(e) => setCustom({ ...custom, unitOfMeasure: e.target.value })} />
+            <datalist id="custom-unit-suggestions">
+              {CUSTOM_UNIT_SUGGESTIONS.map((unit) => <option key={unit} value={unit} />)}
+            </datalist>
           </div>
           <div className="space-y-1.5">
             <Label className="leading-5" htmlFor="custom-section">Section</Label>
@@ -2505,6 +2515,12 @@ function LineItemPicker({ estimateId, onAdded, currentTotalMinor, active }: { es
             </select>
           </div>
           <label className="flex min-h-11 items-center gap-2 text-sm lg:mt-[26px]"><input type="checkbox" checked={custom.taxable} onChange={(e) => setCustom({ ...custom, taxable: e.target.checked })} /> Taxable</label>
+          <p className="text-xs text-muted-foreground sm:col-span-2 lg:col-span-5" role="status">
+            {Number(custom.quantity) > 0 && custom.unitCost.trim() && Number.isFinite(Number(custom.unitCost)) && Number(custom.unitCost) >= 0
+              ? `Line total preview: ${formatCurrency(Number(custom.quantity) * Number(custom.unitCost))} (${custom.quantity} × ${formatCurrency(Number(custom.unitCost))}). `
+              : "Enter quantity and unit cost to preview the line total. A missing price is not zero. "}
+            Adding saves this price on the estimate line; later Costbook changes won&apos;t silently change it.
+          </p>
         </div>
       </div>
 
@@ -2656,6 +2672,7 @@ function StarterAssemblySetup({
         incompatibleReasons={incompatibleComponent && mappings[incompatibleComponent.key] ? assessCostItemMapping(incompatibleComponent, mappings[incompatibleComponent.key]).reasons : []}
         allMappedItemsActive={Object.values(mappings).every((item) => item.isActive)}
         duplicateMapping={duplicateMapping}
+        pricingReady={previewReady}
       />
 
       <div className="grid gap-3 rounded-lg border border-border/70 bg-background/75 p-3">

@@ -6,6 +6,7 @@ import { AbcSupplyAuth, AbcSupplyPricingClient, loadAbcSupplyConfig } from "./ab
 import type { AbcSupplyAuthConfig } from "./abcSupply";
 import { abcSupplyRefreshTokenStore } from "./credentialStore";
 import { AbcAccountAuthorizationError } from "./abcAccountAuthorizationError";
+import { resolveAbcEnvironment } from "./abcEnvironment";
 
 const endpointMapSchema = z.record(z.guid(), z.string().url());
 const feedSchema = z.object({
@@ -76,6 +77,7 @@ export async function priceOneAbcSandboxSku(
   supplierId: string,
   sku: string,
 ): Promise<import("./abcSupply").AbcPricedLine[]> {
+  resolveAbcEnvironment();
   const config = loadAbcSupplyConfig();
   if (!config) throw new Error("ABC sandbox credentials are not configured");
   if (process.env.ABC_SUPPLY_SANDBOX_SUPPLIER_ID?.trim() !== supplierId) {
@@ -102,6 +104,8 @@ export async function createDurableAbcAuth<T extends AbcSupplyAuthConfig>(
   orgId: string,
   supplierId: string,
 ) {
+  // Gate before any Vault credential is read (#719).
+  resolveAbcEnvironment();
   const durableRefreshToken = await abcSupplyRefreshTokenStore.load(orgId, supplierId);
   // The durable Vault credential is authoritative. The env token is only a
   // bootstrap/recovery fallback. When neither exists, fail closed instead of
@@ -141,6 +145,7 @@ export function createDefaultSupplierFeedFetcher(
   return async (supplierId, orgId) => {
     const abcSupplierId = process.env.ABC_SUPPLY_SANDBOX_SUPPLIER_ID?.trim();
     if (abcSupplierId && abcSupplierId === supplierId) {
+      resolveAbcEnvironment();
       // The explicit override is a test seam only; a production cron may
       // never use injected credentials or an alternate provider transport.
       if (process.env.NODE_ENV !== "test" || !deps.abcFetcher) {
@@ -201,6 +206,7 @@ export const fetchConfiguredSupplierFeed: SupplierFeedFetcher = async (supplierI
   // Defense-in-depth: if the operator's ABC supplier UUID config drifts,
   // never route an ABC-tagged supplier through the generic endpoint.
   if (supplier.apiIntegrationKey === "ABC_SUPPLY") {
+    resolveAbcEnvironment();
     throw new AbcUnattendedPricingError();
   }
 

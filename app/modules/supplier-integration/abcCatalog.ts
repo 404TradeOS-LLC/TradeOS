@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { loadAbcSupplyAuthConfig, SANDBOX_TOKEN_URL } from "./abcSupply";
+import { ABC_SANDBOX_API_BASE, resolveAbcEnvironment } from "./abcEnvironment";
 
 /**
  * Provider-backed ABC catalog reads for Third-Party Aggregator apps.
@@ -13,10 +14,11 @@ import { loadAbcSupplyAuthConfig, SANDBOX_TOKEN_URL } from "./abcSupply";
  * Contract: https://apidocs.abcsupply.com/get-all-items/
  *           https://apidocs.abcsupply.com/search-items/
  */
-const ITEMS_URL = "https://partners-sb.abcsupply.com/api/product/v1/items";
-const AVAILABILITY_ITEMS_URL = "https://partners-sb.abcsupply.com/api/product/v1/availability/items";
-const SEARCH_URL = "https://partners-sb.abcsupply.com/api/product/v1/search/items";
-const HIERARCHY_URL = "https://partners-sb.abcsupply.com/api/product/v1/hierarchy";
+// Sandbox hosts from abcEnvironment.ts, beside the production gate (#719).
+const ITEMS_URL = `${ABC_SANDBOX_API_BASE}/api/product/v1/items`;
+const AVAILABILITY_ITEMS_URL = `${ABC_SANDBOX_API_BASE}/api/product/v1/availability/items`;
+const SEARCH_URL = `${ABC_SANDBOX_API_BASE}/api/product/v1/search/items`;
+const HIERARCHY_URL = `${ABC_SANDBOX_API_BASE}/api/product/v1/hierarchy`;
 const REQUEST_TIMEOUT_MS = 12_000;
 const TOKEN_EXPIRY_MARGIN_MS = 60_000;
 const MAX_ATTEMPTS = 3;
@@ -221,6 +223,18 @@ export interface AbcCatalogQuery {
    * Phase 0 probe sets it so its census measures the field, not the default.
    */
   familyItems?: boolean;
+  /**
+   * Delta read (issue #735 acceptance item 5): only items modified at or
+   * after this instant, including `Inactive` tombstones. Sent as the
+   * provider's `sinceLastModifiedDateTime` query parameter on the plain
+   * GET list read; the provider requires it to be within the last 7 days.
+   * ISO-8601 UTC (e.g. `2026-12-24T00:00:00.000Z`) — the exact accepted
+   * format is not yet sandbox-probed, so the delta importer stays
+   * unscheduled until a bounded live probe confirms it. Never combined
+   * with a search read: the search endpoint has no documented delta
+   * filter, so that combination is refused instead of silently dropped.
+   */
+  sinceLastModifiedDateTime?: string;
 }
 
 export function isCatalogEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
@@ -350,6 +364,9 @@ export class AbcCatalogClient {
   }
 
   private async callWithRetry(url: string, init: RequestInit): Promise<Response> {
+    // Every catalog read and the server-token mint funnel through here, so
+    // this gate covers cached tokens and long imports alike (#719).
+    resolveAbcEnvironment();
     for (let attempt = 0; attempt < this.maxAttempts; attempt++) {
       const until = this.nextRequestAt - this.now();
       if (until > 0) await this.sleep(until);
@@ -536,6 +553,17 @@ export class AbcCatalogClient {
       throw new Error("Invalid ABC catalog pagination");
     }
     const search = Boolean(query.q || query.familyId);
+    if (query.sinceLastModifiedDateTime !== undefined) {
+      // Fail closed on a malformed or search-combined delta filter: a
+      // silently dropped `since` would page the full catalog and the
+      // caller would record it as a delta.
+      const since = query.sinceLastModifiedDateTime;
+      if (search || typeof since !== "string" ||
+          !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/.test(since) ||
+          Number.isNaN(Date.parse(since))) {
+        throw new Error("Invalid ABC catalog delta filter");
+      }
+    }
     let url = ITEMS_URL;
     let init: RequestInit = { method: "GET" };
 
@@ -559,6 +587,9 @@ export class AbcCatalogClient {
         pageNumber: String(query.pageNumber), itemsPerPage: String(query.itemsPerPage),
         familyItems: query.familyItems === true ? "true" : "false",
       });
+      if (query.sinceLastModifiedDateTime !== undefined) {
+        params.set("sinceLastModifiedDateTime", query.sinceLastModifiedDateTime);
+      }
       url += "?" + params.toString();
     }
 

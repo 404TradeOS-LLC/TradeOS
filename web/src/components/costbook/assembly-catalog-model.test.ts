@@ -7,7 +7,9 @@ import {
   DEFAULT_STARTER_CATALOG_FILTERS,
   filterStarterCatalogTemplates,
   isStarterCatalogInstalled,
+  nearMatchDetail,
   normalizeUnit,
+  orderMappingPickerOptions,
   type StarterCatalogComponent,
   type StarterCatalogFilters,
   type StarterCatalogTemplate,
@@ -134,4 +136,15 @@ test("filters source recipes by NAHB phase while preserving legacy unphased star
   assert.deepEqual(filtered.map((item) => item.id), ["research-roof"]);
   assert.equal(normalizeUnit("sheets"), "SHT");
   assert.equal(normalizeUnit("lbs"), "LB");
+});
+
+test("D1 near-matches sort after compatible, stable, with do-not-substitute detail", () => {
+  const near = item({ id: "near", unitOfMeasure: "SF" });
+  const ok1 = item({ id: "ok1" });
+  const ok2 = item({ id: "ok2" });
+  const ordered = orderMappingPickerOptions(component, [near, ok1, ok2]);
+  assert.deepEqual(ordered.map((i) => i.id), ["ok1", "ok2", "near"]);
+  const reasons = assessCostItemMapping(component, near).reasons;
+  assert.match(nearMatchDetail(reasons), /^Do not substitute — Expected CY; found SF/);
+  assert.deepEqual(orderMappingPickerOptions(undefined, [near, ok1]).map((i) => i.id), ["near", "ok1"]);
 });

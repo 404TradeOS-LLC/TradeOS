@@ -2045,3 +2045,5 @@ As of 2026-12-27, the following draft PRs were `status:do-not-merge` — not mer
 | #1648 | feat(abc-catalog): delta sync leg for #735 acceptance item 5 |
 | #1660 | feat(abc): fail-closed production environment gate, sandbox default (#719) |
 Draft note (2026-12-27, Copperline pixel-pass defects, stacked on #1669, status:do-not-merge): proposal/contract PDFs omit placeholder terms/payment-schedule sections when unsupplied, proposal subtotal foots to displayed lines, D2 label prints once, invoice PDFs drop raw UUID with Progress/Final titles. Not merged/deployed/enabled.
+
+Note (2026-12-28, Train C batch 4): no new HTTP routes. ABC catalog import gains a gated delta leg (#1648/#1650, full reload first, `TRADEOS_ABC_CATALOG_DELTA_SYNC_ENABLED` unset) and a fail-closed production environment gate (#1660, sandbox default; `resolveAbcEnvironment()` runs before any catalog run row or provider read for full and delta imports). Knowledge freshness/batch-registry (#1652/#1680), storage/R2 backup (#1654/#1667), and forge secret-shape scan (#1656) are scripts/workflows, dark or dispatch-only; nothing enabled or sent.

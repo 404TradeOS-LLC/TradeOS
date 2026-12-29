@@ -32,7 +32,7 @@ test.beforeAll(async () => {
     import {cn} from '@/lib/utils';
     import {canAddReviewedEstimateCatalogItem} from '@/lib/estimate-catalog-review';
     import {lineIntentFingerprint,resolveLineIntent} from '@/lib/estimate-builder-save-state';
-    import {isHourlyUnitOfMeasure} from '@/lib/estimate-units';
+    import {CUSTOM_UNIT_SUGGESTIONS,isHourlyUnitOfMeasure} from '@/lib/estimate-units';
     const costTypes=['labor','material','equipment','disposal','subcontractor','other'];
     const clientFetch=(url,options)=>new Promise((resolve,reject)=>{
       window.request={url,payload:JSON.parse(options.body)};

@@ -4,9 +4,49 @@ import type {
   AbcCatalogClient,
   AbcCatalogRawItem,
 } from "./abcCatalog";
+import { resolveAbcEnvironment } from "./abcEnvironment";
 
 /**
- * ABC shared-catalog full import, Phase 2 (issue #735).
+ * ABC shared-catalog import: full (Phase 2) and delta (acceptance
+ * item 5), issue #735.
+ *
+ * Delta mode (`runDeltaCatalogImport`) pages
+ * `GET items?sinceLastModifiedDateTime=<since>` where `since` is the
+ * last successful sync watermark minus a small overlap
+ * (`ABC_CATALOG_DELTA_OVERLAP_MS`); the provider only accepts a `since`
+ * within the last 7 days and returns `Inactive` tombstones in the delta
+ * set. Delta invariants, on top of the full-import ones below:
+ * - Fail closed before any provider call when there is no successful
+ *   baseline, the baseline is in the future, or `since` would fall
+ *   outside the provider's 7-day window
+ *   (`catalog_import_delta_gap_too_large`): a gap over 7 days requires a
+ *   full-reconciliation reload, never a wider delta guess.
+ * - The watermark written on success (`sync_state.last_delta_at`) is the
+ *   run's start instant, not its finish: an item modified mid-run after
+ *   its page was fetched has a modified time after the start, so the
+ *   next delta's `since` (start minus overlap) still catches it. A
+ *   resumed run keeps its original start as the watermark for the same
+ *   reason, and a resume is refused when a later sync already advanced
+ *   the baseline past that start (the page set no longer matches).
+ * - `last_delta_at` moves only on a fully succeeded delta. A partial,
+ *   failed, bounded, short-page, or per-item-failure delta leaves the
+ *   watermark untouched, so the next delta re-fetches the same window
+ *   (hash-idempotent) instead of skipping items it never stored. Unlike
+ *   the full import, a delta never tolerates the documented final-page
+ *   drift and never succeeds with failed items: either would advance
+ *   the watermark past a change that was not stored.
+ * - An empty delta (0 items) is a legitimate success, not the
+ *   empty-provider failure the full import guards against.
+ * - Tombstones are upserts, never deletes: an `Active -> Inactive`
+ *   item is stored with `is_displayable = false` (browse already filters
+ *   on that plus `status`), so tenant mappings/snapshots referencing it
+ *   are untouched, and a later reactivation is a hash update. Items the
+ *   provider does not return are never fabricated into tombstones.
+ * - No hierarchy seed: the full import seeded it, and delta item
+ *   payloads upsert their own hierarchy paths in-page like full pages.
+ * - Delta totals are delta-set totals: success updates `last_delta_at`
+ *   and `last_successful_run_id` only, never `last_seen_total_*` (those
+ *   describe the full catalog) and never `last_full_sync_at`.
  *
  * Reuses `AbcCatalogClient.listRaw` (the only read path that returns
  * `Inactive` items — `list()` filters them out, and the importer must store
@@ -67,6 +107,24 @@ const ABSOLUTE_MIN_FREE_BYTES = 128 * 1024 * 1024;
  * shortfall on a non-final page — still fails the run.
  */
 export const ABC_CATALOG_DOCUMENTED_PROVIDER_DRIFT_ITEMS = 3;
+/**
+ * Provider delta window (issue #735 acceptance item 5):
+ * `sinceLastModifiedDateTime` must be within the last 7 days. A baseline
+ * whose overlap-adjusted `since` falls outside this window fails closed
+ * naming a full-reconciliation reload — the provider cannot answer for
+ * the gap, and guessing would silently drop tombstones.
+ */
+export const ABC_CATALOG_DELTA_MAX_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+/**
+ * Overlap subtracted from the watermark to form `since`, so an item
+ * modified at the watermark instant (or under small clock skew between
+ * the provider and this host) is re-fetched and hash-compared instead
+ * of skipped. One hour against a daily delta re-reads at most an hour
+ * of changes; the upsert is idempotent.
+ */
+export const ABC_CATALOG_DELTA_OVERLAP_MS = 60 * 60 * 1000;
+
+export type AbcCatalogImportKind = "full" | "delta";
 
 const HIERARCHY_KEYS = [
   "productGroup",
@@ -81,10 +139,19 @@ export type AbcCatalogImportStatus = "succeeded" | "failed" | "partial";
 
 export interface AbcCatalogImportReport {
   runId: string | null;
-  kind: "full";
+  kind: AbcCatalogImportKind;
   status: AbcCatalogImportStatus;
   dryRun: boolean;
   correlationId: string;
+  /** Delta only: the `sinceLastModifiedDateTime` sent to the provider (ISO-8601 UTC). Null on full runs. */
+  deltaSince: string | null;
+  /**
+   * Delta only: the watermark this run writes to `last_delta_at` on
+   * success — the run's original start instant (ISO-8601 UTC). Null on
+   * full runs. On a partial/failed delta nothing is written; the field
+   * still names what would have been written.
+   */
+  deltaWatermarkAt: string | null;
   providerTotalItems: number | null;
   providerTotalPages: number | null;
   pagesProcessed: number;
@@ -374,11 +441,106 @@ export function toleratedFinalPageDrift(
   return shortfall;
 }
 
+export interface AbcCatalogDeltaBaselineState {
+  lastFullSyncAt: Date | null;
+  lastDeltaAt: Date | null;
+  lastSuccessfulRunId: string | null;
+}
+
+export interface AbcCatalogDeltaBaselineRun {
+  id: string;
+  kind: string;
+  startedAt: Date;
+}
+
+/**
+ * Resolve a delta run's baseline watermark and provider `since` instant
+ * from the sync state, failing closed (issue #735 acceptance item 5):
+ * - No successful full or delta baseline: there is nothing to delta
+ *   against — a full import must land first.
+ * - Baseline in the future (beyond the overlap): clock/state corruption;
+ *   querying a future `since` would return an empty delta and advance
+ *   the watermark past real changes.
+ * - Overlap-adjusted `since` older than the provider's 7-day window:
+ *   the gap cannot be answered by delta; a full-reconciliation reload
+ *   is required. Exactly 7 days is still inside the window.
+ *
+ * The baseline is the later of the last delta watermark and the last
+ * full sync. For the full sync the run's *start* is used when the last
+ * successful run is that full import: items modified during the
+ * multi-hour full import, after their page was fetched, carry modified
+ * times after the start, so the first delta still catches them; the
+ * finish instant recorded in `last_full_sync_at` would skip them. (A
+ * delta watermark is already a run start by construction.)
+ */
+export function resolveDeltaSince(
+  state: AbcCatalogDeltaBaselineState | null,
+  lastSuccessfulRun: AbcCatalogDeltaBaselineRun | null,
+  now: Date,
+): { baselineAt: Date; since: Date } {
+  const fullBaseline = state?.lastFullSyncAt
+    ? (lastSuccessfulRun && state.lastSuccessfulRunId === lastSuccessfulRun.id &&
+        lastSuccessfulRun.kind === "full"
+        ? lastSuccessfulRun.startedAt
+        : state.lastFullSyncAt)
+    : null;
+  const candidates = [state?.lastDeltaAt ?? null, fullBaseline]
+    .filter((value): value is Date => value !== null && !Number.isNaN(value.getTime()));
+  if (candidates.length === 0) {
+    throw new AbcCatalogImportError(
+      "catalog_import_delta_no_baseline",
+      "catalog_import_delta_no_baseline: no successful full or delta sync to delta against; run a full catalog import first",
+    );
+  }
+  const baselineAt = new Date(Math.max(...candidates.map((value) => value.getTime())));
+  const since = new Date(baselineAt.getTime() - ABC_CATALOG_DELTA_OVERLAP_MS);
+  if (since.getTime() > now.getTime()) {
+    throw new AbcCatalogImportError(
+      "catalog_import_delta_baseline_in_future",
+      `catalog_import_delta_baseline_in_future: sync watermark ${baselineAt.toISOString()} is ahead of the current time ${now.toISOString()}; refusing to delta against a future baseline`,
+    );
+  }
+  if (now.getTime() - since.getTime() > ABC_CATALOG_DELTA_MAX_WINDOW_MS) {
+    throw new AbcCatalogImportError(
+      "catalog_import_delta_gap_too_large",
+      `catalog_import_delta_gap_too_large: last successful sync watermark ${baselineAt.toISOString()} is more than 7 days old; the provider delta window cannot cover the gap — a full-reconciliation reload is required before delta sync resumes`,
+    );
+  }
+  return { baselineAt, since };
+}
+
 type ImportTx = Prisma.TransactionClient;
 
 async function setIngestionFlag(tx: ImportTx): Promise<void> {
   await tx.$queryRaw(Prisma.sql`select set_config('app.abc_catalog_ingestion', 'true', true)`);
 }
+
+/**
+ * Read the sync state (and the last successful run, for the full-sync
+ * start baseline) under the ingestion flag and resolve the delta
+ * `since`. Read-only: a refused delta (no baseline, future baseline,
+ * >7-day gap) creates no run row and writes nothing.
+ */
+async function loadDeltaSince(
+  db: PrismaClient,
+  at: Date,
+): Promise<{ baselineAt: Date; since: Date }> {
+  const { state, lastRun } = await db.$transaction(async (tx) => {
+    await setIngestionFlag(tx);
+    const stateRow = await tx.abcCatalogSyncState.findUnique({
+      where: { id: "abc-catalog" },
+    });
+    const runRow = stateRow?.lastSuccessfulRunId
+      ? await tx.abcCatalogSyncRun.findUnique({
+          where: { id: stateRow.lastSuccessfulRunId },
+          select: { id: true, kind: true, startedAt: true },
+        })
+      : null;
+    return { state: stateRow, lastRun: runRow };
+  });
+  return resolveDeltaSince(state, lastRun, at);
+}
+
 
 /**
  * Serialize run-ownership claims (key 735001 = issue #735): two concurrent
@@ -457,6 +619,31 @@ export async function runFullCatalogImport(
   catalog: AbcCatalogImportCatalog,
   options: AbcCatalogImportOptions = {},
 ): Promise<AbcCatalogImportReport> {
+  return runCatalogImport("full", db, catalog, options);
+}
+
+/**
+ * Delta import (issue #735 acceptance item 5): page only the items
+ * modified since the last successful sync watermark minus the overlap,
+ * tombstones included. See the module header for the delta invariants;
+ * the page/checkpoint machinery is shared with the full import.
+ */
+export async function runDeltaCatalogImport(
+  db: PrismaClient,
+  catalog: AbcCatalogImportCatalog,
+  options: AbcCatalogImportOptions = {},
+): Promise<AbcCatalogImportReport> {
+  return runCatalogImport("delta", db, catalog, options);
+}
+
+async function runCatalogImport(
+  kind: AbcCatalogImportKind,
+  db: PrismaClient,
+  catalog: AbcCatalogImportCatalog,
+  options: AbcCatalogImportOptions = {},
+): Promise<AbcCatalogImportReport> {
+  // Fail closed before any run row, dry count, or provider read (#719).
+  resolveAbcEnvironment();
   const dryRun = options.dryRun === true;
   const maxPages = options.maxPages ?? 0;
   const now = options.now ?? (() => new Date());
@@ -465,13 +652,22 @@ export async function runFullCatalogImport(
   if (!Number.isInteger(maxPages) || maxPages < 0) {
     throw new AbcCatalogImportError("catalog_import_invalid_bounds");
   }
+  const isDelta = kind === "delta";
+  // Captured once: a fresh delta's watermark is its start instant (see
+  // the module header). A resumed delta replaces this with the original
+  // run's startedAt once the run row is loaded.
+  let deltaWatermarkAt: Date | null = isDelta ? now() : null;
+  let deltaSince: Date | null = null;
+  let deltaBaselineAt: Date | null = null;
 
   const report: AbcCatalogImportReport = {
     runId: null,
-    kind: "full",
+    kind,
     status: "succeeded",
     dryRun,
     correlationId,
+    deltaSince: null,
+    deltaWatermarkAt: deltaWatermarkAt?.toISOString() ?? null,
     providerTotalItems: null,
     providerTotalPages: null,
     pagesProcessed: 0,
@@ -499,6 +695,20 @@ export async function runFullCatalogImport(
     if (failedItemNumbers.length < 50) failedItemNumbers.push(itemNumber);
   };
 
+  // Delta baseline first, before any provider call or run row: a
+  // missing/future/>7-day baseline fails closed naming the full reload,
+  // and a dry delta is refused on the same terms as a write delta. The
+  // read is not atomic with the claim below, and does not need to be: a
+  // sync completing in between only makes this delta re-fetch an
+  // overlap window (hash-idempotent), never skip one.
+  if (isDelta) {
+    const resolved = await loadDeltaSince(db, deltaWatermarkAt!);
+    deltaSince = resolved.since;
+    deltaBaselineAt = resolved.baselineAt;
+    report.deltaSince = deltaSince.toISOString();
+    log(`[abc-catalog-import] delta since ${report.deltaSince} (watermark ${resolved.baselineAt.toISOString()} minus ${ABC_CATALOG_DELTA_OVERLAP_MS} ms overlap)`);
+  }
+
   // Dry-run is counts only: no run row, no writes of any kind. The counts
   // are computed against live reads and returned, never persisted.
   if (dryRun) {
@@ -508,6 +718,7 @@ export async function runFullCatalogImport(
       log,
       recordFailedItem,
       headroom: resolveHeadroom(options),
+      deltaSince: deltaSince?.toISOString() ?? null,
     });
   }
 
@@ -557,22 +768,44 @@ export async function runFullCatalogImport(
         },
       });
       if (status === "succeeded") {
-        await tx.abcCatalogSyncState.upsert({
-          where: { id: "abc-catalog" },
-          create: {
-            id: "abc-catalog",
-            lastFullSyncAt: now(),
-            lastSeenTotalItems: report.providerTotalItems,
-            lastSeenTotalPages: report.providerTotalPages,
-            lastSuccessfulRunId: run!.id,
-          },
-          update: {
-            lastFullSyncAt: now(),
-            lastSeenTotalItems: report.providerTotalItems,
-            lastSeenTotalPages: report.providerTotalPages,
-            lastSuccessfulRunId: run!.id,
-          },
-        });
+        if (isDelta) {
+          // Watermark only, and only on success: the run's start
+          // instant (original start on a resume). Delta totals describe
+          // the delta set, so lastSeenTotal_* (full-catalog totals) and
+          // lastFullSyncAt are deliberately untouched. The state row
+          // must already exist — a delta without a baseline was refused
+          // before the run row was created — so create is unreachable
+          // in practice and carries the same watermark fields.
+          await tx.abcCatalogSyncState.upsert({
+            where: { id: "abc-catalog" },
+            create: {
+              id: "abc-catalog",
+              lastDeltaAt: deltaWatermarkAt,
+              lastSuccessfulRunId: run!.id,
+            },
+            update: {
+              lastDeltaAt: deltaWatermarkAt,
+              lastSuccessfulRunId: run!.id,
+            },
+          });
+        } else {
+          await tx.abcCatalogSyncState.upsert({
+            where: { id: "abc-catalog" },
+            create: {
+              id: "abc-catalog",
+              lastFullSyncAt: now(),
+              lastSeenTotalItems: report.providerTotalItems,
+              lastSeenTotalPages: report.providerTotalPages,
+              lastSuccessfulRunId: run!.id,
+            },
+            update: {
+              lastFullSyncAt: now(),
+              lastSeenTotalItems: report.providerTotalItems,
+              lastSeenTotalPages: report.providerTotalPages,
+              lastSuccessfulRunId: run!.id,
+            },
+          });
+        }
       }
     });
   };
@@ -588,10 +821,20 @@ export async function runFullCatalogImport(
         await takeImportOwnershipLock(tx);
         const row = await tx.abcCatalogSyncRun.findUnique({ where: { id: options.resumeRunId } });
         if (!row) throw new AbcCatalogImportError("catalog_import_unknown_run");
-        if (row.kind !== "full") throw new AbcCatalogImportError("catalog_import_wrong_run_kind");
+        if (row.kind !== kind) throw new AbcCatalogImportError("catalog_import_wrong_run_kind");
         if (row.status === "succeeded") throw new AbcCatalogImportError("catalog_import_run_already_succeeded");
         if (!["running", "partial", "failed"].includes(row.status)) {
           throw new AbcCatalogImportError("catalog_import_run_not_resumable");
+        }
+        if (isDelta && deltaBaselineAt && deltaBaselineAt.getTime() > row.startedAt.getTime()) {
+          // A later sync succeeded after this delta started, so the
+          // baseline (and therefore `since` and the page set) moved
+          // under the checkpoint. Resuming would page a different set
+          // than the checkpoint counts describe; start a fresh delta.
+          throw new AbcCatalogImportError(
+            "catalog_import_delta_baseline_moved",
+            `catalog_import_delta_baseline_moved: sync watermark ${deltaBaselineAt.toISOString()} advanced past this delta run's start ${row.startedAt.toISOString()}; do not resume run ${row.id}, start a fresh delta`,
+          );
         }
         await tx.abcCatalogSyncRun.update({
           where: { id: row.id },
@@ -614,6 +857,13 @@ export async function runFullCatalogImport(
         providerTotalPages: keepBaseline ? existing.providerTotalPages : null,
       };
       report.runId = run.id;
+      if (isDelta) {
+        // The watermark stays the original start, not the resume
+        // instant: items modified during the interruption on pages
+        // already fetched must fall inside the next delta's window.
+        deltaWatermarkAt = existing.startedAt;
+        report.deltaWatermarkAt = deltaWatermarkAt.toISOString();
+      }
       // The run row is the audit trail for the whole run, so a resume
       // carries the previous attempt's cumulative counts forward; only the
       // remaining pages add to them.
@@ -644,6 +894,7 @@ export async function runFullCatalogImport(
       // every committed page passed the short-page check, so a shortfall
       // here can only be the documented drift.
       if (
+        !isDelta &&
         keepBaseline &&
         existing.providerTotalPages !== null &&
         existing.providerTotalItems !== null &&
@@ -664,22 +915,30 @@ export async function runFullCatalogImport(
       const created = await db.$transaction(async (tx) => {
         await setIngestionFlag(tx);
         await takeImportOwnershipLock(tx);
+        // One catalog sync at a time, either kind: a delta paging
+        // against a baseline while a full import rewrites the catalog
+        // (or vice versa) would interleave checkpoints and watermarks.
         const live = await tx.abcCatalogSyncRun.findFirst({
-          where: { kind: "full", status: "running" },
+          where: { status: "running" },
           orderBy: { startedAt: "desc" },
         });
         if (live) {
           throw new AbcCatalogImportError(
             "catalog_import_already_running",
-            `catalog_import_already_running: run ${live.id} is still running; resume it instead of starting a new import`,
+            `catalog_import_already_running: run ${live.id} (${live.kind}) is still running; resume it instead of starting a new import`,
           );
         }
         return tx.abcCatalogSyncRun.create({
           data: {
-            kind: "full",
+            kind,
             status: "running",
             checkpointPage: 0,
             correlationId,
+            // Explicit start instant: a delta's watermark and a full
+            // run's first-delta baseline both read startedAt, so it
+            // must be the importer's captured start, not a DB default
+            // that can drift from it.
+            startedAt: isDelta ? deltaWatermarkAt! : now(),
           },
         });
       });
@@ -714,7 +973,13 @@ export async function runFullCatalogImport(
       report.hierarchyTotalPages !== null &&
       report.hierarchyCheckpointPage > 0 &&
       report.hierarchyCheckpointPage >= report.hierarchyTotalPages;
-    if (options.resumeRunId && report.checkpointPage > 0) {
+    if (isDelta) {
+      // No hierarchy seed on a delta: the full import seeded it and a
+      // delta baseline proves one succeeded. Item payloads still upsert
+      // their hierarchy paths in-page, so a changed item carrying a new
+      // path lands it without re-paging the hierarchy endpoint daily.
+      log(`[abc-catalog-import] run ${run.id} delta since ${report.deltaSince}: skipping hierarchy seed, starting at item page ${report.checkpointPage + 1}`);
+    } else if (options.resumeRunId && report.checkpointPage > 0) {
       log(`[abc-catalog-import] run ${run.id} resume checkpoint ${report.checkpointPage}: hierarchy seed already committed before item pages; skipping re-seed, starting at item page ${report.checkpointPage + 1}`);
     } else if (options.resumeRunId && hierarchySeedComplete) {
       log(`[abc-catalog-import] run ${run.id} resume hierarchy checkpoint ${report.hierarchyCheckpointPage}/${report.hierarchyTotalPages}: hierarchy seed already committed; skipping re-seed, starting at item page ${report.checkpointPage + 1}`);
@@ -763,7 +1028,7 @@ export async function runFullCatalogImport(
       if (maxPages > 0 && report.pagesProcessed >= maxPages) {
         await finishRun(
           "partial",
-          `catalog_import_bounded_stop: stopped after ${report.pagesProcessed} page(s) at checkpoint ${report.checkpointPage}; resume with --resume ${run.id}`,
+          `catalog_import_bounded_stop: stopped after ${report.pagesProcessed} page(s) at checkpoint ${report.checkpointPage}; resume with ${isDelta ? "--delta " : ""}--resume ${run.id}`,
         );
         return report;
       }
@@ -772,12 +1037,28 @@ export async function runFullCatalogImport(
       const page = await catalog.listRaw({
         pageNumber,
         itemsPerPage: ABC_CATALOG_IMPORT_ITEMS_PER_PAGE,
+        ...(isDelta ? { sinceLastModifiedDateTime: report.deltaSince! } : {}),
       });
       const pagination = page.pagination;
       if (report.providerTotalItems === null) {
         report.providerTotalItems = pagination.totalItems;
         report.providerTotalPages = pagination.totalPages;
-        if (pagination.totalItems < 1 || pagination.totalPages < 1 || page.items.length < 1) {
+        if (isDelta && pagination.totalItems === 0 && page.items.length === 0 &&
+            pagination.totalPages <= 1) {
+          // An empty delta is a legitimate success (nothing changed in
+          // the window), not the empty-provider failure below: stored
+          // data is retained and the watermark still advances.
+          log(`[abc-catalog-import] run ${run.id} delta since ${report.deltaSince}: provider returned 0 changed items; empty delta`);
+          break;
+        }
+        if (isDelta && (pagination.totalItems < 1 || pagination.totalPages < 1)) {
+          await finishRun(
+            "partial",
+            `catalog_import_pagination_drift: provider delta totals ${pagination.totalItems}/${pagination.totalPages} do not match ${page.items.length} returned item(s) on page ${pageNumber}; checkpoint ${report.checkpointPage} preserved, watermark not advanced`,
+          );
+          return report;
+        }
+        if (!isDelta && (pagination.totalItems < 1 || pagination.totalPages < 1 || page.items.length < 1)) {
           const stored = await db.$transaction(async (tx) => {
             await setIngestionFlag(tx);
             return tx.abcCatalogItem.count();
@@ -808,19 +1089,24 @@ export async function runFullCatalogImport(
       // there is no baseline and the check is skipped.) The one exception
       // is the documented provider drift (#735): a final page short by at
       // most ABC_CATALOG_DOCUMENTED_PROVIDER_DRIFT_ITEMS is tolerated and
-      // recorded, not failed.
+      // recorded, not failed. A delta never takes that exception: a
+      // short delta page is a changed item (possibly a tombstone) that
+      // was not stored, and succeeding would advance the watermark past
+      // its modified time so no later delta would re-fetch it.
       const expectedCount = expectedPageItemCount(
         pageNumber,
         report.providerTotalItems ?? pagination.totalItems,
         report.providerTotalPages ?? pagination.totalPages,
       );
       if (expectedCount !== null) {
-        const drift = toleratedFinalPageDrift(
-          pageNumber,
-          report.providerTotalPages ?? pagination.totalPages,
-          expectedCount,
-          page.items.length,
-        );
+        const drift = isDelta
+          ? (page.items.length === expectedCount ? 0 : null)
+          : toleratedFinalPageDrift(
+              pageNumber,
+              report.providerTotalPages ?? pagination.totalPages,
+              expectedCount,
+              page.items.length,
+            );
         if (drift === null) {
           await finishRun(
             "partial",
@@ -953,6 +1239,20 @@ export async function runFullCatalogImport(
     const driftNote = report.providerDriftItems > 0
       ? `provider_drift: ${report.providerDriftItems} item(s) short of provider totalItems (documented, #735)`
       : null;
+    if (isDelta && report.itemsFailed > 0) {
+      // A delta with unstored items must not advance the watermark:
+      // the failed change (possibly a tombstone) would fall behind
+      // the next `since` and never be re-fetched. Partial, watermark
+      // untouched; after the cause is fixed a fresh delta re-fetches
+      // the same window. Resuming this run cannot help — its pages
+      // are all committed and the failed items are not re-read.
+      await finishRun(
+        "partial",
+        `catalog_import_delta_items_failed: ${report.itemsFailed} item(s) failed to store; watermark not advanced — fix the cause, then start a fresh delta (do not resume run ${run.id})${failureNote ? `; ${failureNote}` : ""}`,
+        `catalog_import_delta_items_failed: ${report.itemsFailed} item(s) failed to store; watermark not advanced`,
+      );
+      return report;
+    }
     await finishRun(
       "succeeded",
       [failureNote, hierarchyNote, driftNote].filter(Boolean).join("; ") || null,
@@ -975,7 +1275,7 @@ export async function runFullCatalogImport(
     contextParts.push(`hierarchy paths seen ${report.hierarchyPathsSeen}`);
     const failureDetail = `${detail} (${contextParts.join("; ")})`;
     if (run && code === "catalog_import_capacity_pause") {
-      await finishRun("partial", `${failureDetail}; free space, then resume with --resume ${run.id}`);
+      await finishRun("partial", `${failureDetail}; free space, then resume with ${isDelta ? "--delta " : ""}--resume ${run.id}`);
       return report;
     }
     // A drift/partial finish already persisted its own status; anything
@@ -1161,8 +1461,11 @@ async function runDryCount(
     log: (line: string) => void;
     recordFailedItem: (itemNumber: string) => void;
     headroom: ReturnType<typeof resolveHeadroom>;
+    /** Delta `since` (ISO-8601 UTC); null on a full dry run. */
+    deltaSince: string | null;
   },
 ): Promise<AbcCatalogImportReport> {
+  const isDelta = deps.deltaSince !== null;
   // Read-only dry runs use the same startup quota validation.
   await checkHeadroom(db, report, deps.headroom, "catalog_import_insufficient_headroom");
   // Dry runs were silent: no per-page lines at all, so a stall (run
@@ -1212,20 +1515,36 @@ async function runDryCount(
       pageNumber += 1;
     }
   };
-  await countHierarchyDry();
+  // A delta dry run mirrors the write delta: no hierarchy seed count.
+  if (!isDelta) await countHierarchyDry();
 
   let pageNumber = 1;
   for (;;) {
     if (providerTotalPages !== null && pageNumber > providerTotalPages) break;
     if (deps.maxPages > 0 && report.pagesProcessed >= deps.maxPages) break;
-    const page = await catalog.listRaw({ pageNumber, itemsPerPage: ABC_CATALOG_IMPORT_ITEMS_PER_PAGE });
+    const page = await catalog.listRaw({
+      pageNumber,
+      itemsPerPage: ABC_CATALOG_IMPORT_ITEMS_PER_PAGE,
+      ...(isDelta ? { sinceLastModifiedDateTime: deps.deltaSince! } : {}),
+    });
     const pagination = page.pagination;
     if (providerTotalItems === null) {
       providerTotalItems = pagination.totalItems;
       providerTotalPages = pagination.totalPages;
       report.providerTotalItems = providerTotalItems;
       report.providerTotalPages = providerTotalPages;
-      if (pagination.totalItems < 1 || pagination.totalPages < 1 || page.items.length < 1) {
+      if (isDelta && pagination.totalItems === 0 && page.items.length === 0 &&
+          pagination.totalPages <= 1) {
+        // Empty delta: a legitimate 0-change success, as on the write path.
+        deps.log(`[abc-catalog-import] delta since ${deps.deltaSince}: provider returned 0 changed items (dry run); empty delta`);
+        break;
+      }
+      if (isDelta && (pagination.totalItems < 1 || pagination.totalPages < 1)) {
+        report.status = "partial";
+        report.error = `catalog_import_pagination_drift: provider delta totals ${pagination.totalItems}/${pagination.totalPages} do not match ${page.items.length} returned item(s) on page ${pageNumber}; no writes performed`;
+        return report;
+      }
+      if (!isDelta && (pagination.totalItems < 1 || pagination.totalPages < 1 || page.items.length < 1)) {
         const stored = await db.$transaction(async (tx) => {
           await setIngestionFlag(tx);
           return tx.abcCatalogItem.count();
@@ -1249,10 +1568,13 @@ async function runDryCount(
     // Same truncated-page rule as the write path: a short page against
     // consistent totals is a partial, never a silent skip — except the
     // documented provider drift (#735), which is tolerated on the final
-    // page and recorded on the report.
+    // page and recorded on the report. A delta dry run takes no drift
+    // exception, mirroring the write delta.
     const expectedCount = expectedPageItemCount(pageNumber, providerTotalItems, providerTotalPages);
     if (expectedCount !== null) {
-      const drift = toleratedFinalPageDrift(pageNumber, providerTotalPages, expectedCount, page.items.length);
+      const drift = isDelta
+        ? (page.items.length === expectedCount ? 0 : null)
+        : toleratedFinalPageDrift(pageNumber, providerTotalPages, expectedCount, page.items.length);
       if (drift === null) {
         report.status = "partial";
         report.error = `catalog_import_short_page: provider returned ${page.items.length} items on page ${pageNumber}, expected ${expectedCount} (totals ${providerTotalItems}/${providerTotalPages}); no writes performed`;

@@ -5,6 +5,8 @@ export interface MappingResolveChecklistProps {
   incompatibleReasons: string[];
   allMappedItemsActive: boolean;
   duplicateMapping: boolean;
+  /** Pre-install cost preview resolved from mapped Costbook items. */
+  pricingReady: boolean;
 }
 
 /**
@@ -23,6 +25,7 @@ export function MappingResolveChecklist({
   incompatibleReasons,
   allMappedItemsActive,
   duplicateMapping,
+  pricingReady,
 }: MappingResolveChecklistProps) {
   const unmappedCount = Math.max(0, totalCount - mappedCount);
   const identityReady = totalCount > 0 && mappedCount === totalCount && !duplicateMapping;
@@ -62,6 +65,15 @@ export function MappingResolveChecklist({
               : accessReady
                 ? "Mapped items come from your organization's active Costbook."
                 : "Mapped items must be active items from your organization."}
+          </span>
+        </li>
+        <li>
+          <span aria-hidden="true">{pricingReady ? "✓ " : "○ "}</span>
+          <strong className="font-medium">Mapped cost preview resolved. </strong>
+          <span className="text-muted-foreground">
+            {pricingReady
+              ? "Current mapped Costbook cost is shown below before installing."
+              : "A missing price is not zero — resolve the mapped cost preview below before installing."}
           </span>
         </li>
         <li>

@@ -2,6 +2,12 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { prisma } from "../../db/client";
 import { AbcAccountAuthorizationError } from "./abcAccountAuthorizationError";
+import {
+  ABC_SANDBOX_API_BASE,
+  ABC_SANDBOX_AUTHORIZE_URL,
+  ABC_SANDBOX_TOKEN_URL,
+  resolveAbcEnvironment,
+} from "./abcEnvironment";
 import type { SupplierFeedFetcher } from "./types";
 
 /**
@@ -55,13 +61,14 @@ import type { SupplierFeedFetcher } from "./types";
  * this ABC fetcher only when its supplierId equals ABC_SUPPLY_SANDBOX_SUPPLIER_ID.
  */
 
-const SANDBOX_API_BASE = "https://partners-sb.abcsupply.com";
+// Sandbox hosts live in abcEnvironment.ts beside the production gate
+// (#719): one reviewed source, never env/DB/request-derived, so this module
+// cannot become an SSRF primitive or drift from the gate's environment.
+const SANDBOX_API_BASE = ABC_SANDBOX_API_BASE;
 
-/** Sandbox OAuth endpoints. Hardcoded constants (never env/DB/request-derived) so this module cannot become an SSRF primitive. */
-export const SANDBOX_AUTHORIZE_URL =
-  "https://sandbox.auth.partners.abcsupply.com/oauth2/aus1vp07knpuqf6Xz0h8/v1/authorize";
-export const SANDBOX_TOKEN_URL =
-  "https://sandbox.auth.partners.abcsupply.com/oauth2/aus1vp07knpuqf6Xz0h8/v1/token";
+/** Sandbox OAuth endpoints (see abcEnvironment.ts). */
+export const SANDBOX_AUTHORIZE_URL = ABC_SANDBOX_AUTHORIZE_URL;
+export const SANDBOX_TOKEN_URL = ABC_SANDBOX_TOKEN_URL;
 const PRICING_PATH = "/api/pricing/v2/prices";
 const MAX_LINES_PER_REQUEST = 50;
 const TOKEN_EXPIRY_MARGIN_MS = 60_000;
@@ -85,6 +92,9 @@ export interface AbcSupplyConfig extends AbcSupplyAuthConfig {
 
 /** Sandbox account discovery needs client credentials, never a selected branch. */
 export function loadAbcSupplyAuthConfig(env: NodeJS.ProcessEnv = process.env): AbcSupplyAuthConfig | null {
+  // Fail closed before any credential is read when production is requested
+  // before ABC approval (#719); sandbox config loading is unchanged.
+  resolveAbcEnvironment(env);
   const clientId = env.ABC_SUPPLY_SANDBOX_CLIENT_ID?.trim();
   const clientSecret = env.ABC_SUPPLY_SANDBOX_CLIENT_SECRET?.trim();
   if (!clientId || !clientSecret) return null;
@@ -146,6 +156,9 @@ export class AbcSupplyAuth {
   }
 
   private async getScopedToken(scope: string, signal?: AbortSignal): Promise<string> {
+    // Gate before the cache: a token minted under sandbox must not be
+    // served after the production flag is set (#719).
+    resolveAbcEnvironment();
     const nowMs = this.now();
     const cached = this.cached.get(scope);
     if (cached && cached.expiresAtMs - TOKEN_EXPIRY_MARGIN_MS > nowMs) {
@@ -233,6 +246,7 @@ export class AbcSupplyPricingClient {
     opts: { branchNumber: string; shipToNumber: string; requestId?: string },
     signal?: AbortSignal,
   ): Promise<AbcPricedLine[]> {
+    resolveAbcEnvironment();
     const priced: AbcPricedLine[] = [];
     for (let i = 0; i < lines.length; i += MAX_LINES_PER_REQUEST) {
       const batch = lines.slice(i, i + MAX_LINES_PER_REQUEST);
@@ -323,8 +337,13 @@ async function defaultLoadMaterials(supplierId: string, orgId: string): Promise<
  * skipped rather than proposed.
  */
 export function createAbcSupplyFeedFetcher(deps: AbcSupplyFeedDeps = {}): SupplierFeedFetcher {
-  const config = deps.config === undefined ? loadAbcSupplyConfig() : deps.config;
   return async (supplierId, orgId) => {
+    // Gate (and config load) at call time, not creation time: the default
+    // fetcher is created at module import, and a production flag set before
+    // ABC approval must fail this entry point closed (#719) without
+    // crashing unrelated module imports.
+    resolveAbcEnvironment();
+    const config = deps.config === undefined ? loadAbcSupplyConfig() : deps.config;
     if (!config) return [];
     const loadMaterials = deps.loadMaterials ?? defaultLoadMaterials;
     const auth = deps.auth ?? new AbcSupplyAuth(config);

@@ -1,0 +1,640 @@
+#!/usr/bin/env node
+// Verification helpers for .github/workflows/backup-nightly.yml (dark,
+// dispatch-only; see docs/operations/BACKUP_NIGHTLY_WORKFLOW.md).
+//
+// Why a script instead of inline shell: the workflow carries identical
+// staging/production job copies, and these checks are exactly the ones
+// that must not drift or be hand-waved — database identity, snapshot
+// row counts, restore-source completion, pg_restore error
+// classification, and restored-count comparison. Pure functions are
+// unit-tested in scripts/__tests__/backup-nightly-verify.test.mjs.
+//
+// Fail-closed contract: every subcommand exits non-zero on mismatch,
+// unparseable input, or an unexplained failure. Secret values are
+// never printed: the database URL is read from the environment (never
+// argv), child-process stderr is captured and discarded (restore
+// diagnostics can contain customer row values in DETAIL/CONTEXT, which
+// Actions secret masking does not cover), and only fixed messages,
+// counts, table names, and the non-secret project ref reach stdout.
+//
+// Subcommands:
+//   validate-db-identity --expected-ref <ref>
+//       BACKUP_DATABASE_URL (env) must identify <ref> before any
+//       pg_isready/pg_dump touches it.
+//   snapshot-dump --expected-ref <ref> --dump-out <file> --counts-out <file>
+//       Open a REPEATABLE READ transaction, export its snapshot, record
+//       key-table counts from that snapshot, then pg_dump --snapshot
+//       so the recorded counts and the dump describe the same instant.
+//   select-restore-prefix --target <staging|production>
+//       Read an `rclone lsf --recursive --files-only` listing on stdin;
+//       print the newest dated prefix that is COMPLETE (both encrypted
+//       objects + counts + MANIFEST.sha256 completion marker, which
+//       the execute job publishes last). Incomplete prefixes left by an
+//       interrupted upload are skipped, never selected.
+//   classify-restore --stderr-file <file> --exit-code <n>
+//       pg_restore stderr was captured to a restricted file, never
+//       printed. Only explicitly permitted extension/role error
+//       classes pass; anything else (or an unexplained non-zero exit)
+//       fails the drill.
+//   compare-counts --expected <counts.json> --actual <actual.json>
+//       Restored counts must equal the counts recorded at dump time,
+//       exactly, for every key table. Zero is a value, not a pass.
+//   counts-sql / row-paths-sql
+//       Print the canonical SQL the drill runs against the restored
+//       throwaway database (single source for both drill jobs).
+
+import { spawn } from "node:child_process";
+import fs from "node:fs";
+import { fileURLToPath } from "node:url";
+import { parseDatabaseIdentity } from "./storage-bucket-policy-verify.mjs";
+
+export const COUNT_TABLES = Object.freeze([
+  "public.customers",
+  "public.projects",
+  "public.invoices",
+  "storage.objects",
+]);
+
+export const COUNTS_SQL =
+  "SELECT json_build_object(" +
+  COUNT_TABLES.map((table) => `'${table}', (SELECT count(*) FROM ${table})`).join(", ") +
+  ")::text";
+
+// Every database column that references an object in the exported
+// `project-files` bucket (docs/operations/STORAGE_BACKUP_AND_RPO_RTO_PACKET.md).
+// The restore planner fails if any of these paths is missing from the
+// storage export; without --row-paths that check is skipped entirely.
+export const ROW_PATHS_SQL = [
+  "SELECT COALESCE(json_agg(p ORDER BY p), '[]'::json)::text FROM (",
+  "SELECT storage_path AS p FROM public.project_files",
+  "  WHERE storage_path IS NOT NULL AND storage_path <> ''",
+  "UNION SELECT storage_path FROM public.attachments",
+  "  WHERE storage_path IS NOT NULL AND storage_path <> ''",
+  "UNION SELECT receipt_storage_path FROM public.job_expenses",
+  "  WHERE receipt_storage_path IS NOT NULL AND receipt_storage_path <> ''",
+  "UNION SELECT storage_path FROM public.settings_asset_uploads",
+  "  WHERE storage_path IS NOT NULL AND storage_path <> ''",
+  ") refs",
+].join(" ");
+
+// ---------------------------------------------------------------------
+// Database identity (finding: exporter validates SUPABASE_URL, not
+// BACKUP_DATABASE_URL — a production DB URL beside staging storage
+// secrets would dump production under the staging prefix).
+// ---------------------------------------------------------------------
+
+// PG* variables that could redirect libpq away from the validated URL.
+// The workflow sets none of them; if a future edit adds one, fail
+// closed instead of validating one connection and dumping another.
+const PG_OVERRIDE_VARS = [
+  "PGHOST", "PGHOSTADDR", "PGPORT", "PGUSER", "PGPASSWORD",
+  "PGDATABASE", "PGSERVICE", "PGSERVICEFILE", "PGOPTIONS", "PGPASSFILE",
+];
+
+// Query parameters allowed on the backup URL. Anything else (host=,
+// user=, dbname=, service=, options=, Prisma's schema=, ...) could
+// change the effective connection away from the validated identity or
+// break pg_dump, so it is refused rather than interpreted.
+const ALLOWED_URL_PARAMS = new Set(["sslmode", "connect_timeout", "application_name", "sslrootcert"]);
+
+export function validateDatabaseIdentity(urlString, expectedRef, env = {}) {
+  if (!expectedRef || !/^[a-z0-9]{20}$/.test(expectedRef)) {
+    return { ok: false, reason: "expected ref must be a 20-character Supabase project ref" };
+  }
+  for (const name of PG_OVERRIDE_VARS) {
+    if (env[name]) {
+      return {
+        ok: false,
+        reason: `${name} is set and could redirect the database connection away from the validated BACKUP_DATABASE_URL; refusing`,
+      };
+    }
+  }
+  if (!urlString || typeof urlString !== "string") {
+    return { ok: false, reason: "BACKUP_DATABASE_URL is absent" };
+  }
+  let url;
+  try {
+    url = new URL(urlString);
+  } catch {
+    return { ok: false, reason: "BACKUP_DATABASE_URL is not a valid URL; refusing to connect" };
+  }
+  if (url.hash) {
+    return { ok: false, reason: "BACKUP_DATABASE_URL carries a fragment; refusing to connect" };
+  }
+  for (const [key, value] of url.searchParams) {
+    if (!ALLOWED_URL_PARAMS.has(key)) {
+      return {
+        ok: false,
+        reason: `BACKUP_DATABASE_URL carries unsupported parameter "${key}"; use the plain session-pooler URL (port 5432) with no extra parameters`,
+      };
+    }
+    if (key === "sslmode" && !["require", "verify-ca", "verify-full"].includes(value)) {
+      return { ok: false, reason: "BACKUP_DATABASE_URL sslmode must be require, verify-ca, or verify-full" };
+    }
+    if (key === "sslrootcert" && value !== "system") {
+      return { ok: false, reason: "BACKUP_DATABASE_URL sslrootcert must be \"system\" when present" };
+    }
+  }
+  const identity = parseDatabaseIdentity(urlString, expectedRef);
+  if (!identity.ok) {
+    // Reason names the expected ref only; it never echoes the URL.
+    return { ok: false, reason: identity.reason.replace("database URL", "BACKUP_DATABASE_URL") };
+  }
+  if (identity.connection.port !== "5432") {
+    return {
+      ok: false,
+      reason:
+        "BACKUP_DATABASE_URL must use port 5432 (session pooler or direct); " +
+        "the transaction pooler (6543) breaks pg_dump and snapshot export",
+    };
+  }
+  return { ok: true, ref: expectedRef };
+}
+
+// ---------------------------------------------------------------------
+// Restore-source selection (finding: an interrupted upload leaves the
+// newest dated prefix incomplete; the drill must fall back to the
+// newest COMPLETE backup). MANIFEST.sha256 is the completion marker:
+// the execute job uploads both encrypted objects and the encrypted
+// counts first, verifies them, and publishes the manifest last.
+// ---------------------------------------------------------------------
+
+const COMPLETE_PREFIX_FILES = Object.freeze([
+  "db.dump.age",
+  "storage-export.tar.age",
+  "counts.json.age",
+  "MANIFEST.sha256",
+]);
+
+export function selectRestorePrefix(lines, target) {
+  if (!["staging", "production"].includes(target)) return null;
+  const prefixPattern = new RegExp(
+    `^(${target}/\\d{4}/\\d{2}/\\d{2}/\\d{6})/(${COMPLETE_PREFIX_FILES.map((f) =>
+      f.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
+    ).join("|")})$`,
+  );
+  const filesByPrefix = new Map();
+  for (const raw of lines) {
+    const line = String(raw).trim().replace(/^\.\//, "");
+    const match = prefixPattern.exec(line);
+    if (!match) continue;
+    if (!filesByPrefix.has(match[1])) filesByPrefix.set(match[1], new Set());
+    filesByPrefix.get(match[1]).add(match[2]);
+  }
+  const complete = [...filesByPrefix.entries()]
+    .filter(([, files]) => COMPLETE_PREFIX_FILES.every((f) => files.has(f)))
+    .map(([prefix]) => prefix)
+    .sort();
+  return complete.length > 0 ? complete[complete.length - 1] : null;
+}
+
+// ---------------------------------------------------------------------
+// pg_restore error classification (findings: stderr must stay out of
+// Actions logs, and `|| true` must not accept an incomplete restore).
+// The workflow captures stderr to a mode-0600 file and hands it here;
+// this function returns counts and categories only, never line text.
+// Permitted classes are deliberately narrow — Supabase extension/role
+// objects that cannot exist in the stock throwaway Postgres. Data
+// errors (COPY, constraints, missing public tables, ...) are fatal,
+// and the exact count comparison afterwards is the second bar.
+// ---------------------------------------------------------------------
+
+const PERMITTED_RESTORE_ERRORS = Object.freeze([
+  ["extension-unavailable", /^extension "[^"]+" is not available$/],
+  ["extension-control-file-missing", /^could not open extension control file "[^"]+": No such file or directory$/],
+  ["role-missing", /^role "[^"]+" does not exist$/],
+  [
+    "supabase-schema-missing",
+    /^schema "(extensions|graphql|graphql_public|vault|realtime|supabase_functions|supabase_migrations|pgbouncer|auth|storage)" does not exist$/,
+  ],
+  [
+    "extension-type-missing",
+    /^type "(extensions|graphql|graphql_public|vault|realtime|auth|storage)\.[^"]+" does not exist$/,
+  ],
+  [
+    "extension-function-missing",
+    /^function (extensions|graphql|graphql_public|vault|realtime|auth|storage)\.[^(]+\([^)]*\) does not exist$/,
+  ],
+  [
+    "extension-relation-missing",
+    /^relation "(extensions|graphql|graphql_public|vault|realtime|supabase_functions)\.[^"]+" does not exist$/,
+  ],
+]);
+
+export function classifyRestoreStderr(text, exitCode) {
+  const categories = {};
+  let permitted = 0;
+  let fatal = 0;
+  let warnings = 0;
+  for (const rawLine of String(text ?? "").split("\n")) {
+    const line = rawLine.trim();
+    if (line === "") continue;
+    if (/^pg_restore: warning: errors ignored on restore: \d+$/.test(line)) continue;
+    if (line.startsWith("pg_restore: warning:")) {
+      warnings += 1;
+      continue;
+    }
+    // Continuation lines belong to the preceding error and are never
+    // printed; they do not independently pass or fail the drill.
+    if (/^(DETAIL|CONTEXT|HINT|NOTICE):/.test(line)) continue;
+    if (line.startsWith("Command was:")) continue;
+    if (/^LINE \d+:/.test(line) || /^\^+$/.test(line)) continue;
+
+    let message = null;
+    const queryError = /^pg_restore: error: could not execute query: ERROR:\s+(.*)$/.exec(line);
+    const plainError = /^ERROR:\s+(.*)$/.exec(line);
+    if (queryError) message = queryError[1].trim();
+    else if (plainError) message = plainError[1].trim();
+    else if (line.startsWith("pg_restore: error:") || line.startsWith("FATAL:")) {
+      fatal += 1;
+      categories["restore-fatal"] = (categories["restore-fatal"] ?? 0) + 1;
+      continue;
+    } else {
+      // Unrecognized output is not assumed benign.
+      fatal += 1;
+      categories["unrecognized-output"] = (categories["unrecognized-output"] ?? 0) + 1;
+      continue;
+    }
+
+    const permittedClass = PERMITTED_RESTORE_ERRORS.find(([, pattern]) => pattern.test(message));
+    if (permittedClass) {
+      permitted += 1;
+      categories[permittedClass[0]] = (categories[permittedClass[0]] ?? 0) + 1;
+    } else {
+      fatal += 1;
+      categories["unexpected-error"] = (categories["unexpected-error"] ?? 0) + 1;
+    }
+  }
+
+  if (!Number.isInteger(exitCode)) {
+    return { ok: false, permitted, fatal: fatal + 1, warnings, categories, reason: "pg_restore did not exit normally" };
+  }
+  if (fatal > 0) {
+    return { ok: false, permitted, fatal, warnings, categories, reason: "pg_restore reported unexpected errors" };
+  }
+  if (exitCode !== 0 && permitted === 0) {
+    return {
+      ok: false, permitted, fatal: fatal + 1, warnings, categories,
+      reason: "pg_restore exited non-zero with no recognized permitted errors",
+    };
+  }
+  return { ok: true, permitted, fatal, warnings, categories, reason: null };
+}
+
+// ---------------------------------------------------------------------
+// Restored-count comparison (finding: printed counts with no bar let
+// an empty restore pass).
+// ---------------------------------------------------------------------
+
+function normalizeCounts(payload, label) {
+  const counts = payload && typeof payload === "object" && payload.counts ? payload.counts : payload;
+  if (!counts || typeof counts !== "object" || Array.isArray(counts)) {
+    return { ok: false, reason: `${label} counts payload is not an object` };
+  }
+  const keys = Object.keys(counts).sort();
+  const expectedKeys = [...COUNT_TABLES].sort();
+  if (keys.length !== expectedKeys.length || keys.some((k, i) => k !== expectedKeys[i])) {
+    return { ok: false, reason: `${label} counts must cover exactly: ${COUNT_TABLES.join(", ")}` };
+  }
+  for (const table of COUNT_TABLES) {
+    if (!Number.isSafeInteger(counts[table]) || counts[table] < 0) {
+      return { ok: false, reason: `${label} count for ${table} is not a non-negative integer` };
+    }
+  }
+  return { ok: true, counts };
+}
+
+export function compareCounts(expectedPayload, actualPayload) {
+  const expected = normalizeCounts(expectedPayload, "recorded");
+  if (!expected.ok) return { ok: false, reason: expected.reason, mismatches: [] };
+  const actual = normalizeCounts(actualPayload, "restored");
+  if (!actual.ok) return { ok: false, reason: actual.reason, mismatches: [] };
+  const mismatches = COUNT_TABLES.filter(
+    (table) => expected.counts[table] !== actual.counts[table],
+  ).map((table) => ({ table, expected: expected.counts[table], actual: actual.counts[table] }));
+  return {
+    ok: mismatches.length === 0,
+    reason: mismatches.length === 0 ? null : "restored row counts do not match the counts recorded at dump time",
+    mismatches,
+    expected: expected.counts,
+    actual: actual.counts,
+  };
+}
+
+// ---------------------------------------------------------------------
+// Snapshot dump: counts and pg_dump from one exported snapshot, so
+// the drill compares against the dump's own instant — not a query
+// that raced concurrent writes. Child stderr is captured and
+// discarded; only fixed failure reasons leave this function.
+// ---------------------------------------------------------------------
+
+const SENTINEL = "__BACKUP_SNAPSHOT_SENTINEL__";
+
+function cleanPgEnv(databaseUrl) {
+  const env = { ...process.env };
+  for (const name of PG_OVERRIDE_VARS) delete env[name];
+  // libpq accepts a full URI in PGDATABASE; credentials stay out of argv.
+  env.PGDATABASE = databaseUrl;
+  env.PGCONNECT_TIMEOUT = "15";
+  return env;
+}
+
+function runChild(command, args, env, timeoutMs) {
+  return new Promise((resolve) => {
+    const child = spawn(command, args, { env, stdio: ["ignore", "pipe", "pipe"] });
+    let stderrBytes = 0;
+    child.stderr.on("data", (chunk) => { stderrBytes += chunk.length; });
+    child.stdout.on("data", () => {});
+    const timer = setTimeout(() => child.kill("SIGKILL"), timeoutMs);
+    timer.unref?.();
+    child.on("error", () => { clearTimeout(timer); resolve({ ok: false, reason: "spawn-failed" }); });
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      resolve(code === 0 ? { ok: true } : { ok: false, reason: `exit-${code ?? "signal"}`, stderrBytes });
+    });
+  });
+}
+
+// Interactive psql session over pipes. Each phase sends its SQL plus a
+// sentinel SELECT and reads lines until the sentinel, so command tags
+// (BEGIN/COMMIT) and result rows are unambiguous. stderr is drained
+// and discarded — it can carry connection details, never printed.
+function openPsqlSession(psqlBin, env) {
+  const child = spawn(psqlBin, ["-X", "-q", "-At", "-v", "ON_ERROR_STOP=1"], {
+    env,
+    stdio: ["pipe", "pipe", "pipe"],
+  });
+  child.stderr.on("data", () => {});
+  // A psql that dies mid-protocol must surface as a failed phase via
+  // the close handler, not an unhandled EPIPE crashing the helper.
+  child.stdin.on("error", () => {});
+  child.stdout.on("error", () => {});
+  let buffer = "";
+  const lines = [];
+  const waiters = [];
+  let closed = false;
+  child.stdout.setEncoding("utf8");
+  child.stdout.on("data", (chunk) => {
+    buffer += chunk;
+    let index;
+    while ((index = buffer.indexOf("\n")) >= 0) {
+      lines.push(buffer.slice(0, index).trim());
+      buffer = buffer.slice(index + 1);
+    }
+    while (waiters.length > 0 && lines.length > 0) waiters.shift()();
+  });
+  child.on("close", () => {
+    closed = true;
+    while (waiters.length > 0) waiters.shift()();
+  });
+  child.on("error", () => {
+    closed = true;
+    while (waiters.length > 0) waiters.shift()();
+  });
+
+  async function query(sql, timeoutMs) {
+    const collected = [];
+    child.stdin.write(`${sql}\nSELECT '${SENTINEL}';\n`);
+    const deadline = Date.now() + timeoutMs;
+    for (;;) {
+      while (lines.length > 0) {
+        const line = lines.shift();
+        if (line === SENTINEL) return { ok: true, lines: collected };
+        collected.push(line);
+      }
+      if (closed) return { ok: false, reason: "psql session ended unexpectedly" };
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) return { ok: false, reason: "psql query timed out" };
+      await Promise.race([
+        new Promise((resolveWait) => waiters.push(resolveWait)),
+        new Promise((resolveWait) => setTimeout(resolveWait, Math.min(remaining, 1000)).unref?.()),
+      ]);
+    }
+  }
+
+  return {
+    query,
+    async close() {
+      if (closed) return;
+      try {
+        child.stdin.write("\\q\n");
+        child.stdin.end();
+      } catch { /* already gone */ }
+      await Promise.race([
+        new Promise((resolveWait) => child.on("close", resolveWait)),
+        new Promise((resolveWait) => setTimeout(resolveWait, 10000).unref?.()),
+      ]);
+      if (!closed) child.kill("SIGKILL");
+    },
+    kill() {
+      child.kill("SIGKILL");
+    },
+  };
+}
+
+export async function runSnapshotDump({
+  databaseUrl,
+  expectedRef,
+  dumpOut,
+  countsOut,
+  env = process.env,
+  psqlBin = "psql",
+  pgDumpBin = "pg_dump",
+  queryTimeoutMs = 120_000,
+  dumpTimeoutMs = 45 * 60_000,
+  now = () => new Date(),
+}) {
+  const identity = validateDatabaseIdentity(databaseUrl, expectedRef, env);
+  if (!identity.ok) return { ok: false, blocked: true, reason: identity.reason };
+  if (!dumpOut || !countsOut) return { ok: false, blocked: true, reason: "--dump-out and --counts-out are required" };
+  for (const file of [dumpOut, countsOut]) {
+    if (fs.existsSync(file)) {
+      return { ok: false, blocked: true, reason: "dump/counts output already exists; refusing to overwrite" };
+    }
+  }
+
+  const childEnv = cleanPgEnv(databaseUrl);
+  const session = openPsqlSession(psqlBin, childEnv);
+  try {
+    const begin = await session.query(
+      "BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY;\nSELECT pg_export_snapshot();",
+      queryTimeoutMs,
+    );
+    if (!begin.ok) return { ok: false, reason: `snapshot transaction failed (${begin.reason}); diagnostics withheld` };
+    const snapshotId = begin.lines.find((line) => /^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{8}-[0-9A-Fa-f]+$/.test(line));
+    if (!snapshotId) return { ok: false, reason: "pg_export_snapshot returned no usable snapshot id; diagnostics withheld" };
+
+    const countsResult = await session.query(`${COUNTS_SQL};`, queryTimeoutMs);
+    if (!countsResult.ok) return { ok: false, reason: `snapshot count query failed (${countsResult.reason}); diagnostics withheld` };
+    let countsPayload;
+    try {
+      countsPayload = JSON.parse(countsResult.lines.find((line) => line.startsWith("{")) ?? "");
+    } catch {
+      return { ok: false, reason: "snapshot count query returned unparseable output" };
+    }
+    const normalized = normalizeCounts(countsPayload, "recorded");
+    if (!normalized.ok) return { ok: false, reason: normalized.reason };
+
+    const dump = await runChild(
+      pgDumpBin,
+      ["--format=custom", "--no-owner", "--no-privileges", `--snapshot=${snapshotId}`, `--file=${dumpOut}`],
+      childEnv,
+      dumpTimeoutMs,
+    );
+    if (!dump.ok) {
+      fs.rmSync(dumpOut, { force: true });
+      return { ok: false, reason: `pg_dump failed (${dump.reason}); diagnostics withheld, partial dump removed` };
+    }
+
+    // Counts file is written only after the dump succeeds, so its
+    // presence in the uploaded prefix means dump + counts are a pair.
+    const countsRecord = {
+      kind: "tradeos-backup-counts",
+      sourceRef: expectedRef,
+      recordedAt: now().toISOString(),
+      counts: normalized.counts,
+    };
+    fs.writeFileSync(countsOut, `${JSON.stringify(countsRecord, null, 2)}\n`, { flag: "wx", mode: 0o600 });
+
+    // Ending the read-only snapshot transaction is housekeeping; the
+    // dump and its counts are already consistent without it.
+    await session.query("COMMIT;", 30_000).catch(() => null);
+    return { ok: true, counts: normalized.counts };
+  } finally {
+    await session.close().catch(() => session.kill());
+  }
+}
+
+// ---------------------------------------------------------------------
+// CLI
+// ---------------------------------------------------------------------
+
+function parseArgs(argv) {
+  const args = {};
+  for (let i = 0; i < argv.length; i += 1) {
+    const token = argv[i];
+    if (!token.startsWith("--")) return { error: `unexpected argument "${token}"` };
+    if (i + 1 >= argv.length) return { error: `--${token.slice(2)} requires a value` };
+    args[token.slice(2)] = argv[i + 1];
+    i += 1;
+  }
+  return { args };
+}
+
+function readJsonFile(file, label, io) {
+  try {
+    return JSON.parse(fs.readFileSync(file, "utf8"));
+  } catch {
+    io.error(`BLOCKED: ${label} could not be read as JSON (missing or corrupt; not a pass)`);
+    return null;
+  }
+}
+
+export async function main(argv = process.argv.slice(2), env = process.env, io = console, stdinText = null) {
+  const [command, ...rest] = argv;
+  const { args, error } = parseArgs(rest);
+  if (error) {
+    io.error(`BLOCKED: ${error}`);
+    return 2;
+  }
+
+  if (command === "counts-sql") {
+    io.log(COUNTS_SQL);
+    return 0;
+  }
+  if (command === "row-paths-sql") {
+    io.log(ROW_PATHS_SQL);
+    return 0;
+  }
+  if (command === "validate-db-identity") {
+    const result = validateDatabaseIdentity(env.BACKUP_DATABASE_URL, args["expected-ref"], env);
+    if (!result.ok) {
+      io.error(`BLOCKED: ${result.reason}`);
+      return 2;
+    }
+    io.log(`Database identity ok: BACKUP_DATABASE_URL identifies project ref ${result.ref} (URL not printed).`);
+    return 0;
+  }
+  if (command === "snapshot-dump") {
+    const result = await runSnapshotDump({
+      databaseUrl: env.BACKUP_DATABASE_URL,
+      expectedRef: args["expected-ref"],
+      dumpOut: args["dump-out"],
+      countsOut: args["counts-out"],
+      env,
+    });
+    if (!result.ok) {
+      io.error(`${result.blocked ? "BLOCKED" : "FAIL"}: ${result.reason}`);
+      return result.blocked ? 2 : 1;
+    }
+    for (const table of COUNT_TABLES) io.log(`snapshot row count ${table} = ${result.counts[table]}`);
+    io.log("Snapshot dump complete: counts recorded from the dump's own snapshot.");
+    return 0;
+  }
+  if (command === "select-restore-prefix") {
+    const text = stdinText ?? fs.readFileSync(0, "utf8");
+    const prefix = selectRestorePrefix(text.split("\n"), args.target);
+    if (!prefix) {
+      io.error(
+        "FAIL: no complete backup prefix found (a complete prefix carries db.dump.age, " +
+          "storage-export.tar.age, counts.json.age, and the MANIFEST.sha256 completion marker " +
+          "published last; interrupted uploads are skipped, and pre-marker backups need a fresh execute run).",
+      );
+      return 1;
+    }
+    io.log(prefix);
+    return 0;
+  }
+  if (command === "classify-restore") {
+    if (!args["stderr-file"] || args["exit-code"] === undefined) {
+      io.error("BLOCKED: classify-restore requires --stderr-file and --exit-code");
+      return 2;
+    }
+    let text;
+    try {
+      text = fs.readFileSync(args["stderr-file"], "utf8");
+    } catch {
+      io.error("BLOCKED: pg_restore stderr capture file is missing; restore outcome unverified, not a pass");
+      return 2;
+    }
+    const result = classifyRestoreStderr(text, Number(args["exit-code"]));
+    const categorySummary = Object.entries(result.categories)
+      .map(([name, count]) => `${name}=${count}`)
+      .join(", ") || "none";
+    io.log(
+      `pg_restore classification: permitted=${result.permitted} fatal=${result.fatal} ` +
+        `warnings=${result.warnings} categories: ${categorySummary} (diagnostics withheld from logs).`,
+    );
+    if (!result.ok) {
+      io.error(`FAIL: ${result.reason}; the drill does not accept an incomplete restore.`);
+      return 1;
+    }
+    return 0;
+  }
+  if (command === "compare-counts") {
+    const expected = readJsonFile(args.expected, "recorded counts", io);
+    if (expected === null) return 2;
+    const actual = readJsonFile(args.actual, "restored counts", io);
+    if (actual === null) return 2;
+    const result = compareCounts(expected, actual);
+    if (!result.ok) {
+      io.error(`FAIL: ${result.reason}.`);
+      for (const mismatch of result.mismatches) {
+        io.error(`  ${mismatch.table}: recorded=${mismatch.expected} restored=${mismatch.actual}`);
+      }
+      return 1;
+    }
+    for (const table of COUNT_TABLES) io.log(`row count ${table} = ${result.actual[table]} (matches recorded)`);
+    return 0;
+  }
+
+  io.error(
+    "BLOCKED: usage: backup-nightly-verify.mjs " +
+      "<validate-db-identity|snapshot-dump|select-restore-prefix|classify-restore|compare-counts|counts-sql|row-paths-sql> [flags]",
+  );
+  return 2;
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  process.exit(await main());
+}

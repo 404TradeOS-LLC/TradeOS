@@ -1,0 +1,56 @@
+name: Knowledge corpus freshness (dark, report only)
+
+# Dec 25 prep, DARK: workflow_dispatch only, no schedule. Enabling a
+# cadence is a separate decision (add a schedule trigger by PR once
+# serving is back and the report has a reader). This job is offline
+# and read-only: it reads the committed approved manifests, verifies
+# digests.json pins against measured counts, and reports recheck
+# freshness (30d codes / 180d guidance, mirroring documentSearch.ts).
+# It never touches a database, never publishes, and cannot advance a
+# sourceCheckedAt clock — recheck requires a reviewer-approved
+# manifest through knowledge-import.yml.
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirmation:
+        description: "Type KNOWLEDGE_FRESHNESS_REPORT to confirm"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: knowledge-freshness
+  cancel-in-progress: false
+
+jobs:
+  report:
+    name: Corpus freshness report
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Confirm
+        env:
+          CONFIRMATION: ${{ inputs.confirmation }}
+        run: |
+          if [ "$CONFIRMATION" != "KNOWLEDGE_FRESHNESS_REPORT" ]; then
+            echo "::error::confirmation must be exactly KNOWLEDGE_FRESHNESS_REPORT"
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+      - name: Freshness report (offline, read-only)
+        run: node scripts/knowledge-freshness-report.mjs --out knowledge-freshness.json
+      - name: Upload report
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: knowledge-freshness-report
+          path: knowledge-freshness.json
+          retention-days: 30
