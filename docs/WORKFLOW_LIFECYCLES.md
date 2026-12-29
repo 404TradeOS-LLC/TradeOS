@@ -265,6 +265,16 @@ Compatibility note:
   boundaries: sign requires the row to remain `pending_signature`, void requires
   the previously read status to remain unchanged, and a competing mutation
   fails closed without a duplicate event. Already-voided contracts are rejected.
+- Governed staff signing (audit finding 5, Dec 27 2026): the staff
+  `pending_signature -> signed` transition is in-person only — typed customer
+  name, valid drawn signature, and an explicit customer-present attestation
+  by the staff actor, all enforced server-side and recorded in the
+  `contract.signed` audit event (`source: "staff_recorded_in_person"`).
+  Signing for an absent customer is refused; remote signing uses the
+  customer portal. Voiding requires a stated reason recorded in the
+  `contract.voided` event, and the web UI confirms with that reason.
+  Removing a customer likewise requires typing the customer's name,
+  re-verified server-side against the stored record.
 
 ## Jobs
 

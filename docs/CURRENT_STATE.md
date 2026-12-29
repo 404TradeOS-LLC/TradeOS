@@ -182,6 +182,17 @@ draft PRs; every endpoint with a caller is kept. Not merged, not deployed:
 external-client risk is queued for Billy's batched confirmation, and the
 canonical `/api/v1/costbook/*` stack is unchanged.
 
+## Contract signing governance — held draft (2026-12-27)
+
+Audit finding 5 lane (draft PR #1695, `status:do-not-merge`, not merged or
+deployed while serving is paused): staff contract signing becomes governed
+in-person signing (customer-present attestation + typed name + required
+drawn signature, attestation in the audit event, staff IP/UA no longer
+recorded as the signer's), contract void requires a confirm step with a
+stated reason, and customer removal requires typing the customer's name
+(re-verified server-side). Portal contract signing is unchanged. Landing
+and staging proof are owed at restore with the merge train.
+
 ## Athena Q4 actuals learning — first slice on branch, dark, not enabled (2026-12-24)
 
 Branch `feat/athena-actuals-learning-phase1` (PR #1605) carries the Q4
