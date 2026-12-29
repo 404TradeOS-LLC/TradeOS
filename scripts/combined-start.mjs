@@ -58,7 +58,13 @@ async function waitForApi() {
   return false;
 }
 
-if (await waitForApi()) {
+// Re-check shuttingDown after the await: a SIGTERM (or API exit) landing
+// while waitForApi() was polling already ran shutdown() over the children
+// that existed then, so spawning web now would orphan it (detached process
+// group, holding $PORT) when the shutdown timer exits this process. The
+// check and the spawn are synchronous together, so no signal can interleave.
+const apiReady = await waitForApi();
+if (apiReady && !shuttingDown) {
   run("web", "npm", ["--prefix", "web", "run", "start", "--", "-p", webPort], {
     BACKEND_API_URL: process.env.BACKEND_API_URL || "http://127.0.0.1:4000",
   });
