@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { shouldRejectProxyMutation } from "./proxy-origin.ts";
+import { resolvePublicRedirectOrigin, shouldRejectProxyMutation } from "./proxy-origin.ts";
 
 const requestUrl = "https://app.404tradeos.com/api/proxy/projects/123";
 
@@ -161,5 +161,94 @@ test("malformed APP_BASE_URL does not widen the trusted set", () => {
       env: { APP_BASE_URL: "not a url" },
     }),
     true,
+  );
+});
+
+// Tier 1 item 7 (Dec 29 2026): portal redemption built its 303 redirect from
+// request.url, which is https://localhost:<port> behind Render's edge, so
+// customers were redirected to their own machine. resolvePublicRedirectOrigin
+// picks the configured/trusted public origin and fails closed (null) rather
+// than ever emitting an internal origin in production.
+const redeemRequestUrl = "https://localhost:10000/customer-portal/access/redeem";
+
+test("redirect origin prefers the configured APP_BASE_URL behind a proxy edge", () => {
+  assert.equal(
+    resolvePublicRedirectOrigin(redeemRequestUrl, {
+      env: { NODE_ENV: "production", APP_BASE_URL: renderOrigin, TRUST_PROXY: "1" },
+      forwardedHost: "tradeos-staging-ja6g.onrender.com",
+      forwardedProto: "https",
+    }),
+    renderOrigin,
+  );
+  assert.equal(
+    resolvePublicRedirectOrigin(redeemRequestUrl, {
+      env: { NODE_ENV: "production", NEXT_PUBLIC_APP_URL: `${renderOrigin}/` },
+    }),
+    renderOrigin,
+  );
+});
+
+test("redirect origin uses the forwarded host only when TRUST_PROXY is enabled", () => {
+  const forwarded = { forwardedHost: "tradeos-staging-ja6g.onrender.com", forwardedProto: "https" };
+  assert.equal(
+    resolvePublicRedirectOrigin(redeemRequestUrl, { ...forwarded, env: { NODE_ENV: "production", TRUST_PROXY: "1" } }),
+    renderOrigin,
+  );
+  // Untrusted forwarded headers are attacker-controllable: honoring them
+  // would be an open redirect, so production localhost fails closed.
+  assert.equal(
+    resolvePublicRedirectOrigin(redeemRequestUrl, { ...forwarded, env: { NODE_ENV: "production" } }),
+    null,
+  );
+  assert.equal(
+    resolvePublicRedirectOrigin(redeemRequestUrl, {
+      forwardedHost: "evil.example.com",
+      forwardedProto: "https",
+      env: { NODE_ENV: "production", TRUST_PROXY: "false" },
+    }),
+    null,
+  );
+});
+
+test("redirect origin fails closed on internal production hosts with no public origin", () => {
+  for (const url of [
+    "https://localhost:10000/customer-portal/access/redeem",
+    "http://127.0.0.1:3000/customer-portal/access/redeem",
+    "http://[::1]:3000/customer-portal/access/redeem",
+  ]) {
+    assert.equal(resolvePublicRedirectOrigin(url, { env: { NODE_ENV: "production" } }), null);
+  }
+  // A non-HTTPS configured origin is not trusted in production.
+  assert.equal(
+    resolvePublicRedirectOrigin(redeemRequestUrl, {
+      env: { NODE_ENV: "production", APP_BASE_URL: "http://tradeos-staging-ja6g.onrender.com" },
+    }),
+    null,
+  );
+  // Malformed configuration never becomes a redirect target.
+  assert.equal(
+    resolvePublicRedirectOrigin(redeemRequestUrl, {
+      env: { NODE_ENV: "production", APP_BASE_URL: "not a url" },
+    }),
+    null,
+  );
+});
+
+test("redirect origin keeps direct serving and local development working", () => {
+  assert.equal(
+    resolvePublicRedirectOrigin("https://app.404tradeos.com/customer-portal/access/redeem", {
+      env: { NODE_ENV: "production" },
+    }),
+    "https://app.404tradeos.com",
+  );
+  assert.equal(
+    resolvePublicRedirectOrigin("http://localhost:3000/customer-portal/access/redeem", {
+      env: { NODE_ENV: "development", APP_BASE_URL: "http://localhost:3000" },
+    }),
+    "http://localhost:3000",
+  );
+  assert.equal(
+    resolvePublicRedirectOrigin("http://localhost:3000/customer-portal/access/redeem", { env: {} }),
+    "http://localhost:3000",
   );
 });

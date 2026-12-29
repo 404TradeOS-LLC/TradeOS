@@ -233,7 +233,7 @@ test("recordInvoicePaymentAction reconciles an unconfirmed payment before record
   // A reconciled payment is a success: revalidate + redirect, no failure.
   const reconcileIndex = catchBody.indexOf("reconcileRecordedPayment");
   const recordedBlock = catchBody.slice(reconcileIndex);
-  assert.match(recordedBlock, /if \(recorded\) \{[\s\S]*?redirect\(`\/projects\/\$\{projectId\}\/invoices\/\$\{id\}`\)/);
+  assert.match(recordedBlock, /if \(recorded\) \{[\s\S]*?redirect\(`\/projects\/\$\{projectId\}\/invoices\/\$\{id\}\?paymentRecorded=1&key=\$\{encodeURIComponent\(createRequestKey\)\}`\)/);
   // No match (or a failed reconciliation read) stays unconfirmed: the
   // action returns without recording a failure event.
   assert.match(catchBody, /Could not confirm whether the payment was recorded\. Check the payment list on this invoice before recording it again\./);
@@ -262,7 +262,9 @@ test("recordInvoicePaymentAction revalidates and redirects back to the invoice d
   const catchCloseIndex = afterApiCall.indexOf("}\n\n  revalidatePath");
   assert.notEqual(catchCloseIndex, -1, "expected revalidatePath to run after the try/catch block, not inside it");
   assert.match(afterApiCall, /revalidatePath\(`\/projects\/\$\{projectId\}\/invoices\/\$\{id\}`\)/);
-  assert.match(afterApiCall, /redirect\(`\/projects\/\$\{projectId\}\/invoices\/\$\{id\}`\)/);
+  // Tier-1 item 4: the confirmed landing carries the attempt key so the
+  // form retires/rotates exactly that key; failure returns carry none.
+  assert.match(afterApiCall, /redirect\(`\/projects\/\$\{projectId\}\/invoices\/\$\{id\}\?paymentRecorded=1&key=\$\{encodeURIComponent\(createRequestKey\)\}`\)/);
 });
 
 test("invoice create and edit actions normalize and reject invalid typed due dates before the API", () => {

@@ -17,7 +17,10 @@ const compiled = ts.transpileModule(readFileSync(new URL("./route.ts", import.me
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 }).outputText;
 
-function loadRoute(fetchImpl: () => Promise<unknown>) {
+function loadRoute(
+  fetchImpl: () => Promise<unknown>,
+  requestOverrides: { url?: string; headers?: Record<string, string> } = {},
+) {
   const loggedErrors: unknown[][] = [];
   const exports: Record<string, unknown> = {};
   class FakeNextResponse {
@@ -57,8 +60,8 @@ function loadRoute(fetchImpl: () => Promise<unknown>) {
   const POST = exports.POST as (request: unknown) => Promise<{ status: number; location: string | null }>;
   const request = {
     method: "POST",
-    url: "https://tradeos.example/customer-portal/access/redeem",
-    headers: { get: () => null },
+    url: requestOverrides.url ?? "https://tradeos.example/customer-portal/access/redeem",
+    headers: { get: (name: string) => requestOverrides.headers?.[name] ?? null },
     cookies: { get: () => ({ value: TOKEN }) },
   };
   return { loggedErrors, post: () => POST(request) };
@@ -104,4 +107,79 @@ test("malformed backend JSON logs no response-body excerpt", async () => {
   const context = loggedErrors[0][1] as Record<string, unknown>;
   assert.equal(context.errorName, "SyntaxError");
   assert.equal(JSON.stringify(loggedErrors).includes("excerpt-must-not-log"), false);
+});
+
+// Tier 1 item 7 (Dec 29 2026): behind Render's edge request.url is
+// https://localhost:<port>, so the redemption 303 sent customers to their
+// own machine. The redirect must target the configured/trusted public
+// origin, and fail closed without consuming the token when none exists.
+async function withEnv(env: Record<string, string | undefined>, run: () => Promise<void>) {
+  const previous = new Map(Object.keys(env).map((key) => [key, process.env[key]]));
+  for (const [key, value] of Object.entries(env)) {
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
+  try {
+    await run();
+  } finally {
+    for (const [key, value] of previous) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+}
+
+const renderRedeemUrl = "https://localhost:10000/customer-portal/access/redeem";
+const renderOrigin = "https://tradeos-staging-ja6g.onrender.com";
+
+test("redemption redirect targets APP_BASE_URL, not localhost, behind the Render edge", async () => {
+  await withEnv(
+    { NODE_ENV: "production", APP_BASE_URL: renderOrigin, NEXT_PUBLIC_APP_URL: undefined, TRUST_PROXY: "1" },
+    async () => {
+      const { post } = loadRoute(async () => ({ ok: false, status: 400 }), { url: renderRedeemUrl });
+      const result = await post();
+      assert.equal(result.status, 303);
+      assert.equal(result.location, `${renderOrigin}/customer-portal/access-error`);
+    },
+  );
+});
+
+test("redemption redirect targets the trusted forwarded origin when APP_BASE_URL is unset", async () => {
+  await withEnv(
+    { NODE_ENV: "production", APP_BASE_URL: undefined, NEXT_PUBLIC_APP_URL: undefined, TRUST_PROXY: "1" },
+    async () => {
+      const { post } = loadRoute(async () => ({ ok: false, status: 400 }), {
+        url: renderRedeemUrl,
+        headers: { "x-forwarded-host": "tradeos-staging-ja6g.onrender.com", "x-forwarded-proto": "https" },
+      });
+      const result = await post();
+      assert.equal(result.status, 303);
+      assert.equal(result.location, `${renderOrigin}/customer-portal/access-error`);
+    },
+  );
+});
+
+test("redemption fails closed without a trusted public origin and does not consume the token", async () => {
+  await withEnv(
+    { NODE_ENV: "production", APP_BASE_URL: undefined, NEXT_PUBLIC_APP_URL: undefined, TRUST_PROXY: undefined },
+    async () => {
+      let fetchCalls = 0;
+      const { loggedErrors, post } = loadRoute(
+        async () => {
+          fetchCalls += 1;
+          return { ok: false, status: 400 };
+        },
+        {
+          url: renderRedeemUrl,
+          // Spoofed forwarded host without TRUST_PROXY must not be honored.
+          headers: { "x-forwarded-host": "evil.example.com", "x-forwarded-proto": "https" },
+        },
+      );
+      const result = await post();
+      assert.equal(result.status, 500);
+      assert.equal(result.location, null);
+      assert.equal(fetchCalls, 0);
+      assert.equal(JSON.stringify(loggedErrors).includes(TOKEN), false);
+    },
+  );
 });

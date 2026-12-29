@@ -251,7 +251,10 @@ export async function recordInvoicePaymentAction(_prev: FormActionState, formDat
       const recorded = await reconcileRecordedPayment(() => getInvoice(token ?? "", id), { amount, paymentDate, method, }, new Date(), attemptStartedAt);
       if (recorded) {
         revalidatePath(`/projects/${projectId}/invoices/${id}`);
-        redirect(`/projects/${projectId}/invoices/${id}`);
+        // Tier-1 item 4: the confirmed landing carries the attempt key
+        // so the form retires exactly that key (rotates to a fresh one
+        // for the next payment) instead of resubmitting it.
+        redirect(`/projects/${projectId}/invoices/${id}?paymentRecorded=1&key=${encodeURIComponent(createRequestKey)}`);
       }
       revalidatePath(`/projects/${projectId}/invoices/${id}`);
       return {
@@ -263,7 +266,11 @@ export async function recordInvoicePaymentAction(_prev: FormActionState, formDat
   }
 
   revalidatePath(`/projects/${projectId}/invoices/${id}`);
-  redirect(`/projects/${projectId}/invoices/${id}`);
+  // Tier-1 item 4: confirmed landing carries the attempt key for
+  // retirement/rotation (see the reconciled path above). Failure and
+  // unconfirmed returns deliberately carry no marker, so the attempt
+  // key stays stable for the retry.
+  redirect(`/projects/${projectId}/invoices/${id}?paymentRecorded=1&key=${encodeURIComponent(createRequestKey)}`);
 }
 
 export async function voidInvoiceAction(_prev: FormActionState, formData: FormData): Promise<FormActionState> {

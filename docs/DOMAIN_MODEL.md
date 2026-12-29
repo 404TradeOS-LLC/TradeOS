@@ -80,7 +80,7 @@ A company-scoped account or homeowner record stored in `Customer`.
 
 - customers own the business relationship
 - customers can have many projects, service addresses, equipment assets, service agreements, and jobs
-- tenant customer listing/search is service-owned: `CrmService.listCustomers` always excludes soft-deleted rows, supports database-side case-insensitive name/email/phone search, and enforces a bounded result count before rows are loaded
+- tenant customer listing/search is service-owned: `CrmService.listCustomers` always excludes soft-deleted rows and supports database-side case-insensitive name/email/phone search; with no explicit `limit`/`offset` it returns every matching row (no silent default cap), while bounded reads page explicitly and `listCustomersPage` reports the full matching `total`/`hasMore`/`nextOffset` so truncation is never silent
 - there is one customer API surface: the CRM router (`crm.routes.ts`). The legacy duplicate customers controller/router that lived unmounted in the projects routes was deleted 2026-12-27; no second customer write path exists
 - public customer access is represented by a `CustomerPortalAccessToken` and short-lived `CustomerPortalSession`; neither is a staff membership or canonical role
 - S103 portal payments (sandbox, livemode fence off) add `OrgPaymentAccount`

@@ -39,7 +39,7 @@ Own customer records, service addresses, customer equipment, service agreements,
 
 ## Customer listing and search
 
-`CrmService.listCustomers(orgId, options)` remains tenant-scoped and excludes soft-deleted customers. Callers may provide a trimmed `query` that is applied in PostgreSQL across customer name, email, and phone, plus a bounded `limit`; the controller accepts at most 250 rows for an explicit search. Existing unfiltered callers that omit a limit retain the pre-existing list behavior and are not described as bounded by this change.
+`CrmService.listCustomers(orgId, options)` remains tenant-scoped and excludes soft-deleted customers. Callers may provide a trimmed `query` that is applied in PostgreSQL across customer name, email, and phone. With no explicit `limit`/`offset` it returns every matching row — there is no default cap (the old silent `take: 100` hid customers past the first 100 from the directory, its client-side search, and the project pickers; Tier 1 item 5, fixed 2026-12-29). Bounded callers pass an explicit `limit` (max 250) and `offset`; `CrmService.listCustomersPage` additionally returns `{ items, total, limit, offset, hasMore, nextOffset }`, and `GET /api/v1/customers` exposes that total as `X-Total-Count` (plus `X-Limit`/`X-Offset`/`X-Has-More`) over the unchanged bare-array body, so a truncated page is always visible and recoverable, search matches included. Ordering is name then id for stable offset pages. The web `listCustomers` client pages through offsets until the total is collected whenever the caller passes no explicit bound.
 
 ## Routes
 
