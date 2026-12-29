@@ -25,7 +25,7 @@ const PROTECTED_PREFIXES = [
   "/finish-setup",
   "/field",
   "/onboarding",
-  "/portal",
+  "/invoices",
   "/projects",
   "/settings",
   "/team-time",
