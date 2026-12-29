@@ -11,6 +11,7 @@ const hexColor = /^#(?:[0-9a-fA-F]{6})$/;
 const customerListQuerySchema = z.object({
   query: z.string().trim().min(1).max(320).optional(),
   limit: z.coerce.number().int().min(1).max(250).optional(),
+  offset: z.coerce.number().int().min(0).max(1_000_000).optional(),
 }).strict();
 
 const customerSchema = z
@@ -119,7 +120,17 @@ export const crmCustomersController = {
   async list(req: Request, res: Response) {
     requirePermissions(req, ["crm.read"]);
     const query = customerListQuerySchema.parse(req.query);
-    res.json(await service.listCustomers(requireOrgId(req), query));
+    // Bounded page (default 100, max 250) with the full matching total in
+    // headers: the array body stays backward-compatible, but truncation is
+    // never silent — X-Total-Count/X-Has-More say whether more rows exist
+    // and `offset` (next page = offset + rows returned) recovers them,
+    // including search matches past the first page.
+    const page = await service.listCustomersPage(requireOrgId(req), query);
+    res.setHeader("X-Total-Count", String(page.total));
+    res.setHeader("X-Limit", String(page.limit));
+    res.setHeader("X-Offset", String(page.offset));
+    res.setHeader("X-Has-More", String(page.hasMore));
+    res.json(page.items);
   },
   async create(req: Request, res: Response) {
     const auth = requirePermissions(req, ["crm.write"]);

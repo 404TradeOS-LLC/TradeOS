@@ -8,6 +8,7 @@ import { resolveDataCacheOrgId, type DataCacheNamespace } from "@/lib/data-cache
 import { isVerifiedOrgMember } from "@/lib/verified-org-access";
 import { customerPortalApiFetch } from "@/lib/customer-portal-session";
 import { getApiErrorPayload, readApiResponseBody } from "@/lib/api-response";
+import { collectAllCustomerPages, parseCustomerListTotal } from "@/lib/customer-list-pagination";
 import type { SavedScopeInterpretation } from "@/lib/estimate-scope-interpretation";
 import {
   contractStatuses,
@@ -572,12 +573,32 @@ export interface ServiceAddress {
   isPrimary: boolean;
 }
 
-export function listCustomers(token: string, params: { query?: string; limit?: number; signal?: AbortSignal } = {}) {
-  const search = new URLSearchParams();
-  if (params.query) search.set("query", params.query);
-  if (params.limit !== undefined) search.set("limit", String(params.limit));
-  const suffix = search.size > 0 ? `?${search.toString()}` : "";
-  return apiFetch<Customer[]>(`/api/v1/customers${suffix}`, { token, signal: params.signal });
+export async function listCustomers(
+  token: string,
+  params: { query?: string; limit?: number; offset?: number; signal?: AbortSignal } = {}
+): Promise<Customer[]> {
+  const fetchPage = async (offset: number | undefined, limit: number | undefined) => {
+    const search = new URLSearchParams();
+    if (params.query) search.set("query", params.query);
+    if (limit !== undefined) search.set("limit", String(limit));
+    if (offset !== undefined) search.set("offset", String(offset));
+    const suffix = search.size > 0 ? `?${search.toString()}` : "";
+    const { data, headers } = await apiFetchWithResponse<Customer[]>(`/api/v1/customers${suffix}`, {
+      token,
+      signal: params.signal,
+    });
+    return { items: data, total: parseCustomerListTotal(headers.get("x-total-count")) };
+  };
+
+  // An explicit limit/offset is a bounded read (e.g. the duplicate-check
+  // search treats a full page as incomplete evidence) — return that page
+  // as-is. Without one, the caller wants the whole list, so page through
+  // offsets until X-Total-Count is collected instead of silently
+  // truncating at the backend's default page.
+  if (params.limit !== undefined || params.offset !== undefined) {
+    return (await fetchPage(params.offset, params.limit)).items;
+  }
+  return collectAllCustomerPages((offset, limit) => fetchPage(offset, limit));
 }
 
 export interface CustomerNote {

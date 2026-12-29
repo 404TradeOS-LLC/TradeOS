@@ -2,6 +2,7 @@ import { Request, Response } from "express";
 
 const createCustomerMock = jest.fn();
 const listCustomersMock = jest.fn();
+const listCustomersPageMock = jest.fn();
 const getCustomerMock = jest.fn();
 const updateCustomerMock = jest.fn();
 const removeCustomerMock = jest.fn();
@@ -15,6 +16,7 @@ const createPaymentWithIdempotencyMock = jest.fn();
 jest.mock("../modules/crm/service", () => ({
   CrmService: jest.fn().mockImplementation(() => ({
     listCustomers: listCustomersMock,
+    listCustomersPage: listCustomersPageMock,
     createCustomer: createCustomerMock,
     getCustomer: getCustomerMock,
     updateCustomer: updateCustomerMock,
@@ -97,20 +99,53 @@ describe("crmCustomersController", () => {
   });
 
   it("passes bounded customer search through the authenticated organization scope", async () => {
-    listCustomersMock.mockResolvedValue([{ id: "customer-1", name: "Smith Family" }]);
+    listCustomersPageMock.mockResolvedValue({
+      items: [{ id: "customer-1", name: "Smith Family" }],
+      total: 1,
+      limit: 25,
+      offset: 0,
+      hasMore: false,
+      nextOffset: null,
+    });
     const response = buildResponse();
 
     await crmCustomersController.list(buildRequest({}, "admin", { query: " Smith ", limit: "25" }), response);
 
-    expect(listCustomersMock).toHaveBeenCalledWith("org-1", { query: "Smith", limit: 25 });
+    expect(listCustomersPageMock).toHaveBeenCalledWith("org-1", { query: "Smith", limit: 25 });
     expect(response.json).toHaveBeenCalledWith([{ id: "customer-1", name: "Smith Family" }]);
+    expect(response.setHeader).toHaveBeenCalledWith("X-Total-Count", "1");
+    expect(response.setHeader).toHaveBeenCalledWith("X-Has-More", "false");
+  });
+
+  it("exposes the total and accepts an offset so pages past the cap are recoverable, never silent", async () => {
+    listCustomersPageMock.mockResolvedValue({
+      items: [{ id: "customer-101", name: "Zebra Smith" }],
+      total: 639,
+      limit: 100,
+      offset: 100,
+      hasMore: true,
+      nextOffset: 200,
+    });
+    const response = buildResponse();
+
+    await crmCustomersController.list(buildRequest({}, "admin", { limit: "100", offset: "100" }), response);
+
+    expect(listCustomersPageMock).toHaveBeenCalledWith("org-1", { limit: 100, offset: 100 });
+    expect(response.setHeader).toHaveBeenCalledWith("X-Total-Count", "639");
+    expect(response.setHeader).toHaveBeenCalledWith("X-Limit", "100");
+    expect(response.setHeader).toHaveBeenCalledWith("X-Offset", "100");
+    expect(response.setHeader).toHaveBeenCalledWith("X-Has-More", "true");
+    expect(response.json).toHaveBeenCalledWith([{ id: "customer-101", name: "Zebra Smith" }]);
   });
 
   it("rejects invalid customer search bounds before reading CRM data", async () => {
     await expect(
       crmCustomersController.list(buildRequest({}, "admin", { query: " ", limit: "251" }), buildResponse())
     ).rejects.toBeDefined();
-    expect(listCustomersMock).not.toHaveBeenCalled();
+    await expect(
+      crmCustomersController.list(buildRequest({}, "admin", { offset: "-1" }), buildResponse())
+    ).rejects.toBeDefined();
+    expect(listCustomersPageMock).not.toHaveBeenCalled();
   });
 
   it("allows crm.write roles to create and update customers", async () => {
