@@ -338,6 +338,60 @@ timeline lane, hero action, or Athena chip. S094 budgets are not
 re-anchored and the loader fan-out is unchanged; the #1613 bootstrap
 aggregate is deliberately not wired here (dedup — it stays its own
 draft). Not merged, not deployed; serving remains paused.
+## Cleanup lane 5 Costbook Pricing evidence merge — draft on #1675, not merged (2026-12-27)
+
+Branch `prep/cleanup-costbook-evidence-dec27` stacked on
+`prep/fixall-f-costbook-dec27`: the five peer evidence surfaces merge
+behind one `/costbook/evidence` entry — research candidates and supplier
+observations as one review list with a source filter (rows deep-link to
+their governed detail surfaces; no new mutation path), References +
+Codes & Permits as one Sources search with a type filter, and Price
+History as a manager-only tab there (gated before fetching). The hub
+links only Pricing evidence plus the ABC sandbox catalog; stale/D2
+labels are preserved and a missing supplier price stays a labelled gap,
+never $0. ABC remains sandbox-only with no prices until #719 production
+approval; existing evidence routes stay reachable by deep link. Draft,
+do-not-merge; serving remains paused, nothing merged or deployed.
+## Lane F builder Athena single pipeline — draft stack 3, not merged (2026-12-27)
+
+Branch `prep/fixall-f-builder-athena-dec27` stacked on stack 2: builder
+aside is a launcher into Athena Estimate Review; legacy ai-suggestions
+routes/wrappers retired; structured draft/apply + D2 unchanged. Draft,
+do-not-merge; sequence with #1627/#1629/#1630/#1633/#1642.
+
+## Lane F Costbook grouping + ABC move — draft stack 2, not merged (2026-12-27)
+
+Branch `prep/fixall-f-costbook-dec27` stacked on stack 1: hub tiers daily
+catalogs (Cost Items prominent/default) vs evidence/review vs admin;
+ABC sandbox cluster moved Settings → Costbook with OAuth return to
+`/costbook`. Draft, do-not-merge; sequence with #1633/#1668/#1635-1642.
+
+## Lane F Settings + Brand Studio simplification — draft stack, not merged (2026-12-27)
+
+Branch `prep/fixall-f-settings-brand-dec27` (stack 1 of 3, draft,
+do-not-merge): Settings 15 sections → 7, Brand & Documents link to Brand
+Studio as the single BrandProfile editor, write-only controls cut from
+both UIs with stored values retained, non-admin read-only rendering, and
+`PATCH /settings` as a true partial update (changed keys only, write
+contract v3; v2 keeps its shipped complete-minus-legacy shape) fixing the
+whole-draft Brand Studio clobber. Serving remains paused; nothing merged,
+deployed, or enabled. Sequence with draft PRs #1618/#1620/#1633/#1641
+(same files) before merge; #1641's document-settings section is preserved
+by whole-object document-settings round-trip.
+## Costbook catalog stale-price label — draft PR #1678, dark, not merged (2026-12-27)
+
+Branch `fix/costbook-catalog-stale-label-dec27` (draft PR #1678,
+`status:do-not-merge`; serving paused, nothing merged or deployed from
+this PR) adds the AIE-003 D1/D2 downgrade to catalog Material pricing
+presentation (`web/src/components/costbook/pricing-provenance.tsx` via
+`catalogPriceAge` in `research-review-model.ts`): a stored price past
+the 90-day material window, or with no usable update date, renders
+"Stale price — unverified reference data, confirm before quoting" with
+its age, instead of reading as current under a "Current price" heading.
+Display-only — no price, date, resolver, or estimate behavior changes,
+and supplier/date facts are still never upgraded into a confidence or
+verified-price claim. Pixel proof and any merge wait for serving
+restore and the merge train.
 
 ## Athena Q4 actuals learning — first slice on branch, dark, not enabled (2026-12-24)
 
@@ -555,6 +609,10 @@ After the scoped-record admission fix below merged (#1388), the DES-4 leg-2 reru
 ## Truth Protocol scoped-record admission + degrade — DES-4 leg-2 fix (2026-12-11, branch `fix/athena-truth-protocol-scoped-claims`)
 
 DES-4 leg-2 rerun (staging `11dca934`, router-planner flag parity fixed) still failed: context assembly engaged (Dispatch Context present), but "Summarize this job…" returned a truth-protocol refusal — the job's own estimate total ($1,500.00) and scheduled date (2026-11-24) had no admitted claim records, so the grounded draft was discarded whole. Root cause: the estimates section yielded no claims at all and the dispatch date claim capped at `unverified` for want of catalog provenance a job row never carries. Fix: the tenant's own scoped records are verified-by-record — estimate total/cost amount claims (subject "Estimate v<version>", alias "estimate", per-estimate subject identity) and job scheduled-start date claims (aliases: job number, title) on documented `org-record` evidence dated at fetch time; catalog/KE admission and tenant boundaries unchanged. Contractor-chat degrade: an invented assertion withholds its sentence and is named in a "withheld as unverified" note (`truth_protocol_unverified_withheld`, ledger `withheldAssertions`) while admitted content is delivered; refusal stands when nothing admitted survives, in `customer-estimate` (D2), and for conflicting/unknown assertions. Sole-scoped-subject binding lets a genuinely subjectless continuation sentence ("It started …") bind the selected estimate/job on exact value match only — a sentence naming an unmatched subject ("JOB-999 starts …") never binds, an alias shared by several records ("estimate" across versions) binds to none of them while an explicit "Estimate v2" binds its own record, and a combined total+cost sentence checks each figure against its local field label; catalog subjects keep strict same-sentence binding. Status claims deliberately not built (exact-token status scan would refuse natural paraphrase like "complete" for `completed`; follow-up needs synonym design). Validation: app typecheck clean; Athena suites 139/139 (1,685 tests); eval 26/26. DES-4 leg-2 rerun owed after merge + promotion; second-turn provider 502/504 is a separate lane.
+
+## Costbook UOM aliases + labor D1 + priced-row dates — in PR, not merged (2026-12-27, branch `audit/costbook-uom-dead-client-dec27`, PR #1698 held draft)
+
+Audit lane 13/17. 584 supplier-corpus rows carry a `$/…` price unit (574 in `$/LF`/`$/SF`/`$/SQ`/`$/EA`); `normalizeCostbookUnit` stripped no prefix, so those rows never compared equal to bare spellings in the price resolver, candidate match, knowledge normalizer, or the pricing DB unit filter. Exact-rename aliases now compare (`$/LF` = `LF` = linear feet) while conversions stay distinct (SF ≠ SQ). Labor benchmarks enforce AIE-003 D1 in code: resolved/derived OEWS/ECEC rates carry `freshness` (365 days, month periods age from their first day, undated fails closed) and the D2 stale label past 12 months — May-2025 OEWS rows no longer resolve as silently current. Priced-assembly components carry per-row observation dates (2026-09-13 source snapshot; 18 pass-2 rows stamped 2026-10-18) with 90-day stale labels; rollups age from the oldest source date. The unused `resolveCostbookPrice` web client and its exclusive types are deleted (backend resolve route unchanged). No price value changed. Held draft for CI while serving is paused; not merged, not deployed.
 
 ## F3 refresh path — stale-labelled lapse + Jones & Sons fetcher + runbook (2026-12-11, branch `feat/f3-refresh-path`)
 
@@ -3628,3 +3686,7 @@ Cleanup lane 2 (pages audit Dec 27, 2026 §8): draft PR #1682 (`cleanup/invoices
 ## Customers notes crash fix + legacy staff portal deletion (2026-12-27, draft PR #1681, do-not-merge)
 
 `CrmService.getCustomer` no longer shadows scalar `Customer.notes` with the `Comment[]` thread: the thread returns as `customerNotes` and the customer detail page renders scalar notes and the thread separately (previously any customer comment threw a React render error). The legacy staff-as-customer `/portal/*` pages (projects/proposals/contracts/invoices), their actions component, portal redirect branches, proxy matcher entry, and staff links into them are deleted; the magic-link `/customer-portal/*` surface is unchanged. Draft + held while serving is paused; staging pixel-accept owed at restore.
+## Costbook supplier-evidence stale badge — 2026-12-27 (PR #1684 draft, stacked on #1678)
+
+The Costbook supplier-evidence page (`web/src/app/(app)/costbook/supplier-evidence/page.tsx`) now applies the AIE-003 D1/D2 downgrade to priced observations: a row whose observed date is past the 90-day material window, or has no usable observed date, carries the stale badge (`CATALOG_STALE_PRICE_LABEL` with "N days since observed" or "no usable observed date"), reusing the `catalogPriceAge` helper from the stacked catalog stale-label change (#1678). Unpriced rows and current observations get no badge and no trust upgrade. Display only — no price is changed, promoted, or invented, and no pricing-resolution behavior changes. Contract coverage in `costbook-pricing-intelligence-contract.test.ts`. PR #1684 is draft + `status:do-not-merge`, stacked on #1678's branch; not merged, not deployed, no staging proof yet.
+Athena Settings stale visibility (2026-12-27, draft stacked on #1620, `status:do-not-merge`, not merged/deployed/enabled): the Settings Knowledge Engine panel would show stale and unverified counts, warn when the next recheck deadline is within 14 days (naming the cohort that flips to `Stale — last verified YYYY-MM-DD` just after that instant — e.g. a regulation cohort checked 2026-12-03 flips just after 2027-01-02T00:00Z), and break freshness down by authority kind. Counts are measured live from the same aggregate stats path as #1620; nothing is published, recollected, sent, or re-dated by this change, and stale material remains searchable/citable with its label.

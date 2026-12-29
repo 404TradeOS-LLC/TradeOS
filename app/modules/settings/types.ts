@@ -78,7 +78,8 @@ export interface OrganizationSettingsDTO {
   roleProfiles: SettingsRoleProfileDTO[];
 }
 
-export interface UpdateOrganizationSettingsInput extends OrganizationSettingsSnapshot {}
+/** Partial PATCH input: only present keys are written; omitted keys are preserved. */
+export type UpdateOrganizationSettingsInput = Partial<OrganizationSettingsSnapshot>;
 
 export interface SettingsTeamMemberDTO {
   membershipId: string;

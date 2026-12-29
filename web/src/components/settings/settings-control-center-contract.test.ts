@@ -6,15 +6,18 @@ async function readSource(path: string) {
   return readFile(new URL(path, import.meta.url), "utf8");
 }
 
-test("Settings opens on Pricing and separates contractor controls from Advanced", async () => {
+test("Settings opens on Company with seven real sections in one list (Lane F)", async () => {
   const source = await readSource("./settings-console.tsx");
+  const schema = await readSource("./settings-schema.tsx");
 
-  assert.match(source, /useState\("costbook"\)/);
-  assert.match(source, /const contractorSectionIds = \["company", "costbook", "estimating", "team", "notifications", "ai"\]/);
-  assert.match(source, /Advanced \/ admin/);
-  assert.match(source, /<optgroup label="Contractor settings">/);
-  assert.match(source, /<optgroup label="Advanced \/ admin">/);
+  assert.match(source, /useState\("company"\)/);
+  assert.match(source, /const sectionOrderIds = \["company", "brand-documents", "costbook", "team", "ai", "account", "personal"\]/);
+  assert.doesNotMatch(source, /Advanced \/ admin/);
+  assert.equal((schema.match(/^    id: "/gm) ?? []).length, 7);
   assert.doesNotMatch(source, /selectedSection\.stats\.map/);
+  // Non-admins are read-only, never edit-then-403.
+  assert.match(source, /Read-only: workspace settings can be changed by an owner or admin/);
+  assert.match(source, /if \(!canManageWorkspace\) return;/);
 });
 
 test("Settings labels match the canonical contractor language", async () => {
@@ -22,9 +25,16 @@ test("Settings labels match the canonical contractor language", async () => {
 
   assert.match(schema, /id: "costbook",\n\s+title: "Pricing"/);
   assert.match(schema, /id: "team",\n\s+title: "Team & Access"/);
-  assert.match(schema, /id: "notifications",\n\s+title: "Communication"/);
+  assert.match(schema, /id: "brand-documents",\n\s+title: "Brand & Documents"/);
   assert.match(schema, /id: "ai",\n\s+title: "Athena"/);
-  assert.doesNotMatch(schema, /id: "(templates|integrations|billing|backups|audit-log)"/);
+  assert.match(schema, /href: "\/brand-studio"/);
+  assert.match(schema, /label: "TradeOS subscription"/);
+  assert.match(schema, /label: "Customer card payments"/);
+  // Write-only controls are cut from the UI (stored values retained).
+  for (const key of ["emailNotifications", "smsNotifications", "pushNotifications", "proposalTemplate", "passwordPolicy", "mfaRequired", "apiTokenPolicy", "overheadPercent", "crmPipelineMode", "estimateApprovalFlow", "brandPrimary", "logoUrl"]) {
+    assert.ok(!schema.includes(`key: "${key}"`), `${key} must not be editable in Settings`);
+  }
+  assert.doesNotMatch(schema, /id: "(templates|integrations|billing|backups|audit-log|notifications|documents|branding|developer|api-keys|security|general|estimating|crm|knowledge-engine)"/);
 });
 
 test("Settings negotiates the write payload with the authenticated API response", async () => {
@@ -32,7 +42,7 @@ test("Settings negotiates the write payload with the authenticated API response"
   const page = await readSource("../../app/(app)/settings/page.tsx");
 
   assert.match(page, /settingsWriteContractVersion=\{persisted\?\.writeContractVersion\}/);
-  assert.match(source, /body: JSON\.stringify\(buildOrganizationSettingsWrite\(draft, settingsWriteContractVersion\)\)/);
+  assert.match(source, /body: JSON\.stringify\(buildOrganizationSettingsWrite\(draft, savedDraft, settingsWriteContractVersion\)\)/);
   assert.match(source, /setPersistedKeys\(new Set\(Object\.keys\(result\.settings\)\)\)/);
 });
 
@@ -65,23 +75,25 @@ test("Pricing preserves Costbook provenance boundaries and does not invent trust
   assert.match(source, /Costbook provenance still governs actual price trust/);
   assert.match(source, /never turn stale, placeholder, or unverified supplier pricing into trusted precision/);
   assert.match(source, /href="\/costbook"/);
+  // Payment-default edits live in the form's local state; it stays mounted
+  // (hidden) across section switches instead of unmounting and losing them.
+  assert.match(source, /<div hidden=\{selectedSection\.id !== "costbook"\}>\{paymentTermsForm\}<\/div>/);
+  assert.doesNotMatch(source, /selectedSection\.id === "costbook" \? paymentTermsForm : null/);
 });
 
-test("developer metadata does not claim live health or hidden inventory", async () => {
+test("Settings has no developer section claiming live health or hidden inventory", async () => {
   const page = await readSource("../../app/(app)/settings/page.tsx");
   const source = await readSource("./settings-console.tsx");
+  const schema = await readSource("./settings-schema.tsx");
 
-  assert.match(page, /databaseVersion: "Not exposed"/);
-  assert.match(page, /featureFlags: "Not exposed"/);
-  assert.match(page, /healthStatus: "Not exposed"/);
+  assert.doesNotMatch(schema, /id: "developer"/);
+  assert.doesNotMatch(page, /developerMeta/);
   assert.doesNotMatch(source, /sampleData: true/);
-  assert.doesNotMatch(source, /Representative flag inventory|placeholders for deeper/);
   assert.doesNotMatch(page, /healthStatus: "Nominal"/);
-  assert.doesNotMatch(page, /project-workspace, ai-estimate-assist, estimate-compare/);
 });
 
 test("ABC error explanations are server-filtered, nullable and do not update prices", async () => {
-  const source = await readSource("./settings-console.tsx");
+  const source = await readSource("../costbook/abc-supplier-panel.tsx");
   assert.match(source, /providerStatusMessage: result\.providerStatusMessage \?\? null/);
   assert.match(source, /ABC response: \$\{abcProbe\.providerStatusMessage\}/);
   assert.match(source, /ABC did not provide a safe item-level explanation/);
@@ -89,7 +101,7 @@ test("ABC error explanations are server-filtered, nullable and do not update pri
 });
 
 test("ABC account selection stays read-only and only uses the authenticated same-origin API", async () => {
-  const source = await readSource("./settings-console.tsx");
+  const source = await readSource("../costbook/abc-supplier-panel.tsx");
   assert.match(source, /clientFetch<\{ accounts: AbcShipToAccountOption\[\] \}>/);
   assert.match(source, /"\/api\/v1\/supplier-integrations\/abc\/accounts"/);
   assert.match(source, /ABC Supply accounts and branches/);
@@ -104,7 +116,7 @@ test("ABC account selection stays read-only and only uses the authenticated same
 });
 
 test("selected ABC quote is explicit, account/branch bound, and no-write", async () => {
-  const source = await readSource("./settings-console.tsx");
+  const source = await readSource("../costbook/abc-supplier-panel.tsx");
   assert.match(source, /"\/api\/v1\/supplier-integrations\/abc\/selected-price-probe"/);
   assert.match(source, /shipToNumber: selectedAbcAccount\.number/);
   assert.match(source, /branchNumber: selectedAbcBranch/);
@@ -117,7 +129,7 @@ test("selected ABC quote is explicit, account/branch bound, and no-write", async
 });
 
 test("ABC selected quote aborts stale requests when account, branch, or SKU changes", async () => {
-  const source = await readSource("./settings-console.tsx");
+  const source = await readSource("../costbook/abc-supplier-panel.tsx");
   assert.match(source, /const abcQuoteVersion = useRef\(0\)/);
   assert.match(source, /abcQuoteAbortRef\.current\?\.abort\(\)/);
   assert.match(source, /if \(version !== abcQuoteVersion\.current\) return/);
@@ -126,7 +138,7 @@ test("ABC selected quote aborts stale requests when account, branch, or SKU chan
 });
 
 test("selected sandbox diagnostics show only server-screened failed-line explanations", async () => {
-  const source = await readSource("./settings-console.tsx");
+  const source = await readSource("../costbook/abc-supplier-panel.tsx");
   assert.match(source, /providerStatusMessage: string \| null/);
   assert.match(source, /providerStatusMessage: result\.providerStatusMessage/);
   assert.match(source, /ABC says:/);
@@ -210,19 +222,17 @@ test("Settings draft is initialized once from props and never re-synced — the 
   assert.doesNotMatch(source, /setDraft\(initialDraft\)/);
 });
 
-test("disconnected Athena settings have no editable controls, including in Estimating", async () => {
+test("disconnected Athena settings have no editable controls", async () => {
   const schema = await readSource("./settings-schema.tsx");
-  const athena = schema.split('id: "ai",')[1].split('id: "knowledge-engine",')[0];
-  const estimating = schema.split('id: "estimating",')[1].split('id: "crm",')[0];
+  const athena = schema.split('id: "ai",')[1].split('id: "account",')[0];
 
   for (const key of [
     "aiProvider", "defaultModel", "temperature", "aiMonthlyBudget", "promptTemplate",
     "aiPermissions", "voiceTranscription", "ocrEnabled", "autoEstimate",
+    "embeddingsModel", "cachePolicy",
   ]) {
     assert.ok(!schema.includes(`key: "${key}"`), `${key} must not be editable`);
-    assert.ok(!athena.includes(`initialSettingsDraft.${key}`), `${key} must not appear as runtime status`);
   }
-  assert.doesNotMatch(estimating, /Auto-estimate|AI first-pass estimates/);
   assert.match(athena, /value: "Unavailable"/);
   assert.match(athena, /Previously saved values are retained/);
 });
@@ -238,7 +248,7 @@ test("the Athena settings panel derives draft status from the authenticated capa
 
 test("Knowledge Engine shows live read-only counts without sample runtime statistics", async () => {
   const schema = await readSource("./settings-schema.tsx");
-  const knowledge = schema.split('id: "knowledge-engine",')[1].split('id: "estimating",')[0];
+  const knowledge = schema.split('id: "ai",')[1].split('id: "account",')[0];
   const consoleSource = await readSource("./settings-console.tsx");
   const panel = await readSource("./knowledge-engine-panel.tsx");
   const statsClient = await readSource("../../lib/knowledge-engine-stats.ts");
@@ -247,9 +257,9 @@ test("Knowledge Engine shows live read-only counts without sample runtime statis
   assert.doesNotMatch(knowledge, /key: "(embeddingsModel|cachePolicy)"/);
   // Embeddings/cache controls still do not exist; diagnostics are now
   // the live panel, not an "Unavailable" scaffold.
-  assert.match(knowledge, /label: "Embeddings and cache controls", value: "Unavailable"/);
+  assert.match(knowledge, /label: "Provider, model, and budget controls", value: "Unavailable"/);
   assert.doesNotMatch(knowledge, /label: "Knowledge diagnostics", value: "Unavailable"/);
-  assert.match(consoleSource, /selectedSection\.id === "knowledge-engine"[\s\S]*?<KnowledgeEnginePanel/);
+  assert.match(consoleSource, /selectedSection\.id === "ai"[\s\S]*?<KnowledgeEnginePanel/);
   assert.match(statsClient, /clientFetch<unknown>\("\/knowledge\/documents\/stats"\)/);
   // Counts are measured, never hardcoded into the UI.
   assert.doesNotMatch(panel, /9,?222|8,?080/);
@@ -259,12 +269,26 @@ test("Knowledge Engine shows live read-only counts without sample runtime statis
   assert.match(panel, /Live counts are unavailable right now/);
   assert.match(panel, /Withdrawn and unapproved material is not visible/);
   assert.match(panel, /href="\/costbook\/references"/);
+  // Stale visibility: stale/unverified counts, the next recheck
+  // deadline, freshness notices, and the per-authority breakdown
+  // all render from the measured payload — no hardcoded cohort
+  // counts or dates in the UI, and the D2 reference-data label is
+  // never used for the stale state.
+  assert.match(panel, /label: "Stale passages"/);
+  assert.match(panel, /label: "Unverified passages"/);
+  assert.match(panel, /label: "Next recheck deadline"/);
+  assert.match(panel, /knowledgeFreshnessNotices\(stats\)/);
+  assert.match(panel, /Freshness by authority kind/);
+  assert.doesNotMatch(panel, /confirm before quoting/);
+  assert.doesNotMatch(statsClient, /confirm before quoting/);
+  assert.doesNotMatch(panel, /2027-01-02|2026-12-03/);
+  assert.match(statsClient, /Stale — last verified/);
 });
 
 test("workspace administrators can reach existing Athena diagnostics and usage from Settings", async () => {
   const consoleSource = await readSource("./settings-console.tsx");
 
-  assert.match(consoleSource, /initialWorkspaceData\.canManageWorkspace && \["ai", "knowledge-engine"\]\.includes\(selectedSection\.id\)/);
+  assert.match(consoleSource, /initialWorkspaceData\.canManageWorkspace && selectedSection\.id === "ai"/);
   assert.match(consoleSource, /href="\/athena\/ops"/);
   assert.match(consoleSource, /href="\/athena\/models"/);
 });
@@ -321,24 +345,25 @@ test("Settings shows no sample-data sections or invented records", async () => {
   assert.doesNotMatch(schema, /sampleData: true/);
   assert.doesNotMatch(schema, /Maya Chen|Chris Romero|RC1 Pro|Storm restoration|Estimate Engine Worker|Nightly workspace snapshot/);
   assert.doesNotMatch(source, /"(templates|integrations|billing|backups|audit-log)"/);
-  // Live controls survive: token/security policies and ABC under Pricing.
-  assert.match(schema, /id: "api-policy"/);
-  assert.match(schema, /id: "security-policies"/);
+  // Live controls survive: ABC status link under Pricing (cluster lives
+  // in Costbook, Lane F stack 2); security is a link to the
+  // real TOTP page, not policy theatre.
+  assert.match(schema, /href: "\/settings\/security"/);
+  assert.doesNotMatch(schema, /id: "api-policy"|id: "security-policies"/);
   assert.match(source, /selectedSection\.id === "costbook"/);
+  assert.match(source, /href="\/costbook#abc-supplier"/);
+  assert.doesNotMatch(source, /selected-price-probe|price-probe|Find ABC accounts/);
 });
 
 test("Push stays disabled and honest until a delivery path exists", async () => {
   const schema = await readSource("./settings-schema.tsx");
   const source = await readSource("./settings-console.tsx");
-  const push = schema.split('key: "pushNotifications",')[1].split("}),")[0];
-
   // No service worker / web-push / VAPID path exists in web or app, so
-  // the toggle must not accept a preference nothing can deliver.
-  assert.match(push, /label: "Push \(not available yet\)"/);
-  assert.match(push, /No push delivery is connected yet, so this stays off/);
-  assert.match(push, /disabled: true/);
+  // Lane F cuts the toggle entirely (stored value retained, never
+  // editable) rather than accepting a preference nothing can deliver.
+  assert.ok(!schema.includes('key: "pushNotifications"'));
   assert.doesNotMatch(schema, /Browser or future mobile push notifications/);
-  assert.match(source, /disabled=\{field\.disabled\}/);
+  assert.match(source, /disabled=\{readOnly\}/);
 });
 
 test("Pricing policy empty state explains the legacy suggestion mapping", async () => {

@@ -99,22 +99,32 @@ export class OrganizationSettingsService {
     // anything else clears the slot so a PDF never renders a logo the
     // settings page no longer shows. Verified before the transaction;
     // applied inside it.
-    const logoPlan = await planPdfLogoReference(orgId, emptyToNull(input.logoUrl));
+    // Lane F partial PATCH: only keys present in the input are written.
+    // An unrelated save (e.g. timezone) must not touch the organization
+    // row's identity columns or the BrandProfile Brand Studio owns.
+    const has = (key: keyof UpdateOrganizationSettingsInput) =>
+      Object.prototype.hasOwnProperty.call(input, key);
+    const logoPlan = has("logoUrl")
+      ? await planPdfLogoReference(orgId, emptyToNull(input.logoUrl))
+      : null;
 
     const row = await runInDatabaseTransaction(prisma, async (transaction) => {
-      // CRM uses the same organization row as its write lock. Read the
-      // settings JSON only after any concurrent writer has committed.
-      await transaction.organization.update({
-        where: { id: orgId },
-        data: {
-          name: input.companyName,
-          phone: emptyToNull(input.phone),
-          address: emptyToNull(input.address),
-          logoUrl: emptyToNull(input.logoUrl),
-          defaultLaborRate: toNullableDecimal(input.laborRate),
-          defaultMarkupPercent: toNullableDecimal(input.markupPercent),
-        },
-      });
+      // CRM uses the same organization row as its write lock. Lock it
+      // before reading settings JSON so a concurrent writer commits first.
+      // Raw SQL bypasses Prisma's @@map("organizations"), and the id column
+      // is uuid — match the pricing-policy / payment-terms lock pattern.
+      await transaction.$executeRaw`SELECT id FROM organizations WHERE id = CAST(${orgId} AS uuid) FOR UPDATE`;
+
+      const organizationData: Record<string, unknown> = {};
+      if (has("companyName")) organizationData.name = input.companyName;
+      if (has("phone")) organizationData.phone = emptyToNull(input.phone);
+      if (has("address")) organizationData.address = emptyToNull(input.address);
+      if (has("logoUrl")) organizationData.logoUrl = emptyToNull(input.logoUrl);
+      if (has("laborRate")) organizationData.defaultLaborRate = toNullableDecimal(input.laborRate);
+      if (has("markupPercent")) organizationData.defaultMarkupPercent = toNullableDecimal(input.markupPercent);
+      if (Object.keys(organizationData).length > 0) {
+        await transaction.organization.update({ where: { id: orgId }, data: organizationData });
+      }
 
       const existingSettings = await transaction.organizationSettings.findUnique({
         where: { orgId },
@@ -122,11 +132,35 @@ export class OrganizationSettingsService {
       });
       const settingsJson = mergeSettingsJson(existingSettings?.settingsJson, input);
 
-      await transaction.brandProfile.upsert({
-        where: { organizationId: orgId },
-        update: mapSettingsToBrandProfile(input),
-        create: { organizationId: orgId, ...mapSettingsToBrandProfile(input) },
-      });
+      const brandProfileData = mapSettingsToBrandProfile(input);
+      if (Object.keys(brandProfileData).length > 0) {
+        // Insurance is stored as one summary; when only one half is
+        // present, combine it with the stored other half instead of
+        // wiping it.
+        if (has("insuranceProvider") !== has("insurancePolicy")) {
+          const existingProfile = await transaction.brandProfile.findUnique({
+            where: { organizationId: orgId },
+            select: { insuranceSummary: true },
+          });
+          // Legacy source is the stored snapshot: with no canonical
+          // summary yet, the other half may exist only in settingsJson.
+          const legacy = isSettingsSnapshot(existingSettings?.settingsJson)
+            ? existingSettings.settingsJson
+            : {};
+          const stored = resolveInsurance(legacy, {
+            insuranceSummary: existingProfile?.insuranceSummary ?? null,
+          } as BrandProfile);
+          brandProfileData.insuranceSummary = combineInsuranceSummary(
+            has("insuranceProvider") ? (input.insuranceProvider ?? "") : stored.provider,
+            has("insurancePolicy") ? (input.insurancePolicy ?? "") : stored.policy,
+          );
+        }
+        await transaction.brandProfile.upsert({
+          where: { organizationId: orgId },
+          update: brandProfileData,
+          create: { organizationId: orgId, ...brandProfileData },
+        });
+      }
 
       const settingsRow = await transaction.organizationSettings.upsert({
         where: { orgId },
@@ -134,7 +168,7 @@ export class OrganizationSettingsService {
         create: { orgId, settingsJson },
         select: { updatedAt: true, settingsJson: true },
       });
-      await applyPdfLogoReferencePlan(transaction, orgId, logoPlan);
+      if (logoPlan) await applyPdfLogoReferencePlan(transaction, orgId, logoPlan);
       return settingsRow;
     });
 
@@ -148,7 +182,7 @@ export class OrganizationSettingsService {
       canManageWorkspace: auth.role === "owner" || auth.role === "admin",
       teamMembers,
       roleProfiles: buildRoleProfiles(teamMembers),
-      settings: isSettingsSnapshot(row.settingsJson) ? row.settingsJson : input,
+      settings: isSettingsSnapshot(row.settingsJson) ? row.settingsJson : {},
     };
   }
 
@@ -269,13 +303,13 @@ function toAssetUploadDTO(row: {
   };
 }
 
-function emptyToNull(value: string): string | null {
-  const trimmed = value.trim();
+function emptyToNull(value: string | undefined): string | null {
+  const trimmed = (value ?? "").trim();
   return trimmed.length ? trimmed : null;
 }
 
-function toNullableDecimal(value: string): Prisma.Decimal | null {
-  const trimmed = value.trim();
+function toNullableDecimal(value: string | undefined): Prisma.Decimal | null {
+  const trimmed = (value ?? "").trim();
   if (!trimmed) return null;
   const parsed = Number(trimmed);
   if (!Number.isFinite(parsed)) {
@@ -319,28 +353,49 @@ type CanonicalBrandingField =
   | "insuranceSummary"
   | "addressLine1";
 
-function mapSettingsToBrandProfile(input: UpdateOrganizationSettingsInput): Record<CanonicalBrandingField, string | null> {
-  return {
-    companyDisplayName: emptyToNull(input.companyName),
-    logoUrl: emptyToNull(input.logoUrl),
-    logoDarkUrl: emptyToNull(input.darkLogoUrl),
-    iconUrl: emptyToNull(input.iconUrl),
-    watermarkUrl: emptyToNull(input.watermarkUrl),
-    primaryColor: emptyToNull(input.brandPrimary),
-    secondaryColor: emptyToNull(input.brandSecondary),
-    accentColor: emptyToNull(input.accentColor),
-    typographyStyle: emptyToNull(input.typography),
-    defaultDocumentTheme: emptyToNull(input.pdfAppearance),
-    proposalStyle: emptyToNull(input.proposalStyle),
-    invoiceStyle: emptyToNull(input.invoiceStyle),
-    contractStyle: emptyToNull(input.contractStyle),
-    emailSignature: emptyToNull(input.emailSignature),
-    websiteUrl: emptyToNull(input.website),
-    phone: emptyToNull(input.phone),
-    licenseNumber: emptyToNull(input.licenseNumber),
-    insuranceSummary: combineInsuranceSummary(input.insuranceProvider, input.insurancePolicy),
-    addressLine1: emptyToNull(input.address),
-  };
+const SETTINGS_TO_BRAND_PROFILE: Array<
+  [keyof UpdateOrganizationSettingsInput, CanonicalBrandingField]
+> = [
+  ["companyName", "companyDisplayName"],
+  ["logoUrl", "logoUrl"],
+  ["darkLogoUrl", "logoDarkUrl"],
+  ["iconUrl", "iconUrl"],
+  ["watermarkUrl", "watermarkUrl"],
+  ["brandPrimary", "primaryColor"],
+  ["brandSecondary", "secondaryColor"],
+  ["accentColor", "accentColor"],
+  ["typography", "typographyStyle"],
+  ["pdfAppearance", "defaultDocumentTheme"],
+  ["proposalStyle", "proposalStyle"],
+  ["invoiceStyle", "invoiceStyle"],
+  ["contractStyle", "contractStyle"],
+  ["emailSignature", "emailSignature"],
+  ["website", "websiteUrl"],
+  ["phone", "phone"],
+  ["licenseNumber", "licenseNumber"],
+  ["address", "addressLine1"],
+];
+
+/** Only present keys map; omitted BrandProfile fields are left untouched. */
+function mapSettingsToBrandProfile(
+  input: UpdateOrganizationSettingsInput,
+): Partial<Record<CanonicalBrandingField, string | null>> {
+  const mapped: Partial<Record<CanonicalBrandingField, string | null>> = {};
+  for (const [settingsKey, profileField] of SETTINGS_TO_BRAND_PROFILE) {
+    if (Object.prototype.hasOwnProperty.call(input, settingsKey)) {
+      mapped[profileField] = emptyToNull(input[settingsKey] as string | undefined);
+    }
+  }
+  if (
+    Object.prototype.hasOwnProperty.call(input, "insuranceProvider") ||
+    Object.prototype.hasOwnProperty.call(input, "insurancePolicy")
+  ) {
+    mapped.insuranceSummary = combineInsuranceSummary(
+      input.insuranceProvider ?? "",
+      input.insurancePolicy ?? "",
+    );
+  }
+  return mapped;
 }
 
 function resolveCanonicalBranding(

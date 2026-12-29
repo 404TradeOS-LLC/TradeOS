@@ -201,8 +201,9 @@ describe("Data Cache wiring contract (Fluid PR-6, change 2.5)", () => {
     ]) {
       assert.ok(helperBody.includes(`"${ns}"`), `brand-studio helper must revalidate ${ns}`);
     }
-    // 1 helper definition + saveAll (one per successful PUT) + persistBrandAssetProfile + addAsset + deleteAsset.
-    assert.equal((consoleSource.match(/refreshBrandStudioCache\(/g) ?? []).length, 6);
+    // 1 helper definition + saveAll (one per successful PUT) + persistBrandAssetProfile + deleteAsset.
+    // (Lane F removed the manual addAsset registry form.)
+    assert.equal((consoleSource.match(/refreshBrandStudioCache\(/g) ?? []).length, 5);
     // saveAll invalidates after each successful PUT, not once at the end:
     // a failure in one promise must not skip invalidation for a PUT that
     // already persisted (CodeRabbit Minor, #1176).
@@ -214,7 +215,9 @@ describe("Data Cache wiring contract (Fluid PR-6, change 2.5)", () => {
       2,
       "saveAll must invalidate once per PUT (profile + document settings)",
     );
-    assert.ok(saveBody.includes(".then((result) => {"), "each PUT must attach its invalidation to its own promise");
+    // Lane F: saveAll is sequential (profile PUT, invalidate, document
+    // settings PUT, invalidate) so a half-save is reported per part.
+    assert.ok(saveBody.includes("await refreshBrandStudioCache();"), "each sequential PUT must await its invalidation");
     // Every handler awaits the invalidation before completing, so the user
     // cannot navigate onto the pre-mutation settings (CodeRabbit Minor, #1176).
     assert.doesNotMatch(

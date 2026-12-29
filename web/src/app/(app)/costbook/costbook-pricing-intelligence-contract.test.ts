@@ -6,10 +6,11 @@ async function readSource(path: string) {
   return readFile(new URL(path, import.meta.url), "utf8");
 }
 
-test("Costbook landing is search-first across the four real pricing catalogs", async () => {
+test("Costbook landing is search-first across the five daily catalogs, Cost Items prominent", async () => {
   const source = await readSource("./page.tsx");
 
-  assert.match(source, /type PrimaryAreaId = "materials" \| "labor" \| "equipment" \| "assemblies"/);
+  assert.match(source, /type PrimaryAreaId = "cost-items" \| "materials" \| "labor" \| "equipment" \| "assemblies"/);
+  assert.match(source, /href: "\/costbook\/cost-items"/);
   assert.match(source, /href: "\/costbook\/materials"/);
   assert.match(source, /href: "\/costbook\/labor-rates"/);
   assert.match(source, /href: "\/costbook\/equipment"/);
@@ -41,7 +42,7 @@ test("ordinary Material rows expose stored price supplier and lastPriceUpdate on
   assert.doesNotMatch(source, /freshnessLabel|provenanceStatus|confidence=/);
 });
 
-test("catalog provenance never upgrades supplier/date facts into a trust verdict", async () => {
+test("catalog provenance never upgrades supplier/date facts into a trust verdict, but downgrades stale prices with the D2 label", async () => {
   const source = await readSource("../../../components/costbook/pricing-provenance.tsx");
   const catalogStart = source.indexOf('if (props.mode === "catalog")');
   const researchStart = source.indexOf('data-pricing-provenance="research"');
@@ -55,6 +56,11 @@ test("catalog provenance never upgrades supplier/date facts into a trust verdict
   assert.match(catalogBranch, /No supplier recorded/);
   assert.match(catalogBranch, /No price-update date recorded/);
   assert.doesNotMatch(catalogBranch, /provenanceLabel|freshnessLabel|props\.confidence|HIGH|verified price/);
+  // AIE-003 D1/D2 downgrade: aged or undated stored prices carry the stale
+  // label so they never read as current; this is a warning, not a verdict
+  // upgrade, so the bans above still hold.
+  assert.match(catalogBranch, /catalogPriceAge\(props\.lastPriceUpdate\)/);
+  assert.match(catalogBranch, /CATALOG_STALE_PRICE_LABEL/);
 });
 
 test("Research Review keeps the richer evidence contract and human governance", async () => {
@@ -106,17 +112,16 @@ test("Material editor cannot switch or close while a mutation is pending", async
 });
 
 
-test("resolved-price client contract carries source confidence freshness and explanation", async () => {
+test("dead resolved-price web client stays deleted (no caller ever used it)", async () => {
   const source = await readSource("../../../lib/costbook-api.ts");
 
-  assert.match(source, /export interface CostbookResolvedPrice/);
-  assert.match(source, /selectedPrice: number/);
-  assert.match(source, /confidence: CostbookPriceConfidence/);
-  assert.match(source, /freshness: CostbookPriceFreshness/);
-  assert.match(source, /verifiedVsInferred: "observed" \| "inferred"/);
-  assert.match(source, /oneLineProvenance: string/);
-  assert.match(source, /reasonSelected: string/);
-  assert.match(source, /\/api\/v1\/costbook\/pricing\/resolve/);
+  // The backend GET /api/v1/costbook/pricing/resolve route remains a
+  // server API; the unused web client wrapper and its exclusive types
+  // were removed so a future caller wires a real surface deliberately
+  // instead of resurrecting an unexercised contract.
+  assert.doesNotMatch(source, /resolveCostbookPrice/);
+  assert.doesNotMatch(source, /CostbookResolvedPrice/);
+  assert.doesNotMatch(source, /\/api\/v1\/costbook\/pricing\/resolve/);
 });
 
 
@@ -133,6 +138,16 @@ test("Supplier Evidence exposes truthful paged observations without price promot
   assert.match(page, /cursor,/);
   assert.match(page, /row\.id === observationId/);
   assert.match(page, /money\(row\.normalizedUnitPrice, row\.currency\)/);
+  // AIE-003 D1/D2 downgrade: priced observations past the 90-day material
+  // window (or with no usable observed date) carry the stale badge, reusing
+  // the catalog helper; unpriced rows and current observations get no badge
+  // and no trust upgrade. Display only — the price itself is untouched.
+  assert.match(page, /catalogPriceAge\(observedAt\)/);
+  assert.match(page, /CATALOG_STALE_PRICE_LABEL/);
+  assert.match(page, /days since observed/);
+  assert.match(page, /no usable observed date/);
+  assert.match(page, /hasPrice=\{row\.normalizedUnitPrice !== null\}/);
+  assert.match(page, /if \(priceAge\.state === "current"\) return null/);
   assert.match(page, /Next page/);
   assert.match(page, /previewRegionalSupplierCanonicalMatch/);
   assert.match(page, /form action=\{reviewSupplierCanonicalMatchAction\}/);

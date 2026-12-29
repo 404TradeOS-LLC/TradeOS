@@ -122,8 +122,8 @@ export default async function CostbookResearchReviewPage({
         <PageHeader
           title="Research Review"
           description="Governed review of researched pricing before it can enter the Costbook."
-          backHref="/costbook"
-          backLabel="Costbook"
+          backHref="/costbook/evidence"
+          backLabel="Pricing evidence"
         />
         <EmptyState
           title="Couldn't load research candidates"
@@ -141,8 +141,8 @@ export default async function CostbookResearchReviewPage({
       <PageHeader
         title="Research Review"
         description="Researched pricing waiting on a human decision. Nothing here is Costbook pricing until it is explicitly approved and promoted."
-        backHref="/costbook"
-        backLabel="Costbook"
+        backHref="/costbook/evidence"
+        backLabel="Pricing evidence"
       />
 
       <section aria-label="Review queue summary" className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">

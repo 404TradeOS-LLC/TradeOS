@@ -13,6 +13,22 @@ related_code:
 
 # Brand Studio
 
+## Lane F simplification — single editor, consumed inputs only (2026-12-27, draft)
+
+Brand Studio is the single BrandProfile editor; Settings links here instead
+of re-editing name/address/logo/colors. Write-only inputs (years in
+business, service areas, certifications, review/financing/social links and
+their toggles, light-logo/cover/external logo URLs, document theme and
+proposal/invoice/contract styles, cover/header/footer modes, email
+signature, manual Asset Registry form, completion/derived-logo stats) are
+removed from the UI only: whole-object profile/document-settings PUTs keep
+round-tripping stored values untouched, so the Copperline document
+settings in draft PR #1641 reintroduce wired document controls without
+data loss. Existing registry assets still list and can be removed; new
+images go through the Logos upload slots. Non-admins get read-only
+rendering, save is sticky and dirty-aware with an unsaved-changes guard,
+and profile/document-settings saves run sequentially with per-part status.
+
 ## Private SettingsAssetUpload to PDFKit logo bridge — pending acceptance
 
 The backend PDF reader uses only organization-scoped current `SettingsAssetUpload(orgId, logoUrl)` metadata, the private `project-files` bucket, and a server-only Supabase credential. Arbitrary BrandAsset URLs and untrusted request-body image bytes are excluded. It checks bucket, generated name and organization prefix, expected MIME, size, actual signature/dimensions, no redirects and bounded read. The existing text company name remains on any failure. Audit Step 5: PDF-logo fetch/verify failures log reason/status only server-side (never secret, path, or tenant details); fallback unchanged. This is a protected runtime dependency requiring reviewed environment configuration and tenant PDF validation before production acceptance.

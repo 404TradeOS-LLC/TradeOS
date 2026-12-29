@@ -25,6 +25,7 @@ type MockPrisma = {
     deleteMany: jest.Mock;
   };
   $transaction: jest.Mock;
+  $executeRaw: jest.Mock;
 };
 
 const mockPrisma: MockPrisma = {
@@ -51,6 +52,7 @@ const mockPrisma: MockPrisma = {
     deleteMany: jest.fn(),
   },
   $transaction: jest.fn(async (callback: (tx: MockPrisma) => unknown) => callback(mockPrisma)),
+  $executeRaw: jest.fn(async () => 1),
 };
 
 jest.mock("../db/client", () => ({ prisma: mockPrisma }));
@@ -168,6 +170,79 @@ describe("OrganizationSettingsService", () => {
         })
       );
       expect(result.settings.logoUrl).toBe("https://cdn.example.com/org-1/branding/logoUrl?v=123");
+    });
+
+    it("partial PATCH writes only present keys and preserves BrandProfile/settingsJson values", async () => {
+      mockPrisma.organization.findUnique.mockResolvedValue({ id: "org-1" });
+      mockPrisma.organizationSettings.findUnique.mockResolvedValue({
+        settingsJson: { companyName: "Acme", emailNotifications: true, proposalTemplate: "kept" },
+      });
+      mockPrisma.organizationSettings.upsert.mockImplementation(async (args: { create: { settingsJson: unknown } }) => ({
+        updatedAt: new Date("2026-01-01T00:00:00.000Z"),
+        settingsJson: args.create.settingsJson,
+      }));
+
+      const result = await new OrganizationSettingsService().updateSettings(
+        "org-1",
+        { timezone: "America/Chicago" },
+        ownerAuth,
+      );
+
+      // No organization identity columns, no BrandProfile upsert at all.
+      expect(mockPrisma.organization.update).not.toHaveBeenCalled();
+      expect(mockPrisma.brandProfile.upsert).not.toHaveBeenCalled();
+      expect(result.settings).toMatchObject({
+        companyName: "Acme",
+        emailNotifications: true,
+        proposalTemplate: "kept",
+        timezone: "America/Chicago",
+      });
+    });
+
+    it("partial insurance update combines with the stored other half", async () => {
+      mockPrisma.organization.findUnique.mockResolvedValue({ id: "org-1" });
+      mockPrisma.organizationSettings.findUnique.mockResolvedValue({ settingsJson: {} });
+      mockPrisma.brandProfile.findUnique.mockResolvedValue({ insuranceSummary: "Acme Insurance — POLICY-1" });
+      mockPrisma.organizationSettings.upsert.mockResolvedValue({
+        updatedAt: new Date("2026-01-01T00:00:00.000Z"),
+        settingsJson: { insurancePolicy: "POLICY-2" },
+      });
+
+      await new OrganizationSettingsService().updateSettings(
+        "org-1",
+        { insurancePolicy: "POLICY-2" },
+        ownerAuth,
+      );
+
+      expect(mockPrisma.brandProfile.upsert).toHaveBeenCalledWith(
+        expect.objectContaining({
+          update: { insuranceSummary: "Acme Insurance — POLICY-2" },
+        }),
+      );
+    });
+
+    it("partial insurance update reads the other half from legacy settingsJson when no canonical summary exists", async () => {
+      mockPrisma.organization.findUnique.mockResolvedValue({ id: "org-1" });
+      mockPrisma.organizationSettings.findUnique.mockResolvedValue({
+        settingsJson: { insuranceProvider: "Legacy Insurance", insurancePolicy: "POLICY-1" },
+      });
+      mockPrisma.brandProfile.findUnique.mockResolvedValue({ insuranceSummary: null });
+      mockPrisma.organizationSettings.upsert.mockResolvedValue({
+        updatedAt: new Date("2026-01-01T00:00:00.000Z"),
+        settingsJson: { insuranceProvider: "Legacy Insurance", insurancePolicy: "POLICY-2" },
+      });
+
+      await new OrganizationSettingsService().updateSettings(
+        "org-1",
+        { insurancePolicy: "POLICY-2" },
+        ownerAuth,
+      );
+
+      expect(mockPrisma.brandProfile.upsert).toHaveBeenCalledWith(
+        expect.objectContaining({
+          update: { insuranceSummary: "Legacy Insurance — POLICY-2" },
+        }),
+      );
     });
 
     it("nulls phone/address/logoUrl on the organization row when cleared to an empty string (the Remove-button path)", async () => {
@@ -309,6 +384,16 @@ describe("OrganizationSettingsService", () => {
 
       await new OrganizationSettingsService().updateSettings("org-1", buildInput(), ownerAuth);
 
+      // Raw SQL must target the mapped table (@@map("organizations")) with
+      // a uuid cast; "Organization" is not a relation and 500s every PATCH.
+      const lockSql = (mockPrisma.$executeRaw.mock.calls[0][0] as string[]).join("?");
+      expect(lockSql).toContain("FROM organizations");
+      expect(lockSql).toContain("CAST(? AS uuid)");
+      expect(lockSql).not.toContain('"Organization"');
+      expect(mockPrisma.$executeRaw.mock.calls[0][1]).toBe("org-1");
+      expect(mockPrisma.$executeRaw.mock.invocationCallOrder[0]).toBeLessThan(
+        mockPrisma.organizationSettings.findUnique.mock.invocationCallOrder[0]
+      );
       expect(mockPrisma.organization.update.mock.invocationCallOrder[0]).toBeLessThan(
         mockPrisma.organizationSettings.findUnique.mock.invocationCallOrder[0]
       );

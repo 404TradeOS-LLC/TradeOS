@@ -48,7 +48,7 @@ export default async function CostbookPriceHistoryPage({ searchParams }: { searc
 
   if (!data.canManage) {
     return <div className="flex flex-col gap-6">
-      <PageHeader title="Price History" description="Historical Costbook price evidence." backHref="/costbook" backLabel="Costbook" />
+      <PageHeader title="Price History" description="Historical Costbook price evidence." backHref="/costbook/evidence?view=history" backLabel="Pricing evidence" />
       <EmptyState title="Manage access required" description="Material price audit history is restricted to Costbook managers." />
     </div>;
   }
@@ -61,7 +61,7 @@ export default async function CostbookPriceHistoryPage({ searchParams }: { searc
   const paginationOnlyProps = { showSearch: false, showSort: false, showOrder: false, showApply: false } as const;
 
   return <div className="flex flex-col gap-6">
-    <PageHeader title="Price History" description="Review actual Material price changes separately from immutable Estimate pricing snapshots." backHref="/costbook" backLabel="Costbook" />
+    <PageHeader title="Price History" description="Review actual Material price changes separately from immutable Estimate pricing snapshots." backHref="/costbook/evidence?view=history" backLabel="Pricing evidence" />
     <CatalogQueryControls pathname="/costbook/price-history" query={{ limit: query.limit, estimateCursor: query.estimateCursor }} total={data.materialTotal} shown={history.materialChanges.length} nextCursor={data.materialNextCursor} cursorParam="materialCursor" sortOptions={[]} {...paginationOnlyProps} />
     <section className="overflow-hidden rounded-lg border border-border/70 bg-card">
       <div className="border-b border-border/70 p-4"><h2 className="font-semibold">Material price changes</h2><p className="mt-1 text-sm text-muted-foreground">Audited Costbook mutations from manual edits and approved supplier proposals.</p></div>
