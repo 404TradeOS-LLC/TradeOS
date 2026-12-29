@@ -38,24 +38,6 @@ export const COPPERLINE_SOFT = "#fff7ed";
  * header band repeated on every page).
  */
 export const COPPERLINE_COPPER = "#C98460";
-/** D2 label, verbatim. Never paraphrase. */
-export const COPPERLINE_UNVERIFIED_LABEL =
-  "unverified — reference data, confirm before quoting";
-
-/**
- * The D2 label owed by a frozen claim tag, or null. Snapshot labels are
- * claim tags (`[claim: unverified — …]` / `[claim: stale — …]`); paper
- * carries the verbatim D2 wording beside the tag so a printed proposal
- * labels unverified/stale prices exactly as the portal does (label,
- * never block). A verified or absent label owes nothing — renderers must
- * not invent a label where no claim state exists.
- */
-export function copperlineD2Label(claimLabel: string | null | undefined): string | null {
-  if (!claimLabel) return null;
-  return /unverified|stale/i.test(claimLabel) ? COPPERLINE_UNVERIFIED_LABEL : null;
-}
-
-
 export interface CopperlineAccent { accent: string; tint: string; textOnAccent: string }
 /** Header/line color (Billy Dec 26, Settings-changeable; default copper).
  * Refuses near-black (print rule: no large dark fills) and near-white

@@ -733,20 +733,6 @@ function writeWarrantySection(doc: any, fonts: CopperlineFonts, records?: Warran
   }
 }
 
-/**
- * Project-path text section value: frozen null/blank suppresses the
- * section (empty content), an absent frozen field falls back to the
- * live value, and only an unset live value gets the default text.
- */
-function frozenTextOrDefault(
-  snapshot: SendSnapshot | null | undefined,
-  field: "assumptions" | "exclusions" | "timeline" | "termsAndConditions",
-  live: string | null,
-  defaultText: string,
-): string {
-  const state = frozenSnapshotTextState(snapshot, field, live);
-  return state === null ? "" : state ?? defaultText;
-}
 
 function writeTextSection(doc: any, fonts: CopperlineFonts, title: string, content: string) {
   const normalized = normalizeLineBreaks(content).trim();
