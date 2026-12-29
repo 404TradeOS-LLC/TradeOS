@@ -15,6 +15,7 @@ function makeBreakdown(overrides: Partial<UnitCostBreakdown> = {}): UnitCostBrea
     materialCostPerUnit: 30,
     equipmentCostPerUnit: 10,
     totalUnitCost: 80,
+    priceAsOf: new Date().toISOString().slice(0, 10),
     ...overrides,
   };
 }

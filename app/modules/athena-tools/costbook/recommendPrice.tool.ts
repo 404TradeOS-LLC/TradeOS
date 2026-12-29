@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { CostDatabaseService } from "../../cost-database/service";
 import type { UnitCostBreakdown } from "../../cost-database/types";
 import { sellPrice } from "../../estimate-engine/formulas";
+import { assessPriceFreshness, type PriceFreshness } from "./priceFreshness";
 import { defineTool, failureResult, successResult, warning } from "../../athena-tool-sdk";
 import type { AthenaToolDefinition } from "../../athena-tool-sdk";
 
@@ -32,6 +33,7 @@ export const costbookRecommendPriceInputSchema = z.object({
 export type CostbookRecommendPriceInput = z.infer<typeof costbookRecommendPriceInputSchema>;
 
 export interface CostbookRecommendPriceData {
+  priceFreshness: PriceFreshness;
   costBreakdown: UnitCostBreakdown;
   recommendedPricePerUnit: number;
   targetMarginPct: number;
@@ -58,6 +60,7 @@ export function createCostbookRecommendPriceTool(deps: CostbookRecommendPriceToo
       const telemetry = { traceId: execution.traceId, executionId: execution.executionId };
 
       const costBreakdown = await deps.costDatabase.getUnitCost(input.costItemId, input.quantity, input.regionId, execution.orgId);
+      const priceFreshness = assessPriceFreshness({ priceAsOf: costBreakdown.priceAsOf ?? null });
 
       let recommendedPricePerUnit: number;
       try {
@@ -78,9 +81,12 @@ export function createCostbookRecommendPriceTool(deps: CostbookRecommendPriceToo
 
       return successResult<CostbookRecommendPriceData>({
         summary: `Recommended price is $${recommendedPricePerUnit.toFixed(2)}/unit to achieve a ${input.targetMarginPct}% target margin on a true unit cost of $${costBreakdown.totalUnitCost.toFixed(2)}.`,
-        data: { costBreakdown, recommendedPricePerUnit, targetMarginPct: input.targetMarginPct },
+        data: { priceFreshness, costBreakdown, recommendedPricePerUnit, targetMarginPct: input.targetMarginPct },
         telemetry,
         warnings: [
+          ...(priceFreshness.status !== "current"
+            ? [warning({ code: "athena_costbook_recommend_price_freshness", message: `Underlying cost is ${priceFreshness.status} (${priceFreshness.labels.join("; ")}).` })]
+            : []),
           warning({
             code: "athena_costbook_recommend_price_is_suggestion_only",
             message: "This is a recommended price only. No stored price, CostItem, or Material record has been changed, and no company pricing rule or override has been bypassed.",

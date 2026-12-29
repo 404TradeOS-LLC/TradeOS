@@ -56,6 +56,8 @@ export interface AssemblyDTO {
   source?: "organization" | "knowledge-reference";
   /** Trust state of a reference row's pricing; absent on org rows. */
   provenanceStatus?: CostDataProvenanceStatus;
+  /** ISO corpus sourceDate for reference rows; absent/null = no recorded price date (label unverified). */
+  priceAsOf?: string | null;
 }
 
 export interface AssemblyItemDTO {

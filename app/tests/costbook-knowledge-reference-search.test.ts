@@ -214,6 +214,8 @@ describe("Costbook Knowledge Engine reference fallback (beta item #5)", () => {
             isActive: true,
             material: { select: { lastPriceUpdate: true } },
             laborRate: { select: { updatedAt: true } },
+            equipment: { select: { updatedAt: true } },
+            subcontractor: { select: { updatedAt: true } },
           },
         })
       );
