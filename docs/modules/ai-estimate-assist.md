@@ -1,4 +1,18 @@
 ---
+
+## Lane F single pipeline (2026-12-27, draft stack 3)
+
+The builder Athena aside is a launcher/status surface into Athena
+Estimate Review; it no longer generates suggestions or adds lines
+itself. The legacy `POST /estimates/:id/ai-suggestions` and
+`/ai-suggestions/apply` routes and the dead web wrappers
+(`getAIEstimateSuggestions`, `applyAIEstimateSuggestions`,
+`getStructuredAIEstimateDraft`) are retired. The structured
+`ai-estimator/draft` + reviewed `ai-estimator/apply` workspace is the
+single pipeline: scope lines, D2 unverified-reference labelling
+("confirm before quoting"), review tokens, and explicit
+accept/edit/reject before apply are unchanged. Service-level legacy
+methods remain only as tested history, unreachable over HTTP.
 status: current
 owner: platform
 last_verified: 2026-09-10
@@ -204,3 +218,5 @@ As of 2026-12-27, the following draft PRs were `status:do-not-merge` — not mer
 | Draft PR | Title |
 | --- | --- |
 | #1620 | feat(settings): live read-only Knowledge Engine counts panel |
+
+Athena Settings stale visibility (2026-12-27, draft stacked on #1620, `status:do-not-merge`): knowledge stats freshness classification reuses the citation-label semantics (`DOCUMENT_RECHECK_DAYS`, unverified preconditions) so Settings can never disagree with the label Athena cites. Stale is `Stale — last verified YYYY-MM-DD` per passage; unverified passages are counted separately and are not relabelled stale. No estimate-assist behavior, pricing, or claim labelling changes.

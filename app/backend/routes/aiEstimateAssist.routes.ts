@@ -23,7 +23,8 @@ aiEstimateAssistRouter.param("id", uuidPathParam);
 aiEstimateAssistRouter.get("/:id/ai-estimator/clarification", asyncHandler(ctrl.getScopeClarification));
 aiEstimateAssistRouter.get("/:id/ai-estimator/interpretation", asyncHandler(ctrl.getScopeInterpretation));
 aiEstimateAssistRouter.put("/:id/ai-estimator/clarification", asyncHandler(ctrl.saveScopeClarification));
-aiEstimateAssistRouter.post("/:id/ai-suggestions", asyncHandler(ctrl.generate));
-aiEstimateAssistRouter.post("/:id/ai-suggestions/apply", asyncHandler(ctrl.apply));
+// Lane F stack 3: legacy POST /:id/ai-suggestions (+ /apply) retired —
+// the structured ai-estimator/draft + ai-estimator/apply review is the
+// single Athena pipeline. Service methods remain for tests/history.
 aiEstimateAssistRouter.post("/:id/ai-estimator/draft", aiEstimateRateLimit, asyncHandler(ctrl.draftStructuredEstimate));
 aiEstimateAssistRouter.post("/:id/ai-estimator/apply", aiEstimateRateLimit, asyncHandler(ctrl.applyStructuredEstimate));

@@ -2,11 +2,69 @@
  * The rows remain a legacy name/unit snapshot and are not a governed canonical
  * comparison set. Use legacyAssemblyMatchAudit.ts to exclude audited
  * high-confidence false positives before any review or analysis.
- * Source: supplierPrices47802.ts (observed 2026-09-13).
+ * Source: supplierPrices47802.ts (observed 2026-09-13; pass-2 rematch
+ * rows observed 2026-10-18 and stamped per row). Every row's date and
+ * AIE-003 D1/D2 stale state are available through
+ * pricedAssemblyComponentFreshness() — never present a row's price
+ * without it.
  * Do not use the raw array directly for bids or automatic repricing. */
 export interface PricedAssemblyComponent { componentKey: string; label: string;
   quantityPerUnit: number; supplier: string; productName: string;
-  unitPrice: number; priceUnit: string; extendedCost: number; matchScore: number; }
+  unitPrice: number; priceUnit: string; extendedCost: number; matchScore: number;
+  /** Per-row observation date when it differs from the 2026-09-13 source snapshot. */
+  observedAt?: string; }
+
+/** Observation date of the source snapshot behind the un-stamped rows. */
+export const PRICED_ASSEMBLY_SOURCE_OBSERVED_AT = "2026-09-13";
+/** Observation date stamped on the pass-2 rematch rows. */
+export const PRICED_ASSEMBLY_PASS2_OBSERVED_AT = "2026-10-18";
+/** AIE-003 D1: supplier material prices are current for 90 days. */
+export const PRICED_ASSEMBLY_STALENESS_DAYS = 90;
+/** AIE-003 D2 stale label (same wording as priceResolver's retail fallback). */
+export const PRICED_ASSEMBLY_STALE_LABEL =
+  "Stale price — unverified reference data, confirm before quoting";
+
+export interface PricedAssemblyFreshness {
+  observedAt: string;
+  ageDays: number;
+  stale: boolean;
+  /** D2 label when stale; null while inside the 90-day window. */
+  staleLabel: string | null;
+}
+
+function freshnessForObservedAt(observedAt: string, now: Date): PricedAssemblyFreshness {
+  const observed = new Date(`${observedAt}T00:00:00.000Z`);
+  const ageDays = Math.floor((now.getTime() - observed.getTime()) / 86_400_000);
+  const stale = !Number.isFinite(ageDays) || ageDays > PRICED_ASSEMBLY_STALENESS_DAYS;
+  return {
+    observedAt,
+    ageDays,
+    stale,
+    staleLabel: stale ? PRICED_ASSEMBLY_STALE_LABEL : null,
+  };
+}
+
+/** Per-row observation date: the row's own stamp, else the source snapshot date. */
+export function pricedAssemblyComponentObservedAt(component: PricedAssemblyComponent): string {
+  return component.observedAt ?? PRICED_ASSEMBLY_SOURCE_OBSERVED_AT;
+}
+
+/** Per-row D1/D2 freshness: stale-labelled past 90 days, never silently current. */
+export function pricedAssemblyComponentFreshness(
+  component: PricedAssemblyComponent,
+  now: Date = new Date()
+): PricedAssemblyFreshness {
+  return freshnessForObservedAt(pricedAssemblyComponentObservedAt(component), now);
+}
+
+/** Every component with its per-row date and stale label attached. */
+export function pricedAssemblyComponentsWithFreshness(now: Date = new Date()) {
+  return PRICED_ASSEMBLY_COMPONENTS.map((component) => ({
+    ...component,
+    observedAt: pricedAssemblyComponentObservedAt(component),
+    freshness: pricedAssemblyComponentFreshness(component, now),
+  }));
+}
 export const PRICED_ASSEMBLY_COMPONENTS: readonly PricedAssemblyComponent[] = [
   { componentKey: "mat_contractor_bags", label: "Heavy-Duty 3-Mil 42-Gallon Contractor Trash Bags",
     quantityPerUnit: 0.025, supplier: "Lowes",
@@ -688,67 +746,67 @@ export const PRICED_ASSEMBLY_COMPONENTS: readonly PricedAssemblyComponent[] = [
     quantityPerUnit: 0.115, supplier: "HomeDepot",
     productName: "2 in. x 4 in. x 92-5/8 in. Prime SPF Stud", unitPrice: 3.86,
     priceUnit: "EA", extendedCost: 0.4439,
-    matchScore: 0.83 }, // pass2: 92-5/8 in stud @ $0.50/LF x 7.71875 LF; NOT the 104-5/8 in row per audit
+    matchScore: 0.83, observedAt: "2026-10-18" }, // pass2: 92-5/8 in stud @ $0.50/LF x 7.71875 LF; NOT the 104-5/8 in row per audit
   { componentKey: "mat_plates_2x4_spf", label: "2x4 #2/Btr SPF Lumber (1 Sole Plate, 2 Top Plates)",
     quantityPerUnit: 0.413, supplier: "HomeDepot",
     productName: "2 in. x 4 in. x 8 ft. #2 Premium Grade SPF Dimensional Lumber", unitPrice: 0.5,
     priceUnit: "LF", extendedCost: 0.2065,
-    matchScore: 0.38 }, // pass2: canonical 0.413 LF/SF; label score exception, exact 2x4 SPF identity
+    matchScore: 0.38, observedAt: "2026-10-18" }, // pass2: canonical 0.413 LF/SF; label score exception, exact 2x4 SPF identity
   { componentKey: "mat_underlayment_synthetic_roll", label: "High-Performance Synthetic Roof Underlayment (10 SQ Roll)",
     quantityPerUnit: 0.11, supplier: "ABCSupply",
     productName: "GAF Deck-Armor Premium Breathable Roof Underlayment (10 SQ Roll, 54 in x 222.2 ft)", unitPrice: 135,
     priceUnit: "ROLL", extendedCost: 14.85,
-    matchScore: 0.86 }, // pass2: $13.50/SQ x 10 SQ/ROLL; canonical 0.11 ROLL/SQ
+    matchScore: 0.86, observedAt: "2026-10-18" }, // pass2: $13.50/SQ x 10 SQ/ROLL; canonical 0.11 ROLL/SQ
   { componentKey: "mat_hardieplank_lap_boards", label: "James Hardie HardiePlank HZ5 Lap Siding (8-1/4 in. x 12 ft)",
     quantityPerUnit: 1.12, supplier: "ABCSupply",
     productName: "James Hardie HardiePlank HZ5 Cedarmill Lap Siding 8-1/4 in (7 in Exp) x 12 ft - Primed", unitPrice: 204,
     priceUnit: "SQ", extendedCost: 228.48,
-    matchScore: 0.92 }, // pass2: $2.04/SF x 100 SF/SQ
+    matchScore: 0.92, observedAt: "2026-10-18" }, // pass2: $2.04/SF x 100 SF/SQ
   { componentKey: "mat_housewrap_roll_tyvek", label: "DuPont Tyvek HomeWrap (9 ft x 100 ft Roll)",
     quantityPerUnit: 0.12, supplier: "ABCSupply",
     productName: "DuPont Tyvek HomeWrap Non-Woven Weather-Resistant Air Barrier 9 ft x 100 ft Roll", unitPrice: 117,
     priceUnit: "ROLL", extendedCost: 14.04,
-    matchScore: 0.75 }, // pass2: $0.13/SF x 900 SF/ROLL; canonical 0.12 ROLL/SQ
+    matchScore: 0.75, observedAt: "2026-10-18" }, // pass2: $0.13/SF x 900 SF/ROLL; canonical 0.12 ROLL/SQ
   { componentKey: "mat_seam_tape_tyvek_2in", label: "DuPont Tyvek Acrylic Weather Barrier Seam Tape (2 in. x 164 ft)",
     quantityPerUnit: 0.18, supplier: "ABCSupply",
     productName: "DuPont Tyvek Acrylic Seam Tape 2 in x 164 ft (54.6 yds)", unitPrice: 14.76,
     priceUnit: "ROLL", extendedCost: 2.6568,
-    matchScore: 0.62 }, // pass2: $0.09/LF x 164 LF/roll
+    matchScore: 0.62, observedAt: "2026-10-18" }, // pass2: $0.09/LF x 164 LF/roll
   { componentKey: "mat_insulation_batt_r13_kraft", label: "R-13 Kraft-Faced Fiberglass Batt Insulation (15 in. x 93 in.)",
     quantityPerUnit: 1.05, supplier: "ABCSupply",
     productName: "Owens Corning EcoTouch PINK R-13 Kraft-Faced Fiberglass Insulation Batts 3-1/2 in x 15 in x 93 in", unitPrice: 0.79,
     priceUnit: "SF", extendedCost: 0.8295,
-    matchScore: 0.88 }, // pass2: Owens Corning EcoTouch R-13 kraft-faced
+    matchScore: 0.88, observedAt: "2026-10-18" }, // pass2: Owens Corning EcoTouch R-13 kraft-faced
   { componentKey: "mat_door_ext_fiberglass_prehung", label: "Prehung Insulated Fiberglass Exterior Door Unit",
     quantityPerUnit: 1, supplier: "ABCSupply",
     productName: "Therma-Tru Smooth-Star Pre-Hung Fiberglass Exterior Entry Door 36 in x 80 in 6-Panel Solid", unitPrice: 485,
     priceUnit: "EA", extendedCost: 485,
-    matchScore: 0.44 }, // pass2: Therma-Tru Smooth-Star pre-hung 36x80; pre-hung normalized
+    matchScore: 0.44, observedAt: "2026-10-18" }, // pass2: Therma-Tru Smooth-Star pre-hung 36x80; pre-hung normalized
   { componentKey: "mat_sill_flashing_flexible", label: "Flexible Self-Adhering Butyl Sill Pan Flashing Membrane (6 in. x 10 LF)",
     quantityPerUnit: 1, supplier: "ABCSupply",
     productName: "DuPont FlexWrap NF Extensible Self-Adhering Butyl Sill Pan Tape 6 in x 75 ft", unitPrice: 13.1,
     priceUnit: "EA", extendedCost: 13.1,
-    matchScore: 0.6 }, // pass2: derived 10-LF sill allocation at $1.31/LF, not a purchased 75-ft roll; one allocation/door
+    matchScore: 0.6, observedAt: "2026-10-18" }, // pass2: derived 10-LF sill allocation at $1.31/LF, not a purchased 75-ft roll; one allocation/door
   { componentKey: "mat_caulk_acrylic_painter", label: "Siliconized Acrylic Painter's Caulk (10 oz Tube)",
     quantityPerUnit: 0.035, supplier: "Menards",
     productName: "DAP ALEX PLUS Acrylic Latex Caulk White (10.1 oz)", unitPrice: 3.28,
     priceUnit: "TUBE", extendedCost: 0.1148,
-    matchScore: 0.43 }, // pass2: DAP ALEX PLUS 10.1 oz
+    matchScore: 0.43, observedAt: "2026-10-18" }, // pass2: DAP ALEX PLUS 10.1 oz
   { componentKey: "mat_wood_putty_nail_filler", label: "Color-Matching Interior Wood Filler / Putty",
     quantityPerUnit: 0.002, supplier: "Lowes",
     productName: "DAP Plastic Wood 16-oz Natural Solvent Wood Filler", unitPrice: 9.98,
     priceUnit: "LB", extendedCost: 0.02,
-    matchScore: 0.4 }, // pass2: DAP Plastic Wood 16 oz = 1 LB; borderline score
+    matchScore: 0.4, observedAt: "2026-10-18" }, // pass2: DAP Plastic Wood 16 oz = 1 LB; borderline score
   { componentKey: "mat_sbs_cap_sheet_granule", label: "Self-Adhering SBS Granule-Surfaced Cap Sheet (1 SQ Roll)",
     quantityPerUnit: 1.12, supplier: "ABCSupply",
     productName: "CertainTeed Flintlastic SA Cap Self-Adhering Granular Cap Sheet 39-3/8 in x 32.8 ft (1 SQ) - White", unitPrice: 125,
     priceUnit: "SQ", extendedCost: 140,
-    matchScore: 0.71 }, // pass2: CertainTeed Flintlastic SA Cap 1 SQ
+    matchScore: 0.71, observedAt: "2026-10-18" }, // pass2: CertainTeed Flintlastic SA Cap 1 SQ
   { componentKey: "mat_flashing_cement_sbs_trowel", label: "SBS Polymer-Modified Wet/Dry Roofing Flashing Cement (Trowel Grade)",
     quantityPerUnit: 0.25, supplier: "ABCSupply",
     productName: "Henry 208R Wet Patch Roof Cement SBS Rubberized Leak Repair (1 Gallon Pail)", unitPrice: 24.5,
     priceUnit: "GAL", extendedCost: 6.125,
-    matchScore: 0.4 }, // pass2: Henry 208R SBS rubberized; borderline score
+    matchScore: 0.4, observedAt: "2026-10-18" }, // pass2: Henry 208R SBS rubberized; borderline score
   // pass2: mat_pipe_boot_elastomeric_unit stays unmatched: the Oatey Master Flash
   // EPDM/aluminum-base product is for metal/profled roofs, not shingle-roof
   // flange integration. Never price incompatible materials solely because
@@ -757,28 +815,28 @@ export const PRICED_ASSEMBLY_COMPONENTS: readonly PricedAssemblyComponent[] = [
     quantityPerUnit: 6, supplier: "Menards",
     productName: "1-1/4 in. Coil Roofing Nails 15-Degree (7,200 ct)", unitPrice: 0.01,
     priceUnit: "EA", extendedCost: 0.06,
-    matchScore: 0.67 }, // pass2: 1-1/4 in coil roofing nails 7200 ct
+    matchScore: 0.67, observedAt: "2026-10-18" }, // pass2: 1-1/4 in coil roofing nails 7200 ct
   { componentKey: "mat_gutter_coil_aluminum_027", label: "0.027 in. Pre-Finished Aluminum Gutter Coil (5 in. K-Style)",
     quantityPerUnit: 1.05, supplier: "ABCSupply",
     productName: "ACM 11-7/8 in Seamless Gutter Coil (.027 in Aluminum for 5 in K-Style) - White", unitPrice: 1.02,
     priceUnit: "LF", extendedCost: 1.071,
-    matchScore: 0.57 }, // pass2: ACM .027 in for 5 in K-style
+    matchScore: 0.57, observedAt: "2026-10-18" }, // pass2: ACM .027 in for 5 in K-style
   // pass2: mat_downspout_aluminum_2x3 left unmatched per Codex thread — the ACM lineals row ($1.27/LF) omits the 3 elbows/drop and the recipe does not pin the A/B mix; re-match when the mix is decided (corpus elbows: Style A $3.45, Style B $3.65).
   { componentKey: "mat_sealant_gutter_thermoplastic", label: "High-Performance Thermoplastic Gutter Lap Sealant (Geocel 2320 / Pro Flex)",
     quantityPerUnit: 0.035, supplier: "ABCSupply",
     productName: "Geocel 2320 Gutter and Flashing Tripolymer Sealant - Clear (10.3 oz Cartridge)", unitPrice: 8.95,
     priceUnit: "TUBE", extendedCost: 0.3133,
-    matchScore: 0.44 }, // pass2: Geocel 2320 10.3 oz cartridge
+    matchScore: 0.44, observedAt: "2026-10-18" }, // pass2: Geocel 2320 10.3 oz cartridge
   { componentKey: "mat_xps_board_2in_4x8", label: "2 in. x 4 ft x 8 ft Type IV 25 PSI XPS Rigid Foam Board (R-10, T&G Edges)",
     quantityPerUnit: 1.08, supplier: "ABCSupply",
     productName: "Owens Corning Foamular 250 XPS Rigid Foam, 2 in x 4 ft x 8 ft Tongue & Groove (R-10)", unitPrice: 1.45,
     priceUnit: "SF", extendedCost: 1.566,
-    matchScore: 0.71 }, // pass2: ABC-INSU-OC-F250-TG-2IN; exact T&G edge, 2 in R-10 and 25 PSI specification
+    matchScore: 0.71, observedAt: "2026-10-18" }, // pass2: ABC-INSU-OC-F250-TG-2IN; exact T&G edge, 2 in R-10 and 25 PSI specification
   { componentKey: "mat_tape_epdm_seam_3in", label: "3 in. Double-Sided EPDM Seam Tape (100 ft Roll)",
     quantityPerUnit: 11, supplier: "ABCSupply",
     productName: "Mule-Hide Cured Double-Sided Butyl EPDM Seam Tape 3 in x 100 ft Roll", unitPrice: 0.89,
     priceUnit: "LF", extendedCost: 9.79,
-    matchScore: 0.7 }, // pass2: Mule-Hide cured double-sided butyl 3 in x 100 ft
+    matchScore: 0.7, observedAt: "2026-10-18" }, // pass2: Mule-Hide cured double-sided butyl 3 in x 100 ft
 ];
 export interface AssemblyMaterialCost { assemblyId: string; assemblyName: string;
   unitOfMeasure: string; pricedComponents: number; totalComponents: number;
@@ -1052,3 +1110,13 @@ export const ASSEMBLY_MATERIAL_COSTS: readonly AssemblyMaterialCost[] = [
 /** Precomputed material-cost rollup for an assembly ID, or undefined. */
 export function assemblyMaterialCost(id: string): AssemblyMaterialCost | undefined {
   return ASSEMBLY_MATERIAL_COSTS.find((a) => a.assemblyId === id); }
+
+/**
+ * D1/D2 freshness for a material-cost rollup. Rollups mix source and
+ * pass-2 rows with no per-assembly component map in this snapshot, so
+ * they age conservatively from the oldest source date (2026-09-13):
+ * a rollup is never presented fresher than its oldest possible input.
+ */
+export function assemblyMaterialCostFreshness(now: Date = new Date()): PricedAssemblyFreshness {
+  return freshnessForObservedAt(PRICED_ASSEMBLY_SOURCE_OBSERVED_AT, now);
+}

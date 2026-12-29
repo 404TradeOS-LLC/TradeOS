@@ -19,7 +19,7 @@ const recordAssetUploadSchema = z.object({
 
 const stringField = z.string().trim();
 
-export const organizationSettingsSchema = z.object({
+const organizationSettingsFieldsSchema = z.object({
   companyName: stringField.min(1).max(160),
   timezone: stringField.min(1).max(120),
   currency: stringField.min(1).max(16),
@@ -89,10 +89,25 @@ export const organizationSettingsSchema = z.object({
   apiTokenPolicy: stringField.max(120),
 });
 
+/**
+ * Lane F: PATCH is a true partial update. Omitted keys are preserved
+ * server-side, so a save can no longer materialize defaults or clobber
+ * BrandProfile fields Brand Studio just set. A present companyName must
+ * still be non-empty; an absent one no longer blocks unrelated saves.
+ */
+export const organizationSettingsSchema = organizationSettingsFieldsSchema
+  .partial()
+  .refine((value) => Object.keys(value).length > 0, {
+    message: "At least one setting must be provided",
+  });
+
 export const settingsController = {
   async get(req: Request, res: Response) {
     const settings = await service.getSettings(requireOrgId(req), requireAuthContext(req));
-    res.json({ ...settings, writeContractVersion: 2 });
+    // v3 = true partial PATCH (changed keys only). v2 already shipped as
+    // complete-draft-minus-legacy-Athena; reusing it would break a web
+    // client talking to an independently rolled-back v2 API.
+    res.json({ ...settings, writeContractVersion: 3 });
   },
   async update(req: Request, res: Response) {
     const auth = requireOrgAdmin(req);

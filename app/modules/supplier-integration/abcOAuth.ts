@@ -38,7 +38,11 @@ export const ABC_OAUTH_CALLBACK_URL =
   "https://api.404tradeos.com/api/v1/supplier-integrations/abc/oauth/callback";
 
 /** Founder-facing landing page after the provider redirects back. */
-export const ABC_OAUTH_SETTINGS_RETURN_URL = "https://app.404tradeos.com/settings";
+/**
+ * Lane F: the ABC cluster lives in Costbook, so OAuth returns there.
+ * Name retained for import compatibility.
+ */
+export const ABC_OAUTH_SETTINGS_RETURN_URL = "https://app.404tradeos.com/costbook";
 
 export const ABC_OAUTH_SCOPES = "pricing.read offline_access account.read";
 

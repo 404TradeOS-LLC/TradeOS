@@ -2,7 +2,7 @@ jest.mock("../modules/supplier-integration/abcOAuth", () => ({
   ABC_OAUTH_BROWSER_COOKIE_NAME: "abc_oauth_browser",
   ABC_OAUTH_CALLBACK_URL:
     "https://api.404tradeos.com/api/v1/supplier-integrations/abc/oauth/callback",
-  ABC_OAUTH_SETTINGS_RETURN_URL: "https://app.404tradeos.com/settings",
+  ABC_OAUTH_SETTINGS_RETURN_URL: "https://app.404tradeos.com/costbook",
   abcOAuthCookieDomain: jest.fn(() => "404tradeos.com"),
   buildAuthorizeUrl: jest.fn(),
   buildBrowserBindingCookie: jest.fn(

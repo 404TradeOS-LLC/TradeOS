@@ -30,54 +30,6 @@ export const aiEstimateAssistController = {
     res.json({ clarification: await service.saveScopeClarification({ ...body, estimateId, orgId: requireOrgId(req) }) });
   },
 
-  async generate(req: Request, res: Response) {
-    requirePermissions(req, ["crm.read"]);
-    const schema = z.object({
-      scopeOfWork: z.string().trim().optional().default(""),
-    });
-    const body = schema.parse(req.body);
-    res.json(
-      await service.generateSuggestions({
-        estimateId: req.params.id,
-        orgId: requireOrgId(req),
-        scopeOfWork: body.scopeOfWork,
-      })
-    );
-  },
-
-  async apply(req: Request, res: Response) {
-    requirePermissions(req, ["crm.write"]);
-    const schema = z.object({
-      suggestions: z.array(
-        z.object({
-          id: z.string().min(1),
-          kind: z.enum(["assembly", "costItem", "scope"]),
-          title: z.string().min(1),
-          quantity: z.coerce.number().positive(),
-          status: z.enum(["pending", "accepted", "rejected"]),
-          description: z.string().optional(),
-          targetId: z.guid().optional(),
-          targetKind: z.enum(["assembly", "costItem"]).optional(),
-          // "scope-parse" marks an accepted scope line (no target): it
-          // applies as a $0 custom line instead of being skipped.
-          source: z.enum(["knowledge-runtime", "scope-parse"]).optional(),
-          // Unit for an accepted scope line; defaults to EA in the
-          // service. Ignored for targeted lines.
-          unit: z.string().trim().min(1).max(40).optional(),
-        })
-      ),
-    });
-
-    const body = schema.parse(req.body);
-    res.json(
-      await service.applySuggestions({
-        estimateId: req.params.id,
-        orgId: requireOrgId(req),
-        suggestions: body.suggestions,
-      })
-    );
-  },
-
   async getScopeInterpretation(req: Request, res: Response) {
     requirePermissions(req, ["billing.read"]);
     const estimateId = z.guid().parse(req.params.id);

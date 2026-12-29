@@ -72,8 +72,8 @@ export default async function DocumentReferencesPage({
       <PageHeader
         title="References"
         description="Approved reference documents — codes, ordinances, guides, and manufacturer references. Search the same shared index Athena cites; a passage shown here is the same revision Athena would cite."
-        backHref="/costbook"
-        backLabel="Costbook"
+        backHref="/costbook/evidence?view=sources"
+        backLabel="Pricing evidence"
       />
 
       {!token ? (

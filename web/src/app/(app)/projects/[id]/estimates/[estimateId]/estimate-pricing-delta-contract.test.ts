@@ -32,12 +32,9 @@ test("pricing mutations capture the pre-write total before the mutation runs", a
   // and the currentTotalMinor prop.
   assert.equal((builder.match(/onUpdated: \(reason\?: string, previousTotalMinor\?: number \| null\) => void/g) ?? []).length, 3);
   assert.match(builder, /onAdded: \(reason\?: string, previousTotalMinor\?: number \| null\) => void/);
-  assert.equal((builder.match(/currentTotalMinor=\{toMinorUnits\(runningTotals\.totalPrice\)\}/g) ?? []).length, 3);
+  assert.equal((builder.match(/currentTotalMinor=\{toMinorUnits\(runningTotals\.totalPrice\)\}/g) ?? []).length, 2);
 
-  // The Athena panel is a plain async add, not a mutation, so it captures
-  // the total before the POST instead of in onMutate.
-  assert.match(contextualAthena, /onAdded\?: \(reason\?: string, previousTotalMinor\?: number \| null\) => void/);
-  assert.match(contextualAthena, /currentTotalMinor\?: number \| null/);
-  assert.match(contextualAthena, /const previousTotalMinor = currentTotalMinor \?\? null;/);
-  assert.match(contextualAthena, /onAdded\?\.\("Athena suggestion added", previousTotalMinor\)/);
+  // Lane F: the Athena aside is a launcher into the structured review;
+  // it performs no pricing mutation, so it captures no total.
+  assert.doesNotMatch(contextualAthena, /onAdded|currentTotalMinor|clientFetch/);
 });

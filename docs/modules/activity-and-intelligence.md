@@ -1,4 +1,6 @@
 ---
+
+Lane F stack 3 (2026-12-27, draft): builder Athena aside launches the single structured Estimate Review; legacy ai-suggestions HTTP routes retired. No activity/intelligence behavior change.
 status: current
 owner: platform
 last_verified: 2026-09-14
@@ -136,3 +138,5 @@ As of 2026-12-27, the following draft PRs were `status:do-not-merge` — not mer
 ## Polymorphic write integrity (audit finding 17, 2026-12-27)
 
 Comment, Attachment, Notification, ActivityEvent, and TagAssignment reference their subject polymorphically (`entityType`/`entityId`), so no foreign key proves org ownership. Every write through the intelligence services first resolves the subject via `assertEntityOwnedByOrg` (`app/modules/intelligence/entityOwnership.ts`): direct-`orgId` entities, project-parented entities (invoice/contract/change order/task/document/photo/calendar event), global catalog rows (vendor/material with null org), settings, and the global `ai_knowledge` corpus each have an explicit resolution rule; anything else fails closed with 404. Parent-comment and activity-event links must belong to the same org (and entity, for parents). Attachment creates require a generated storage object under the org prefix with the matching Supabase object URL. Held draft PR #1707; see `docs/API_REFERENCE.md` for the HTTP contract.
+
+Athena Settings stale visibility (2026-12-27, draft stacked on #1620, `status:do-not-merge`): the read-only knowledge stats aggregate gains stale/unverified counts, next-recheck-deadline cohort, and per-authority breakdown for the Settings panel. No activity/intelligence behavior changes; aggregate-only, no passage content leaves the database through this path.
