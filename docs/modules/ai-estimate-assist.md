@@ -218,3 +218,5 @@ As of 2026-12-27, the following draft PRs were `status:do-not-merge` — not mer
 | Draft PR | Title |
 | --- | --- |
 | #1620 | feat(settings): live read-only Knowledge Engine counts panel |
+
+Athena Settings stale visibility (2026-12-27, draft stacked on #1620, `status:do-not-merge`): knowledge stats freshness classification reuses the citation-label semantics (`DOCUMENT_RECHECK_DAYS`, unverified preconditions) so Settings can never disagree with the label Athena cites. Stale is `Stale — last verified YYYY-MM-DD` per passage; unverified passages are counted separately and are not relabelled stale. No estimate-assist behavior, pricing, or claim labelling changes.

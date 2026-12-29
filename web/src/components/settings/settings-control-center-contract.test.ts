@@ -269,6 +269,20 @@ test("Knowledge Engine shows live read-only counts without sample runtime statis
   assert.match(panel, /Live counts are unavailable right now/);
   assert.match(panel, /Withdrawn and unapproved material is not visible/);
   assert.match(panel, /href="\/costbook\/references"/);
+  // Stale visibility: stale/unverified counts, the next recheck
+  // deadline, freshness notices, and the per-authority breakdown
+  // all render from the measured payload — no hardcoded cohort
+  // counts or dates in the UI, and the D2 reference-data label is
+  // never used for the stale state.
+  assert.match(panel, /label: "Stale passages"/);
+  assert.match(panel, /label: "Unverified passages"/);
+  assert.match(panel, /label: "Next recheck deadline"/);
+  assert.match(panel, /knowledgeFreshnessNotices\(stats\)/);
+  assert.match(panel, /Freshness by authority kind/);
+  assert.doesNotMatch(panel, /confirm before quoting/);
+  assert.doesNotMatch(statsClient, /confirm before quoting/);
+  assert.doesNotMatch(panel, /2027-01-02|2026-12-03/);
+  assert.match(statsClient, /Stale — last verified/);
 });
 
 test("workspace administrators can reach existing Athena diagnostics and usage from Settings", async () => {

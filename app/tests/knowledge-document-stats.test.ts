@@ -12,7 +12,22 @@ import {
   shapeKnowledgeDocumentStats,
 } from "../modules/knowledge-runtime/documentStats";
 
-const GENERATED_AT = new Date("2026-12-25T20:00:00.000Z");
+const GENERATED_AT = new Date("2026-12-27T20:00:00.000Z");
+
+// Synthetic freshness defaults: nothing stale/unverified, no deadline.
+const EMPTY_FRESHNESS = {
+  stale_passages: 0n,
+  stale_documents: 0n,
+  oldest_stale_source_checked_at: null,
+  newest_stale_source_checked_at: null,
+  unverified_passages: 0n,
+  unverified_documents: 0n,
+  next_recheck_deadline_at: null,
+  passages_due_at_next_deadline: 0n,
+  documents_due_at_next_deadline: 0n,
+  next_deadline_source_checked_earliest_at: null,
+  next_deadline_source_checked_latest_at: null,
+};
 
 describe("shapeKnowledgeDocumentStats", () => {
   it("shapes live aggregate rows (bigint counts from Postgres) into the panel payload", () => {
@@ -25,10 +40,44 @@ describe("shapeKnowledgeDocumentStats", () => {
         publisher_sources: 9n,
         last_ingested_at: new Date("2026-12-24T18:30:00.000Z"),
         last_source_checked_at: "2026-12-20T00:00:00.000Z",
+        ...EMPTY_FRESHNESS,
+        // Synthetic stale cohort + a regulation cohort checked
+        // 2026-12-03 whose 30-day deadline is 2027-01-02T00:00Z.
+        stale_passages: 12n,
+        stale_documents: 4n,
+        oldest_stale_source_checked_at: "2026-11-01T00:00:00.000Z",
+        newest_stale_source_checked_at: new Date("2026-11-20T00:00:00.000Z"),
+        unverified_passages: 2n,
+        unverified_documents: 2n,
+        next_recheck_deadline_at: "2027-01-02T00:00:00.000Z",
+        passages_due_at_next_deadline: 34n,
+        documents_due_at_next_deadline: 34n,
+        next_deadline_source_checked_earliest_at: "2026-12-03T00:00:00.000Z",
+        next_deadline_source_checked_latest_at: "2026-12-03T00:00:00.000Z",
       },
       [
         { collection_key: "indiana-codes", current_passages: 885n, documents: 120n },
         { collection_key: "doe", current_passages: 8080n, documents: 940n },
+      ],
+      [
+        {
+          authority_kind: "agency-guidance",
+          current_passages: 1000n,
+          documents: 100n,
+          stale_passages: 0n,
+          stale_documents: 0n,
+          unverified_passages: 2n,
+          next_recheck_deadline_at: "2027-06-01T00:00:00.000Z",
+        },
+        {
+          authority_kind: "regulation",
+          current_passages: 8222n,
+          documents: 1007n,
+          stale_passages: 12n,
+          stale_documents: 4n,
+          unverified_passages: 0n,
+          next_recheck_deadline_at: "2027-01-02T00:00:00.000Z",
+        },
       ],
       GENERATED_AT
     );
@@ -50,6 +99,32 @@ describe("shapeKnowledgeDocumentStats", () => {
       withdrawnAndUnapprovedVisible: false,
     });
     expect(stats.generatedAt).toBe(GENERATED_AT.toISOString());
+    // Freshness: stale and unverified stay separate counts, the
+    // next deadline carries its flipping cohort, and the authority
+    // breakdown is largest-first with the shared recheck windows.
+    expect(stats.freshness.stalePassages).toBe(12);
+    expect(stats.freshness.staleDocuments).toBe(4);
+    expect(stats.freshness.oldestStaleSourceCheckedAt).toBe("2026-11-01T00:00:00.000Z");
+    expect(stats.freshness.newestStaleSourceCheckedAt).toBe("2026-11-20T00:00:00.000Z");
+    expect(stats.freshness.unverifiedPassages).toBe(2);
+    expect(stats.freshness.nextRecheckDeadlineAt).toBe("2027-01-02T00:00:00.000Z");
+    expect(stats.freshness.passagesDueAtNextDeadline).toBe(34);
+    expect(stats.freshness.nextDeadlineSourceCheckedEarliestAt).toBe(
+      "2026-12-03T00:00:00.000Z"
+    );
+    expect(stats.freshness.byAuthority.map((row) => row.authorityKind)).toEqual([
+      "regulation",
+      "agency-guidance",
+    ]);
+    expect(stats.freshness.byAuthority[0]).toMatchObject({
+      recheckWindowDays: 30,
+      stalePassages: 12,
+      nextRecheckDeadlineAt: "2027-01-02T00:00:00.000Z",
+    });
+    expect(stats.freshness.byAuthority[1]).toMatchObject({
+      recheckWindowDays: 180,
+      unverifiedPassages: 2,
+    });
   });
 
   it("reports measured zeros for an empty corpus, with null timestamps", () => {
@@ -62,7 +137,9 @@ describe("shapeKnowledgeDocumentStats", () => {
         publisher_sources: 0n,
         last_ingested_at: null,
         last_source_checked_at: null,
+        ...EMPTY_FRESHNESS,
       },
+      [],
       [],
       GENERATED_AT
     );
@@ -72,6 +149,9 @@ describe("shapeKnowledgeDocumentStats", () => {
     expect(stats.collectionsTruncated).toBe(false);
     expect(stats.lastIngestedAt).toBeNull();
     expect(stats.lastSourceCheckedAt).toBeNull();
+    expect(stats.freshness.stalePassages).toBe(0);
+    expect(stats.freshness.nextRecheckDeadlineAt).toBeNull();
+    expect(stats.freshness.byAuthority).toEqual([]);
   });
 
   it("caps the collection list and flags truncation against the exact total", () => {
@@ -89,8 +169,10 @@ describe("shapeKnowledgeDocumentStats", () => {
         publisher_sources: 3n,
         last_ingested_at: null,
         last_source_checked_at: null,
+        ...EMPTY_FRESHNESS,
       },
       rows,
+      [],
       GENERATED_AT
     );
 
@@ -110,11 +192,65 @@ describe("shapeKnowledgeDocumentStats", () => {
           publisher_sources: 0n,
           last_ingested_at: null,
           last_source_checked_at: null,
+          ...EMPTY_FRESHNESS,
         },
+        [],
         [],
         GENERATED_AT
       )
     ).toThrow(/invalid current_passages count/);
+  });
+
+  it("throws on an unknown authority kind instead of inventing a recheck window", () => {
+    expect(() =>
+      shapeKnowledgeDocumentStats(
+        {
+          current_passages: 1n,
+          superseded_passages: 0n,
+          current_documents: 1n,
+          collections: 1n,
+          publisher_sources: 1n,
+          last_ingested_at: null,
+          last_source_checked_at: null,
+          ...EMPTY_FRESHNESS,
+          unverified_passages: 1n,
+          unverified_documents: 1n,
+        },
+        [],
+        [
+          {
+            authority_kind: "synthetic-unknown-kind",
+            current_passages: 1n,
+            documents: 1n,
+            stale_passages: 0n,
+            stale_documents: 0n,
+            unverified_passages: 1n,
+            next_recheck_deadline_at: null,
+          },
+        ],
+        GENERATED_AT
+      )
+    ).toThrow(/unknown authority_kind/);
+  });
+
+  it("classifies freshness in SQL with the citation-label semantics", () => {
+    // The aggregate must not drift from freshnessForPassage: windows
+    // come from DOCUMENT_RECHECK_DAYS, unverified preconditions
+    // (missing/future check, code-like kind without effective start)
+    // exclude a passage from stale, and stale is strictly past the
+    // window. Pinned at the source level; the live query itself is
+    // exercised by CI integration coverage, not this unit test.
+    const source = readFileSync(
+      join(__dirname, "../modules/knowledge-runtime/documentStats.ts"),
+      "utf8"
+    );
+    expect(source).toContain("DOCUMENT_RECHECK_DAYS");
+    expect(source).toContain("DOCUMENT_MATERIAL_EFFECTIVE_START_KINDS");
+    expect(source).toMatch(/source_checked_at > \$\{now\}::timestamptz/);
+    expect(source).toMatch(
+      /\$\{now\}::timestamptz - source_checked_at > recheck_window_days \* interval '1 day'/
+    );
+    expect(source).toContain("Stale — last verified YYYY-MM-DD");
   });
 
   it("registers /documents/stats before /documents/:passageId", () => {
