@@ -139,9 +139,15 @@ test('Athena discards previous-identity notes before another actor can review th
   await page.getByRole('button', { name: 'Send', exact: true }).click();
   await page.getByRole('button', { name: 'Add to estimate notes' }).click();
   await expect(handoff.getByRole('textbox', { name: 'Estimate note 1' })).toHaveValue('Only synthetic actor B can transfer this scope');
-  await handoff.getByRole('button', { name: /Review as estimate/ }).click();
-  const saved = await page.evaluate(() => sessionStorage.getItem('tradeos:athena-estimate-draft:v1'));
-  assertAthenaTransfer(saved, JSON.stringify(['user-b', 'org-a']), 'Only synthetic actor B can transfer this scope');
+  // Two-step handoff: Review notes stores the identity-bound review
+  // payload and navigates to the standalone review screen; the estimate
+  // draft is only minted there by Review as estimate, so none exists yet.
+  await handoff.getByRole('button', { name: /Review notes/ }).click();
+  const saved = await page.evaluate(() => sessionStorage.getItem('tradeos:athena-review-notes:v1'));
+  assertAthenaReviewTransfer(saved, JSON.stringify(['user-b', 'org-a']), 'Only synthetic actor B can transfer this scope');
+  expect(await page.evaluate(() => sessionStorage.getItem('tradeos:athena-estimate-draft:v1'))).toBeNull();
+  expect(await page.evaluate(() => (window as typeof window & { __testNavigation?: string }).__testNavigation))
+    .toBe('/athena/review-notes');
 
   // Changing organizations under the same account is a separate identity
   // boundary. The old draft remains bound to org A and must not be accepted.
@@ -157,13 +163,14 @@ test('Athena discards previous-identity notes before another actor can review th
       .__testSwapAthenaIdentity?.(null);
   });
   await expect(handoff).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /Review notes/ })).toHaveCount(0);
   await expect(page.getByRole('button', { name: /Review as estimate/ })).toHaveCount(0);
 });
 
-function assertAthenaTransfer(raw: string | null, identity: string, scope: string): void {
+function assertAthenaReviewTransfer(raw: string | null, identity: string, note: string): void {
   expect(raw).not.toBeNull();
   const saved: unknown = JSON.parse(raw!);
-  expect(saved).toMatchObject({ identity, scope, version: 1 });
+  expect(saved).toMatchObject({ identity, notes: [note], version: 1 });
 }
 
 
