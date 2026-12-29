@@ -1,6 +1,8 @@
 import { Badge } from "@/components/ui/badge";
 import type { CostDataProvenanceStatus } from "@/lib/costbook-api";
 import {
+  CATALOG_STALE_PRICE_LABEL,
+  catalogPriceAge,
   formatDate,
   freshnessLabel,
   provenanceExplanation,
@@ -34,12 +36,16 @@ export type PricingProvenanceProps =
  * Shared presentation boundary for pricing source evidence.
  *
  * Catalog Materials only have supplier + lastPriceUpdate, so this component
- * never upgrades those facts into a confidence/freshness verdict. Research
+ * never upgrades those facts into a confidence/freshness verdict. It does
+ * downgrade: a price past the AIE-003 D1 90-day material window (or with no
+ * usable update date) carries the D2 stale label, so an aged stored price
+ * never reads as current under a "Current price" heading. Research
  * candidates carry a stronger evidence contract and may display their stored
  * provenance status, region, confidence, and source trail.
  */
 export function PricingProvenance(props: PricingProvenanceProps) {
   if (props.mode === "catalog") {
+    const priceAge = catalogPriceAge(props.lastPriceUpdate);
     return (
       <div className="grid gap-1.5" data-pricing-provenance="catalog">
         <div className="flex flex-wrap items-center gap-2">
@@ -53,6 +59,15 @@ export function PricingProvenance(props: PricingProvenanceProps) {
             ? `Price update recorded ${formatDate(props.lastPriceUpdate)}`
             : "No price-update date recorded"}
         </p>
+        {priceAge.state === "stale" ? (
+          <p className="text-xs font-medium text-warning" role="status">
+            {CATALOG_STALE_PRICE_LABEL} ({priceAge.ageDays} days since update)
+          </p>
+        ) : priceAge.state === "unknown" ? (
+          <p className="text-xs font-medium text-warning" role="status">
+            {CATALOG_STALE_PRICE_LABEL} (no usable price-update date)
+          </p>
+        ) : null}
         {!props.compact ? (
           <p className="text-xs text-muted-foreground">
             Supplier and update date are catalog facts, not a confidence score or a claim that the price is current local market pricing.
