@@ -103,7 +103,7 @@ Billy chose stay local / max parallel (bundle not re-pitched).
 1. Signed-in re-audit of hello@ (also owed: Settings #1607/#1608 deploy
    verification): confirm exactly 5 demo customers / 7 demo projects,
    markers intact, no demo record edited into a real one.
-2. Read-only export snapshot JSON (customers + projects + child counts)
+2. Read-only export snapshot JSON (customers + projects + full child records for every cascaded child, with childCounts matching the archived arrays — counts alone are not a restore artifact; planner refuses counts-only snapshots)
    → archive as the restore artifact; run planner dry-run; review log.
 3. If plan `ok` and counts match 5/7: delete projects then customers
    (reviewed execution step, separate from this dry-run tool), logging

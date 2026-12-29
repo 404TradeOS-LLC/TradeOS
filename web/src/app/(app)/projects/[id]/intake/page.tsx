@@ -10,8 +10,8 @@ import { getProject } from "@/lib/api";
 import { getCachedOrganizationSettings } from "@/lib/cached-org-reads";
 import { formatDateTime, formatScheduleInZone } from "@/lib/document-workflow";
 import { getSessionToken } from "@/lib/session";
-import { canCaptureSiteVisit, firstSiteVisitSearchParam, resolveSiteVisitJob } from "@/lib/site-visit-continuity";
-import { latestCapturedSiteVisit, nextScheduledSiteVisit } from "@/lib/site-visit-scheduling";
+import { canCaptureSiteVisit, firstSiteVisitSearchParam, resolveSelectedSiteVisit, resolveSiteVisitJob } from "@/lib/site-visit-continuity";
+import { isCapturedSiteVisit, latestCapturedSiteVisit, nextScheduledSiteVisit } from "@/lib/site-visit-scheduling";
 import { buildLeadQualificationModel } from "@/lib/lead-qualification";
 
 /**
@@ -29,7 +29,7 @@ export default async function ProjectIntakePage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ job?: string | string[]; cleanupFailed?: string; edit?: string }>;
+  searchParams: Promise<{ job?: string | string[]; visit?: string | string[]; cleanupFailed?: string; edit?: string }>;
 }) {
   const [{ id }, query] = await Promise.all([params, searchParams]);
   const token = await getSessionToken();
@@ -47,9 +47,8 @@ export default async function ProjectIntakePage({
   const latestVisit = linkedJob
     ? latestCapturedSiteVisit(project.siteVisits, linkedJob.id)
     : latestProjectVisit;
-  const scheduledVisit = nextScheduledSiteVisit(
-    linkedJob ? project.siteVisits.filter((visit) => visit.jobId === linkedJob.id) : project.siteVisits
-  );
+  const scheduledCandidates = linkedJob ? project.siteVisits.filter((visit) => visit.jobId === linkedJob.id) : project.siteVisits;
+  const scheduledVisit = resolveSelectedSiteVisit(scheduledCandidates.filter((v) => v.scheduledAt && !isCapturedSiteVisit(v)), query.visit) ?? nextScheduledSiteVisit(scheduledCandidates);
   // Edit the latest captured visit in place (?edit=latest from the strip).
   // A pending scheduled visit takes precedence: capturing it is the next move.
   const editingVisit = canCapture && query.edit === "latest" && !scheduledVisit ? latestVisit : null;

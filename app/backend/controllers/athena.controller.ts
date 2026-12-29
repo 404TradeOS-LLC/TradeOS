@@ -287,7 +287,7 @@ export const athenaController = {
             await runInDatabaseTransaction(basePrisma, () =>
               persistChatTurns(conversationStore, { orgId, userId: auth.userId }, preparedConversation.conversationId, {
                 userText: body.message,
-                athenaText: result.summary,
+                athenaText: result.message ?? result.summary,
                 channel: body.dictation ? "voice" : photo ? "photo" : "text",
                 attachment: storedPhotoAttachment,
                 dictation: dictationProvenance,
