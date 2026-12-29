@@ -599,3 +599,5 @@ As of 2026-12-27, the following draft PRs were `status:do-not-merge` — not mer
 | #1660 | feat(abc): fail-closed production environment gate, sandbox default (#719) |
 
 Note (2026-12-29, integration C-M4): #1631 enable stack merged dark via integration batch; flags OFF, leads dark, staging proof post-merge, production click remains Billy's. Nothing enabled or sent.
+
+Note (2026-12-29, Tier 2 batch C, held draft): ABC delta import reconciles provider totals before success — totals exceeding the 1000-item page contract (e.g. 1001 items / 1 page) and cumulative itemsSeen != totalItems end partial with the watermark untouched (write and dry-run); a fresh delta re-fetches the window. Sandbox/dark posture unchanged, nothing dispatched.

@@ -360,3 +360,5 @@ As of 2026-12-27, the following draft PRs were `status:do-not-merge` — not mer
 | Draft PR | Title |
 | --- | --- |
 | #1638 | feat(518): catalog price-freshness surfacing + estimate-line recipe snapshots |
+
+Note (2026-12-29, Tier 2 batch C, held draft): assembly-backed estimate lines lock the assembly tree (assembly FOR UPDATE, components FOR SHARE, children recursively) before pricing, so the recipe snapshot and unit cost are captured from the same state and a concurrent recipe upgrade cannot interleave between them.

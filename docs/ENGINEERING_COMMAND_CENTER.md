@@ -849,3 +849,5 @@ Audit finding 17 — data integrity + schema drift (2026-12-27, held draft PR #1
 Note (2026-12-28, governance split from Train C batch 5): sprint status reconciliation from #1655 lands governance-only — S094 sole READY (evidence re-run gated on serving return), S102/S103 corrected PLANNED→IN_REVIEW (implementation merged, evidence owed, no promotion ahead of S094), S101 stays PLANNED. See `docs/SPRINT_BACKLOG.md`.
 
 Note (2026-12-29, integration C-M4): #1631 enable stack merged dark via integration batch; flags OFF, leads dark, staging proof post-merge, production click remains Billy's. Nothing enabled or sent.
+
+Note (2026-12-29, Tier 2 batch C, held draft): #1731/#1732 late-bot P2 fixes (backup restore listing root, ABC delta total reconciliation, conflict-safe note dedupe, outbox flush retry timer, recipe provenance locking) are prepared as a held draft; no merge, dispatch, enablement, or send.

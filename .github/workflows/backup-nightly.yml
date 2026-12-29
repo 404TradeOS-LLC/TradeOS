@@ -489,7 +489,13 @@ jobs:
           # publishes last. An interrupted upload's incomplete newest
           # prefix is skipped for the newest complete backup; no
           # complete prefix is a FAIL, never a drill on partial data.
-          prefix="$(rclone lsf "r2:$BACKUP_R2_BUCKET/$TARGET/" --recursive --files-only \
+          # List from the bucket root, not inside $TARGET/: rclone lsf
+          # paths are relative to the listed root, and the selector
+          # requires the "<target>/..." prefix — listing inside the
+          # target strips it and every entry is rejected. The selector
+          # filters to $TARGET, so the other target's prefixes in the
+          # root listing are ignored.
+          prefix="$(rclone lsf "r2:$BACKUP_R2_BUCKET/" --recursive --files-only \
             | node scripts/backup-nightly-verify.mjs select-restore-prefix --target "$TARGET")"
           echo "Drill source prefix (complete, marker present): $prefix"
           rclone copy "r2:$BACKUP_R2_BUCKET/$prefix" "$work"
@@ -651,7 +657,13 @@ jobs:
           # publishes last. An interrupted upload's incomplete newest
           # prefix is skipped for the newest complete backup; no
           # complete prefix is a FAIL, never a drill on partial data.
-          prefix="$(rclone lsf "r2:$BACKUP_R2_BUCKET/$TARGET/" --recursive --files-only \
+          # List from the bucket root, not inside $TARGET/: rclone lsf
+          # paths are relative to the listed root, and the selector
+          # requires the "<target>/..." prefix — listing inside the
+          # target strips it and every entry is rejected. The selector
+          # filters to $TARGET, so the other target's prefixes in the
+          # root listing are ignored.
+          prefix="$(rclone lsf "r2:$BACKUP_R2_BUCKET/" --recursive --files-only \
             | node scripts/backup-nightly-verify.mjs select-restore-prefix --target "$TARGET")"
           echo "Drill source prefix (complete, marker present): $prefix"
           rclone copy "r2:$BACKUP_R2_BUCKET/$prefix" "$work"
