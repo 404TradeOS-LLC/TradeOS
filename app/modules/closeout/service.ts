@@ -694,6 +694,10 @@ export class CloseoutService {
     await prisma.warrantyRecord.delete({ where: { id } });
     await this.recordEvent({
       orgId,
+      // Ownership was proved by the org-scoped findFirst above; the
+      // warranty row is now deleted (#1728). When orgId is absent
+      // recordEvent no-ops, as before.
+      ownershipPrevalidated: true,
       entityType: "warranty_record",
       entityId: id,
       eventType: "warranty_record.deleted",
@@ -868,6 +872,7 @@ export class CloseoutService {
    */
   private async recordEvent(input: {
     orgId?: string;
+    ownershipPrevalidated?: boolean;
     entityType: IntelligenceEntityType;
     entityId: string;
     eventType: string;
@@ -878,6 +883,7 @@ export class CloseoutService {
     if (!input.orgId) return;
     await this.activityService.record({
       orgId: input.orgId,
+      ownershipPrevalidated: input.ownershipPrevalidated,
       entityType: input.entityType,
       entityId: input.entityId,
       eventType: input.eventType,

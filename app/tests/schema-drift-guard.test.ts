@@ -96,3 +96,42 @@ describe("schema drift guard (audit finding 17)", () => {
     );
   });
 });
+
+describe("schema drift guard multi-action ALTER TABLE (#1728)", () => {
+  it("parses comma-separated column drops in one statement", () => {
+    const drops = parseDiffDrops(
+      'ALTER TABLE "customers" DROP COLUMN "email", DROP COLUMN "phone";'
+    );
+    expect([...drops.columns].sort()).toEqual(["customers.email", "customers.phone"]);
+  });
+
+  it("parses drops combined with other alterations, ignoring FK churn", () => {
+    const drops = parseDiffDrops(
+      [
+        'ALTER TABLE "customers" ADD COLUMN "nickname" text, DROP COLUMN "email", DROP CONSTRAINT "customers_org_id_fkey";',
+        'ALTER TABLE "invoices" DROP COLUMN IF EXISTS "legacy_total", ALTER COLUMN "amount" TYPE numeric(12,2);',
+        'ALTER TABLE ONLY "public"."jobs" DROP COLUMN "old_status";',
+      ].join("\n")
+    );
+    expect([...drops.columns].sort()).toEqual([
+      "customers.email",
+      "invoices.legacy_total",
+      "jobs.old_status",
+    ]);
+  });
+
+  it("checkDiff fails when a multi-action statement adds a destructive drop", () => {
+    const baselinedSql = [
+      ...baseline.knownDiffDrops.tables.map((t) => `DROP TABLE "${t}";`),
+      ...baseline.knownDiffDrops.indexes.map((i) => `DROP INDEX "${i}";`),
+      ...baseline.knownDiffDrops.columns.map((c) => {
+        const [table, column] = c.split(".");
+        return `ALTER TABLE "${table}" DROP COLUMN "${column}";`;
+      }),
+      'ALTER TABLE "customers" DROP COLUMN "email", DROP COLUMN "phone";',
+    ].join("\n");
+    const problems = checkDiff({ diffSql: baselinedSql, baseline });
+    expect(problems).toContain("diff DROP COLUMN: new drift not in baseline: customers.email");
+    expect(problems).toContain("diff DROP COLUMN: new drift not in baseline: customers.phone");
+  });
+});

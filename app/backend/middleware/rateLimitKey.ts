@@ -19,7 +19,9 @@ import { extractBearerToken } from "../auth/bearer";
  *   - body token / refreshToken / challengeToken       -> per-token
  *   - Authorization header (bootstrap/logout/select-org/TOTP/staff
  *     portal issue+revoke)                             -> per-credential
- *   - Cookie header (portal pay session)               -> per-session
+ *   - portal session header (portal pay)               -> per-session
+ * Portal keying is route-aware: only the credential the matched route
+ * consumes counts (see customerPortalRateLimitKey).
  * Only a SHA-256 hash of the presented value enters the store; the raw
  * email/token/credential never does, and no regex parses it.
  *
@@ -71,21 +73,45 @@ export function authRateLimitKey(req: Request): string {
   return ipFallbackKey(req);
 }
 
-/** Per-token/per-credential/per-session key for customer-portal routes. */
+/**
+ * Route-relative path for the portal router, whether the limiter runs
+ * inside the mounted router (req.path is already relative) or a caller
+ * presents the full mounted URL. Query strings never participate.
+ */
+function portalRoutePath(req: Request): string {
+  const raw =
+    (typeof req.path === "string" && req.path) ||
+    (typeof req.originalUrl === "string" ? req.originalUrl.split("?")[0] : "");
+  const mount = "/api/v1/customer-portal";
+  return raw === mount ? "/" : raw.startsWith(`${mount}/`) ? raw.slice(mount.length) : raw;
+}
+
+/**
+ * Per-token/per-credential/per-session key for customer-portal routes,
+ * selected by the credential each route actually consumes (#1727):
+ *   - POST /redeem                  -> body token (magic-link value)
+ *   - POST /access-tokens[/:id/revoke] -> staff Authorization bearer
+ *   - POST /invoices/:id/pay        -> x-tradeos-portal-session header
+ * Headers/body fields a route never validates must not mint a fresh
+ * identity bucket: previously an arbitrary rotating
+ * x-tradeos-portal-session header took precedence on redeem and the
+ * staff routes, bypassing the 20-attempt identity budget. Unknown
+ * routes fail closed to the IP key rather than trusting any presented
+ * credential. Cookie/customerId are consumed by no limited route and
+ * are never key material.
+ */
 export function customerPortalRateLimitKey(req: Request): string {
-  // The portal session header is the credential requireCustomerPortalSession
-  // actually authenticates (e.g. /invoices/:id/pay) — it must win over
-  // unrelated Authorization/Cookie headers a caller can rotate freely.
-  const portalSession = req.header("x-tradeos-portal-session");
-  if (portalSession) return hashKey("sess", portalSession);
-  const token = bodyString(req, "token", 128);
-  if (token) return hashKey("tok", token);
-  const bearer = extractBearerToken(req.header("authorization"));
-  if (bearer) return hashKey("cred", bearer);
-  const cookie = req.header("cookie");
-  if (cookie) return hashKey("sess", cookie);
-  const customerId = bodyString(req, "customerId", 64);
-  if (customerId) return hashKey("cust", customerId);
+  const path = portalRoutePath(req);
+  if (path === "/redeem") {
+    const token = bodyString(req, "token", 128);
+    if (token) return hashKey("tok", token);
+  } else if (path === "/access-tokens" || /^\/access-tokens\/[^/]+\/revoke$/.test(path)) {
+    const bearer = extractBearerToken(req.header("authorization"));
+    if (bearer) return hashKey("cred", bearer);
+  } else if (/^\/invoices\/[^/]+\/pay$/.test(path)) {
+    const portalSession = req.header("x-tradeos-portal-session")?.trim();
+    if (portalSession) return hashKey("sess", portalSession);
+  }
   return ipFallbackKey(req);
 }
 

@@ -20,12 +20,19 @@ import type { TodayAttentionItem } from "./today-model.ts";
 export const NEEDS_YOU_D2_LABEL =
   "unverified — reference data, confirm before quoting";
 
-/** Attention sources that describe field execution problems. */
+/**
+ * Attention sources that describe field execution problems. These are the
+ * labels `loadTodayData` (today-data.ts) actually emits on attention items
+ * — "Jobs" (overdue jobs only), "Tasks" / "Job tasks" (blocked/overdue
+ * tasks), and "Schedule" (scheduling conflicts) — not the loader's
+ * internal source-queue ids. The lowercase queue ids are kept as legacy
+ * aliases so older fixtures/callers still resolve.
+ */
 export const FIELD_ISSUE_SOURCES = [
-  "jobs-overdue",
-  "conflicts",
-  "schedule",
-  "tasks",
+  "Jobs",
+  "Schedule",
+  "Tasks",
+  "Job tasks",
 ] as const;
 
 export type FieldIssueKind =
@@ -35,11 +42,31 @@ export type FieldIssueKind =
   | "task";
 
 const KIND_BY_SOURCE: Record<string, FieldIssueKind> = {
+  Jobs: "overdue-job",
+  Tasks: "task",
+  "Job tasks": "task",
+  // Legacy queue-id aliases (pre-loader-label fixtures).
   "jobs-overdue": "overdue-job",
   conflicts: "scheduling-conflict",
   schedule: "schedule",
   tasks: "task",
 };
+
+/**
+ * "Schedule" needs item-level disambiguation: the loader emits it only
+ * for scheduling conflicts today (id `conflict-…`, title "… · scheduling
+ * conflict"), but a generic schedule item must not be mislabelled a
+ * conflict if the loader grows one.
+ */
+function kindForItem(item: TodayAttentionItem): FieldIssueKind | undefined {
+  if (item.source === "Schedule") {
+    return item.id.startsWith("conflict-") ||
+      item.title.toLowerCase().includes("scheduling conflict")
+      ? "scheduling-conflict"
+      : "schedule";
+  }
+  return KIND_BY_SOURCE[item.source];
+}
 
 const KIND_RANK: Record<FieldIssueKind, number> = {
   "scheduling-conflict": 0,
@@ -82,7 +109,7 @@ export function buildNeedsYouFieldIssues(
   const seen = new Set<string>();
   const issues: NeedsYouFieldIssue[] = [];
   for (const item of attention) {
-    const kind = KIND_BY_SOURCE[item.source];
+    const kind = kindForItem(item);
     if (!kind || seen.has(item.id)) continue;
     seen.add(item.id);
     issues.push({

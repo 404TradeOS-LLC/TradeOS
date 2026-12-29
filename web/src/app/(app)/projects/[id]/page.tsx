@@ -332,6 +332,7 @@ export default async function ProjectDetailPage({
           tasks={project.tasks}
           jobs={project.jobs}
           currentRole={settings.currentRole}
+          currentUserId={settings.currentUserId}
           timeZone={settings.settings.timezone || "America/Indiana/Indianapolis"}
           taskMembers={assignees.members}
           canAssignTaskIdentity={assignees.canAssign}

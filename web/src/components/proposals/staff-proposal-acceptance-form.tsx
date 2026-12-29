@@ -1,6 +1,7 @@
 "use client";
 
-import { useActionState, useId, useState } from "react";
+import { useId, useState } from "react";
+import { useProposalRevision, useReconcilingProposalAction } from "@/components/proposals/proposal-revision";
 import { acceptProposalAction } from "@/app/actions/proposals";
 import { SignaturePad } from "@/components/contracts/signature-pad";
 import { Button } from "@/components/ui/button";
@@ -36,7 +37,8 @@ export function StaffProposalAcceptanceForm({
   proposalId: string;
   submitLabel?: string;
 }) {
-  const [acceptState, acceptAction, acceptPending] = useActionState(acceptProposalAction, undefined);
+  const { revision } = useProposalRevision();
+  const [acceptState, acceptAction, acceptPending] = useReconcilingProposalAction(acceptProposalAction);
   const [signerName, setSignerName] = useState("");
   const [hasSignature, setHasSignature] = useState(false);
   const [confirmed, setConfirmed] = useState(false);
@@ -47,6 +49,7 @@ export function StaffProposalAcceptanceForm({
     <form action={acceptAction} className="space-y-3 rounded-lg border border-border/70 bg-muted/20 p-4">
       <input type="hidden" name="proposalId" value={proposalId} />
       <input type="hidden" name="projectId" value={projectId} />
+      {revision ? <input type="hidden" name="expectedUpdatedAt" value={revision} /> : null}
       <div>
         <p className="font-medium">Record customer acceptance</p>
         <p className="mt-1 text-xs text-muted-foreground">

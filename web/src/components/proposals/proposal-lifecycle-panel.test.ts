@@ -22,7 +22,7 @@ test("draft proposals expose a separate confirmed offline acceptance form", () =
 test("offline approval posts to its dedicated endpoint, not the send or portal acceptance endpoint", () => {
   assert.match(actions, /export async function acceptOfflineProposalAction/);
   assert.match(actions, /\/accept-offline/);
-  assert.match(actions, /JSON.stringify\(\{ channel, note, confirmed \}\)/);
+  assert.match(actions, /JSON.stringify\(\{ channel, note, confirmed, expectedUpdatedAt: lifecycleRevision\(formData\) \}\)/);
   assert.match(actions, /if \(!confirmed \|\|/);
 });
 
@@ -68,4 +68,23 @@ test("sent/viewed proposals record acceptance with signer name and drawn signatu
   assert.match(panel, /<StaffProposalAcceptanceForm projectId=\{projectId\} proposalId=\{proposal\.id\} \/>/);
   assert.doesNotMatch(panel, /Mark accepted/);
   assert.doesNotMatch(panel, /acceptProposalAction/);
+});
+
+test("lifecycle actions present the pinned revision and reconcile the result (#1728)", () => {
+  // Panel + staff acceptance form render inside the shared provider and
+  // run through the reconciling wrapper, so send/resend/decline/accept
+  // advance the editor token instead of leaving it stale for a 409.
+  for (const action of ["sendProposalAction", "resendProposalAction", "acceptOfflineProposalAction", "rejectProposalAction"]) {
+    assert.match(panel, new RegExp(`useReconcilingProposalAction\\(${action}\\)`));
+  }
+  assert.match(panel, /const \{ revision \} = useProposalRevision\(\);/);
+  assert.match(panel, /name="expectedUpdatedAt" value=\{expectedUpdatedAt\}/);
+  assert.match(actions, /function reconcileLifecycle\(/);
+  assert.match(actions, /return \{ proposalUpdatedAt: updated\.updatedAt \};/);
+  // The provider wraps the lifecycle panel (before it in the page), not
+  // only the editor column.
+  assert.ok(
+    page.indexOf("<ProposalRevisionProvider") < page.indexOf("<ProposalLifecyclePanel"),
+    "provider must wrap the lifecycle panel",
+  );
 });

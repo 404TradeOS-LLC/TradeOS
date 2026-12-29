@@ -124,3 +124,12 @@ test("promotion revalidates the catalog and price-history surfaces it affects", 
   assert.match(source, /revalidatePath\("\/costbook\/cost-items"\)/);
   assert.match(source, /revalidatePath\("\/costbook\/price-history"\)/);
 });
+
+test("deep-linked candidate is fetched by ID and never falls back to the first row (#1736)", () => {
+  const page = readSource("page.tsx");
+  assert.match(page, /getCostbookCandidate\(token, query\.candidateId\)/);
+  assert.match(page, /selectResearchCandidate\(page\.items, query\.candidateId, fetchedById\)/);
+  assert.doesNotMatch(page, /page\.items\.find\(\(candidate\) => candidate\.id === query\.candidateId\) \?\? page\.items\[0\]/);
+  assert.match(page, /requestedCandidateMissing/);
+  assert.match(page, /That research candidate could not be loaded/);
+});

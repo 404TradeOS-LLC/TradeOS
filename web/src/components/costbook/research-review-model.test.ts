@@ -14,6 +14,7 @@ import {
   provenanceLabel,
   reviewStatusBadgeToken,
   reviewStatusLabel,
+  selectResearchCandidate,
 } from "./research-review-model.ts";
 
 test("read-only Costbook roles get no review or promote controls", () => {
@@ -145,4 +146,20 @@ test("catalog price age: missing, unparseable, or future dates are unknown, neve
   assert.deepEqual(catalogPriceAge("not-a-date", now), { state: "unknown", ageDays: null });
   assert.deepEqual(catalogPriceAge("2027-01-01T00:00:00.000Z", now), { state: "unknown", ageDays: null });
   assert.match(CATALOG_STALE_PRICE_LABEL, /unverified reference data, confirm before quoting/);
+});
+
+test("deep-linked candidate beyond the loaded page resolves by ID, never to the first row (#1736)", () => {
+  const page = [{ id: "first" }, { id: "second" }];
+  // On-page deep link.
+  assert.equal(selectResearchCandidate(page, "second", null)?.id, "second");
+  // Beyond the first 25 / outside the search context: fetched by ID.
+  assert.equal(selectResearchCandidate(page, "beyond-page", { id: "beyond-page" })?.id, "beyond-page");
+  // Fetch failed or returned a different candidate: no selection, so no
+  // decision controls render for the wrong candidate.
+  assert.equal(selectResearchCandidate(page, "beyond-page", null), null);
+  assert.equal(selectResearchCandidate(page, "beyond-page", { id: "first" }), null);
+  // No deep link: default to the first row; empty page: nothing.
+  assert.equal(selectResearchCandidate(page, undefined, null)?.id, "first");
+  assert.equal(selectResearchCandidate([], undefined, null), null);
+  assert.equal(selectResearchCandidate([], "only", { id: "only" })?.id, "only");
 });

@@ -12,19 +12,27 @@
 //   then confirms: cancel re-pushes the sentinel (draft intact), confirm
 //   steps back again until the pathname actually changes (hash entries
 //   below the sentinel are stepped through the same way).
-// - Programmatic navigation (router.push/replace from anywhere in the app,
-//   e.g. a sheet or a session redirect): Next performs these through
-//   history.pushState/replaceState, so those two methods are wrapped while
-//   dirty. A cross-page URL confirms first; cancelling swallows the call so
-//   the router never starts the transition. Same-page calls (hash, scroll
-//   and state sync, refresh) pass through untouched, as do the guard's own
-//   sentinel pushes.
+// - Programmatic navigation (router.push/replace): guarded BEFORE
+//   dispatch via lib/navigation-guard.ts (#1736). Next updates its
+//   routing state before synchronizing browser history, so swallowing
+//   a history.pushState/replaceState write cannot cancel a transition
+//   the router already started — the editor would unmount anyway. The
+//   global shell surfaces that navigate programmatically (command
+//   palette, guided tour) therefore ask confirmProgrammaticNavigation
+//   first; this guard registers its confirm there while dirty. The
+//   history wrap below remains only as a backstop for same-page state
+//   sync and non-router history writes; it is not the cancellation
+//   mechanism for router transitions. Same-page calls (hash, scroll
+//   and state sync, refresh) pass through untouched, as do the guard's
+//   own sentinel pushes.
 //
-// Residual, by construction: code that unmounts Brand Studio without going
-// through a link, history, or the history API (none exists in the app today)
-// cannot be intercepted from inside the page; that would need an app-wide
-// router guard. Direct location.assign/href leaves are full-page unloads,
-// so beforeunload covers them.
+// Residual, by construction: a programmatic caller that does not ask
+// the navigation guard first cannot be intercepted from inside the
+// page; that would need an app-wide router guard. Direct
+// location.assign/href leaves are full-page unloads, so beforeunload
+// covers them.
+
+import { registerProgrammaticNavigationGuard } from "./navigation-guard.ts";
 
 export const BRAND_STUDIO_LEAVE_MESSAGE = "Leave Brand Studio and discard unsaved changes?";
 
@@ -71,6 +79,7 @@ export function createBrandStudioNavGuard(env: BrandStudioNavGuardEnv) {
   const originalReplaceState = env.history.replaceState.bind(env.history);
 
   let installed = false;
+  let unregisterNavigationGuard: (() => void) | null = null;
   let leaving = false;
   let confirmedLeaveAt = 0;
   let rearmTimer: unknown = null;
@@ -198,6 +207,24 @@ export function createBrandStudioNavGuard(env: BrandStudioNavGuardEnv) {
     };
   }
 
+  // Pre-dispatch programmatic-navigation guard (#1736): global shell
+  // callers (command palette, guided tour) ask before router.push, so
+  // cancelling here means the transition is never dispatched and the
+  // draft stays mounted. Same-page targets never prompt.
+  const confirmProgrammaticLeave = (href: string): boolean => {
+    if (!installed || leaving) return true;
+    let target: URL;
+    try {
+      target = new URL(href, env.location.href);
+    } catch {
+      return true;
+    }
+    if (target.origin === env.location.origin && `${target.pathname}${target.search}` === guardedPath) {
+      return true;
+    }
+    return confirmLeave();
+  };
+
   const wrappedPushState = wrapHistoryMethod(originalPushState);
   const wrappedReplaceState = wrapHistoryMethod(originalReplaceState);
 
@@ -205,6 +232,7 @@ export function createBrandStudioNavGuard(env: BrandStudioNavGuardEnv) {
     install() {
       if (installed) return;
       installed = true;
+      unregisterNavigationGuard = registerProgrammaticNavigationGuard(confirmProgrammaticLeave);
       pushSentinel();
       env.history.pushState = wrappedPushState;
       env.history.replaceState = wrappedReplaceState;
@@ -215,6 +243,8 @@ export function createBrandStudioNavGuard(env: BrandStudioNavGuardEnv) {
     dispose() {
       if (!installed) return;
       installed = false;
+      unregisterNavigationGuard?.();
+      unregisterNavigationGuard = null;
       clearRearm();
       env.removeWindowListener("beforeunload", onBeforeUnload as (event: never) => void);
       env.removeWindowListener("popstate", onPopState as (event: never) => void);

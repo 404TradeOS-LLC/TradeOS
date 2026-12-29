@@ -1220,3 +1220,5 @@ passing vacuously.
 Schema-drift guard (audit finding 17, 2026-12-27): `prisma migrate diff` output must never be applied as a migration without review — 14 migration tables have no Prisma model and partial unique indexes (including the one-active-payment-attempt guarantee) are unrepresentable in the schema, so a generated diff proposes destructive drops. Known drift is frozen in `app/prisma/schema-drift-baseline.json`; `app/scripts/schema-drift-guard.cjs` runs in migration-safety CI (static + real migrated-database diff) and fails on any new drop or stale baseline entry. Modelling a baselined object shrinks the baseline in the same PR; growing it requires a reviewed reason in the PR body.
 
 Note (2026-12-29, integration C-M4): #1631 enable stack merged dark via integration batch; flags OFF, leads dark, staging proof post-merge, production click remains Billy's. Nothing enabled or sent.
+
+Note (2026-12-29, Tier 2 batch C, held draft): backup-nightly restore-verify listing root corrected to the bucket root (selector prefix contract); workflow stays dispatch-only, main-only, and dark until Billy places R2/secrets. No governance rule changes.

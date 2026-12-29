@@ -74,6 +74,10 @@ export class InvoicesService {
     return runInDatabaseTransaction(basePrisma, async (tx) => {
       const project = await prisma.project.findFirst({ where: { id: input.projectId, orgId: input.orgId } });
       if (!project) throw new ApiError(404, `Project ${input.projectId} not found`);
+      // Serialize same-project creates BEFORE the replay check: a concurrent
+      // same-key request must wait for the winner to commit, then replay it,
+      // instead of missing the replay and failing pricing/cap checks.
+      await this.lockProjectForBilling(input.projectId);
 
       const replay = async () => {
         const row = await prisma.invoice.findFirst({

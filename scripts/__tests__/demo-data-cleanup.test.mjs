@@ -35,6 +35,7 @@ function dec11Snapshot() {
   customers.push({ id: "real1", name: "John Crowell", email: "crowell@realmail.test", phone: "812-236-0000" });
   projects.push({ id: "realp1", customerId: "real1", name: "Condo #3", status: "invoiced" });
   projects.push({ id: "realp2", customerId: "real1", name: "Condo Two", status: "invoiced" });
+  for (const p of projects) { p.childCounts = { estimates: 0, invoices: 0 }; p.children = { estimates: [], invoices: [] }; }
   return { customers, projects };
 }
 
@@ -123,4 +124,15 @@ test("CLI is dry-run only: --apply refused, default run deletes nothing", () => 
     () => execFileSync("node", [script, "--input", input, "--apply"], { encoding: "utf8" }),
     (err) => err.status === 2 && /REFUSED/.test(err.stderr),
   );
+});
+
+test("counts-only archive refuses the plan; mismatched child records refuse", () => {
+  const snap = dec11Snapshot();
+  delete snap.projects[0].children;
+  assert.equal(buildPlan(snap).ok, false);
+  const snap2 = dec11Snapshot();
+  snap2.projects[0].childCounts = { estimates: 1, invoices: 0 };
+  const plan2 = buildPlan(snap2);
+  assert.equal(plan2.ok, false);
+  assert.ok(plan2.blockers.some((b) => b.includes("do not match")));
 });
