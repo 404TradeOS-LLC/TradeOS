@@ -132,3 +132,53 @@ nothing deployed, gate stays OFF and hard-off in production.
 
 Billy clicks (later, in order): approve undraft/merge + staging apply;
 staging airplane-mode proof; production-environment approval.
+
+## Update — 2026-12-27 audit foundation (stacked on #1661, still dark)
+
+Audit finding 2 closed as far as a foundation can close it without a
+scope-promise change. Gate unchanged: `FIELD_OFFLINE_QUEUE_ENABLED=true`
+outside production only; production hard-off; nothing enabled, merged,
+or deployed by this slice.
+
+1. **Dedupe scope hole fixed.** The `(orgId, clientMutationId)` replay
+   previously returned the recorded note without verifying it was the
+   same note: a reused id with a different job, author, or body was
+   silently treated as sent (the client drops it from the outbox) and
+   could return another job's/author's note body. Replay — including
+   the concurrent-flush P2002 path — now verifies entity type, job,
+   author, and a SHA-256 body hash; any mismatch is a 409 with no
+   recorded content in the response, which the outbox parks for human
+   review. Queued notes are also capped at 5,000 chars server-side on
+   the dedupe path (online note contract unchanged). Client side, a
+   same-id/different-content enqueue or stored entry is a surfaced
+   conflict/park, never a silent duplicate drop, and attempt-exhausted
+   entries no longer auto-send.
+2. **Service-worker app-shell foundation.** `/field-sw.js` is served
+   only as the real worker while the gate is on; gate off (including
+   production) serves a kill switch that clears shell caches and
+   unregisters, so disabling retires workers already on devices.
+   Registration happens only from the gated field page, scoped to
+   `/field`. The worker caches only content-hashed static assets and
+   brand icons; `/field` navigations are network-first and the
+   authenticated document is **never cached** — an offline reload gets
+   a generic shell (no tenant data) stating jobs are unavailable and
+   saved notes stay saved until reconnect. API/RSC/auth traffic is
+   untouched and uncached.
+
+### Still Billy's offline contract decisions
+
+1. **Scope promise:** notes-only v1 (current build) vs adding task
+   status, transitions, expenses, or photos — each changes what
+   TradeOS promises a contractor in a dead zone.
+2. **Cached payload vs generic shell:** may the worker ever cache the
+   last authenticated `/field` payload for offline viewing? That needs
+   per-account cache scoping and sign-out invalidation first; the
+   foundation deliberately does not.
+3. **Enablement:** approve undraft/merge of #1661 + this stack,
+   staging migration apply, airplane-mode staging proof (note lands
+   once, mismatch parks, second account sees empty outbox/shell,
+   gate-off kill switch retires the worker), then production
+   enablement as its own change — never by env var alone.
+4. **Retention/conflict policy:** 7-day stale park and park-and-review
+   on conflict are the built defaults; confirm or change before
+   enablement.

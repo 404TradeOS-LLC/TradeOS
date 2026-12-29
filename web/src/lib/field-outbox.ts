@@ -10,12 +10,12 @@
  * product decisions recorded in
  * docs/field-offline-decision-packet-2026-12-26.md first.
  *
- * Known limitation, accepted only while the gate is dark outside
- * production: the notes endpoint has no client-mutation-id dedupe, so a
- * flush that reaches the server but whose response is lost can produce a
- * duplicate note on retry. Entries are therefore only created when the
- * device already knows it is offline (nothing was sent yet), retries are
- * capped, and a server dedupe key is an enablement gate in the packet.
+ * The notes endpoint dedupes on (orgId, clientMutationId) and, since
+ * the 2026-12-27 audit hardening, verifies job, author, and body hash
+ * before treating a replay as sent — a reused id with different
+ * content is refused (409) and parks here for review. Entries are
+ * still only created when the device already knows it is offline
+ * (nothing was sent yet), and retries stay capped.
  *
  * Everything here is pure and storage-agnostic so it is unit-testable
  * without a browser; the component layer owns localStorage and events.
@@ -95,11 +95,30 @@ export function parseFieldOutbox(raw: string | null | undefined): FieldOutboxEnt
   if (!isRecord(parsed) || parsed.version !== FIELD_OUTBOX_VERSION) return [];
   if (!Array.isArray(parsed.entries)) return [];
   const entries: FieldOutboxEntry[] = [];
-  const seen = new Set<string>();
+  const seen = new Map<string, number>();
   for (const value of parsed.entries) {
     const entry = parseEntry(value);
-    if (!entry || seen.has(entry.clientMutationId)) continue;
-    seen.add(entry.clientMutationId);
+    if (!entry) continue;
+    const existingIndex = seen.get(entry.clientMutationId);
+    if (existingIndex !== undefined) {
+      // Same id, different job/body is ambiguous stored state (the
+      // server would 409 it): park the retained entry for human
+      // review instead of auto-sending either version. An exact
+      // duplicate is harmless and simply dropped.
+      const existing = entries[existingIndex];
+      if (
+        (existing.jobId !== entry.jobId || existing.body !== entry.body) &&
+        !existing.parkedReason
+      ) {
+        entries[existingIndex] = {
+          ...existing,
+          parkedReason:
+            "This saved note conflicts with another saved note. Review it before resending.",
+        };
+      }
+      continue;
+    }
+    seen.set(entry.clientMutationId, entries.length);
     entries.push(entry);
     if (entries.length >= FIELD_OUTBOX_MAX_ENTRIES) break;
   }
@@ -112,7 +131,7 @@ export function serializeFieldOutbox(entries: readonly FieldOutboxEntry[]): stri
 
 export type EnqueueResult =
   | { ok: true; entries: FieldOutboxEntry[]; entry: FieldOutboxEntry }
-  | { ok: false; reason: "empty" | "too-long" | "full" | "duplicate" };
+  | { ok: false; reason: "empty" | "too-long" | "full" | "duplicate" | "conflict" };
 
 /** Append a note to the outbox. Never mutates the input array. */
 export function enqueueFieldNote(
@@ -122,8 +141,14 @@ export function enqueueFieldNote(
   const body = input.body.trim();
   if (!body) return { ok: false, reason: "empty" };
   if (body.length > FIELD_OUTBOX_NOTE_MAX_LENGTH) return { ok: false, reason: "too-long" };
-  if (entries.some((entry) => entry.clientMutationId === input.clientMutationId)) {
-    return { ok: false, reason: "duplicate" };
+  const existing = entries.find((entry) => entry.clientMutationId === input.clientMutationId);
+  if (existing) {
+    // Exact re-enqueue is a harmless duplicate; the same id carrying
+    // a different job/body is a conflict the caller must surface,
+    // never a silent drop (mirrors the server replay scope check).
+    return existing.jobId === input.jobId && existing.body === body
+      ? { ok: false, reason: "duplicate" }
+      : { ok: false, reason: "conflict" };
   }
   if (entries.length >= FIELD_OUTBOX_MAX_ENTRIES) return { ok: false, reason: "full" };
   const entry: FieldOutboxNote = {
@@ -154,7 +179,12 @@ export function sendableFieldOutboxEntries(
   now: Date,
 ): FieldOutboxEntry[] {
   return entries
-    .filter((entry) => !entry.parkedReason && !isFieldOutboxEntryStale(entry, now))
+    .filter(
+      (entry) =>
+        !entry.parkedReason &&
+        entry.attempts < FIELD_OUTBOX_MAX_ATTEMPTS &&
+        !isFieldOutboxEntryStale(entry, now),
+    )
     .sort((a, b) => Date.parse(a.queuedAt) - Date.parse(b.queuedAt));
 }
 

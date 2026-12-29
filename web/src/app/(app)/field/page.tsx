@@ -4,6 +4,7 @@ import { FieldTaskStatusEditor } from "@/components/field/field-task-status-edit
 import { FieldJobActions } from "@/components/field/field-job-actions";
 import { FieldNoteForm } from "@/components/field/field-note-form";
 import { FieldConnectivityNotice } from "@/components/field/field-connectivity-notice";
+import { FieldServiceWorkerRegistration } from "@/components/field/field-service-worker-registration";
 import { isFieldOfflineQueueEnabled } from "@/lib/field-offline-config";
 import { JobExpenseSection } from "@/components/field/job-expense-section";
 import { StatusBadge } from "@/components/shared/status-badge";
@@ -181,7 +182,10 @@ export default async function FieldPage({
       </header>
 
       {offlineQueueEnabled ? (
-        <FieldConnectivityNotice userScope={settings.currentUserId ?? ""} />
+        <>
+          <FieldServiceWorkerRegistration />
+          <FieldConnectivityNotice userScope={settings.currentUserId ?? ""} />
+        </>
       ) : null}
 
       {updated ? (
