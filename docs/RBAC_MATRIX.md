@@ -33,6 +33,8 @@ Legacy compatibility mappings:
 
 Legacy roles are compatibility inputs only. New documentation and new product claims must use the canonical role names.
 
+Role coherence (audit findings 7/8/19, Dec 27, 2026, held draft): dispatcher is scheduler-only — `company.manage`/`settings.manage` are owner/admin only, so `requireOrgAdmin()` no longer admits dispatcher/estimator to billing checkout/portal, Athena organization policy, feature flags, settings update, Brand Studio writes, or company-profile update; `dispatch.manage` scheduling is retained. Admin passes every CRM role gate (equipment, service agreements, import, company read, notes, payments). `requireRoles()` normalizes estimator→dispatcher; viewer is never normalized to technician on write gates (read-only, proven by closeout/project-task tests). Expenses: reads `billing.read`, create/update/receipt owner/admin/dispatcher/technician (estimator denied, matching jobs-RLS visibility), void owner/admin only. Technicians capture photos (image only) and site visits only on actively assigned jobs (no scheduling/rescheduling, no deletes), backed by policy-only migration `20261227120000_role_coherence_technician_capture` (manifest 117). DB residue: `current_app_can_administer()` still admits dispatcher for tables that use it directly; the API gate above is the enforced boundary until a follow-up RLS narrowing.
+
 ## Shared permission model
 
 Shared permission keys from `app/domain/contracts.ts`:
@@ -56,7 +58,7 @@ Shared permission keys from `app/domain/contracts.ts`:
 
 | Module | owner | admin | dispatcher | technician |
 | --- | --- | --- | --- | --- |
-| Team and organization management | Full | Full except ownership transfer semantics | Company/settings oriented management only where granted by shared permissions | No |
+| Team and organization management | Full | Full except ownership transfer semantics | No (scheduler-only) | No |
 | CRM and projects | Read/write | Read/write | Read/write | Read-only |
 | Jobs and scheduling | Full including overrides | Full including overrides | Manages dispatch and assignments without owner-only overrides | Field-scoped access only |
 | Proposals, contracts, invoices | Full | Full | Operational document and billing support | Read-only |
@@ -64,7 +66,7 @@ Shared permission keys from `app/domain/contracts.ts`:
 | Structured AI estimator draft/apply | Full through `billing.write` | Full through `billing.write` | Operational estimating support through `billing.write` | No write access |
 | Costbook workspace foundation | Full through `costbook.read`/`costbook.write`/`costbook.manage` | Full through `costbook.read`/`costbook.write`/`costbook.manage` | Read-only through `costbook.read` | Read-only through `costbook.read` |
 | Notes and activity | Full | Full | Full | Can write notes and read activity |
-| Brand Studio and settings | Full | Full | Supported through `settings.manage` and `company.manage` | No |
+| Brand Studio and settings | Full | Full | No | No |
 
 Costbook hierarchy PATCH operations intentionally split ordinary editing from lifecycle control. Changes to Division, Category, or Subcategory fields such as `code`, `name`, and `sortOrder` require `costbook.write`; any PATCH that includes `isActive` additionally requires `costbook.manage`, matching the existing manage-only DELETE/deactivation boundary. Owner/admin currently hold both permissions, but this distinction is enforced independently so a future write-only Costbook role cannot activate or deactivate hierarchy records.
 

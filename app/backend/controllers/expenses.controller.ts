@@ -1,6 +1,6 @@
 import { Request, Response } from "express";
 import { z } from "zod";
-import { requireAuthContext, requireOrgId } from "../requestContext";
+import { requireExactRoles, requireOrgId, requirePermissions } from "../requestContext";
 import { JobExpensesService } from "../../modules/expenses/service";
 import { expenseCategories, expensePaymentResponsibilities } from "../../modules/expenses/types";
 
@@ -54,19 +54,27 @@ function toIncurredDate(value: string): Date {
 
 export const expensesController = {
   async list(req: Request, res: Response) {
+    requirePermissions(req, ["billing.read"]);
     res.json(await service.list(req.params.jobId, requireOrgId(req)));
   },
   async getById(req: Request, res: Response) {
+    requirePermissions(req, ["billing.read"]);
     res.json(await service.getById(req.params.expenseId, requireOrgId(req), req.params.jobId));
   },
   async getSummary(req: Request, res: Response) {
+    requirePermissions(req, ["billing.read"]);
     res.json(await service.getJobCostSummary(req.params.jobId, requireOrgId(req)));
   },
   async getAuditEvents(req: Request, res: Response) {
+    requirePermissions(req, ["billing.read"]);
     res.json(await service.listAuditEvents(req.params.expenseId, requireOrgId(req), req.params.jobId));
   },
   async create(req: Request, res: Response) {
-    const auth = requireAuthContext(req);
+    // Expense writes: field/office roles only. Legacy viewer is read-only;
+    // legacy estimator is denied here matching jobs-RLS visibility (estimator
+    // cannot see unassigned jobs, so DB expense writes fail closed).
+    // (exact-role gate: normalization to technician must not escalate it).
+    const auth = requireExactRoles(req, ["owner", "admin", "dispatcher", "technician"]);
     const body = createExpenseSchema.parse(req.body);
     res.status(201).json(await service.create({
       orgId: requireOrgId(req), jobId: req.params.jobId, actorUserId: auth.userId,
@@ -78,7 +86,7 @@ export const expensesController = {
     }));
   },
   async update(req: Request, res: Response) {
-    const auth = requireAuthContext(req);
+    const auth = requireExactRoles(req, ["owner", "admin", "dispatcher", "technician"]);
     const body = updateExpenseSchema.parse(req.body);
     res.json(await service.update({
       id: req.params.expenseId, orgId: requireOrgId(req), jobId: req.params.jobId,
@@ -90,7 +98,7 @@ export const expensesController = {
     }));
   },
   async attachReceipt(req: Request, res: Response) {
-    const auth = requireAuthContext(req);
+    const auth = requireExactRoles(req, ["owner", "admin", "dispatcher", "technician"]);
     const body = expenseReceiptSchema.parse(req.body);
     res.json(await service.attachReceipt({
       id: req.params.expenseId, jobId: req.params.jobId, orgId: requireOrgId(req),
@@ -98,7 +106,9 @@ export const expensesController = {
     }));
   },
   async remove(req: Request, res: Response) {
-    const auth = requireAuthContext(req);
+    // Voiding an expense is a money action: owner/admin only. Dispatcher is
+    // scheduler-only; technician/viewer cannot void.
+    const auth = requireExactRoles(req, ["owner", "admin"]);
     const body = z.object({ reason: z.string().trim().max(500).optional() }).strict().parse(req.body ?? {});
     await service.remove(req.params.expenseId, requireOrgId(req), req.params.jobId, auth.userId, body.reason);
     res.status(204).send();

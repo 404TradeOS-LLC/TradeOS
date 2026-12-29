@@ -1,7 +1,7 @@
 import { Request, Response } from "express";
 import { z } from "zod";
 import { prisma } from "../../db/client";
-import { requireAuthContext, requireOrgId } from "../requestContext";
+import { requireAuthContext, requireOrgId, requirePermissions, requireRoles } from "../requestContext";
 import { jobStatuses } from "../../domain/contracts";
 import { jobAssignmentRoles, jobPriorities } from "../../modules/jobs/types";
 import { JobsService } from "../../modules/jobs/service";
@@ -404,6 +404,7 @@ export const jobsController = {
   },
 
   async listNotes(req: Request, res: Response) {
+    requireRoles(req, ["owner", "admin", "dispatcher", "technician"]);
     const auth = requireAuthContext(req);
     await service.getById(requireOrgId(req), req.params.jobId, auth);
     res.json(
@@ -415,7 +416,9 @@ export const jobsController = {
   },
 
   async addNote(req: Request, res: Response) {
-    const auth = requireAuthContext(req);
+    // notes.write: owner/admin/dispatcher/technician; legacy viewer is
+    // read-only and must not create notes (#1700).
+    const auth = requirePermissions(req, ["notes.write"]);
     const body = noteSchema.parse(req.body);
     await service.getById(requireOrgId(req), req.params.jobId, auth);
     res.status(201).json(

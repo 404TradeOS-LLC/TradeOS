@@ -1657,6 +1657,7 @@ export const POLICY_MATRIX: TableDeclaration[] = [
     forceRls: true,
     policies: [
       { name: "project_files_select_policy", cmd: "SELECT", permissive: "PERMISSIVE", roles: ["public"] },
+      { name: "project_files_technician_photo_insert_policy", cmd: "INSERT", permissive: "PERMISSIVE", roles: ["public"] },
       { name: "project_files_write_policy", cmd: "ALL", permissive: "PERMISSIVE", roles: ["public"] },
     ],
     coverage: "behavioral",
@@ -1935,14 +1936,16 @@ export const POLICY_MATRIX: TableDeclaration[] = [
     forceRls: true,
     policies: [
       { name: "site_visits_select_policy", cmd: "SELECT", permissive: "PERMISSIVE", roles: ["public"] },
+      { name: "site_visits_technician_capture_insert_policy", cmd: "INSERT", permissive: "PERMISSIVE", roles: ["public"] },
+      { name: "site_visits_technician_capture_update_policy", cmd: "UPDATE", permissive: "PERMISSIVE", roles: ["public"] },
       { name: "site_visits_write_policy", cmd: "ALL", permissive: "PERMISSIVE", roles: ["public"] },
     ],
     coverage: "behavioral",
-    targetNote: "target/insert: org A row (insert: new org A row)",
+    targetNote: "target/insert: org A row (insert: new org A row); technician fixture is actively assigned to a job on the project, so capture insert/update allow (role coherence Dec 27), delete still denies",
     cells: {
       select: row("0AAAAAA00A00AA"),
-      insert: row("EAAAAEEEEEEEAA"),
-      update: row("0AAAA0000000AA"),
+      insert: row("EAAAAAEEEEEEAA"),
+      update: row("0AAAAA000000AA"),
       delete: row("0AAAA0000000AA"),
     },
   },

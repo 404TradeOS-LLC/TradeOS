@@ -32,7 +32,32 @@ export function requirePermissions(req: Request, permissions: readonly DomainPer
   return auth;
 }
 
+/**
+ * Role-list gate with legacy estimator normalized to dispatcher (identical
+ * permission set, matching session canonicalRole). Legacy viewer is NOT
+ * normalized to technician here: viewer is read-only, and existing
+ * closeout/project-task gates prove viewer must never take technician
+ * write paths. Viewer passes only lists that name it explicitly.
+ */
+function normalizeForRoleGate(role: string): string {
+  return role === "estimator" ? "dispatcher" : role;
+}
 export function requireRoles(req: Request, allowedRoles: string[]): AuthContext {
+  const auth = requireAuthContext(req);
+  const allowed = allowedRoles.map(normalizeForRoleGate);
+  if (!allowed.includes(normalizeForRoleGate(auth.role))) {
+    throw new ApiError(403, "You do not have permission to perform this action");
+  }
+  return auth;
+}
+
+/**
+ * Role-list gate on the RAW stored role, for surfaces where legacy
+ * normalization must not escalate a read-only viewer into a technician
+ * (expense writes/voids, field capture). Estimator is listed explicitly
+ * where it should act as dispatcher.
+ */
+export function requireExactRoles(req: Request, allowedRoles: string[]): AuthContext {
   const auth = requireAuthContext(req);
   if (!allowedRoles.includes(auth.role)) {
     throw new ApiError(403, "You do not have permission to perform this action");

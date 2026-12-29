@@ -29,7 +29,7 @@ describe("requestContext org guards", () => {
     });
   });
 
-  it("allows dispatcher admin access and blocks technicians from admin-only routes", () => {
+  it("blocks dispatcher/technician from admin-only routes (scheduler-only)", () => {
     const dispatcherReq = {
       auth: {
         userId: "user-2",
@@ -45,7 +45,7 @@ describe("requestContext org guards", () => {
       },
     };
 
-    expect(requireOrgAdmin(dispatcherReq as never)).toMatchObject({ role: "dispatcher" });
+    expect(() => requireOrgAdmin(dispatcherReq as never)).toThrow("Admin access required");
     expect(() => requireOrgAdmin(technicianReq as never)).toThrow("Admin access required");
     expect(requireRoles(technicianReq as never, ["owner", "dispatcher", "technician"])).toMatchObject({ role: "technician" });
   });
