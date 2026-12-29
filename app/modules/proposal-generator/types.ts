@@ -10,13 +10,17 @@ export interface ProposalAcceptance {
 export interface GenerateProposalInput {
   estimateId: string;
   orgId?: string;
-  companyName?: string;
+  // Text fields are tri-state: a string renders as-is, `null` is an
+  // explicitly frozen null/blank that suppresses renderer defaults and
+  // branding fallback, and `undefined` (draft / legacy snapshot) keeps
+  // the existing live/default behavior.
+  companyName?: string | null;
   showLineItemDetail?: boolean;
-  termsAndConditions?: string;
-  scopeOfWork?: string;
-  assumptions?: string;
-  exclusions?: string;
-  timeline?: string;
+  termsAndConditions?: string | null;
+  scopeOfWork?: string | null;
+  assumptions?: string | null;
+  exclusions?: string | null;
+  timeline?: string | null;
   priceLow?: number | null;
   priceHigh?: number | null;
   finalPrice?: number | null;

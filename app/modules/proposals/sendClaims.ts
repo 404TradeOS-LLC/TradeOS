@@ -278,6 +278,25 @@ export function frozenSnapshotText(
   return live ?? null;
 }
 
+/**
+ * Tri-state variant for renderers with default text: a frozen field
+ * returns its exact value — including `""` and `null`, which suppress
+ * the renderer's default/branding fallback — while an absent field
+ * (no snapshot, or a legacy snapshot frozen before text capture)
+ * returns the live value, or `undefined` when live is also unset so
+ * the renderer's existing default still applies. Collapsing frozen
+ * null/blank into `undefined` would resurrect mutable branding and
+ * default terms the customer was never sent.
+ */
+export function frozenSnapshotTextState(
+  snapshot: SendSnapshot | null | undefined,
+  field: SendSnapshotTextField,
+  live: string | null | undefined,
+): string | null | undefined {
+  if (snapshot && field in snapshot) return snapshot[field] ?? null;
+  return live ?? undefined;
+}
+
 /** Latest frozen snapshot across a proposal's deliveries (newest first). */
 export function latestVerifiedSnapshot(
   deliveries: ReadonlyArray<{ metadataJson?: unknown; metadata?: Record<string, unknown> | null }>

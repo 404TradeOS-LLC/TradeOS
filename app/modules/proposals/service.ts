@@ -11,7 +11,7 @@ import { ActivityTimelineService } from "../intelligence/service";
 import { getDefaultAthenaEventService } from "../athena-events/service";
 import { legacyProjectStatusMap, legacyProposalStatusMap, normalizeEstimateStatus, normalizeProposalStatus } from "../../domain";
 import { verifyDraftClaims } from "../athena-kernel/truthprotocol";
-import { buildSendClaimsForEstimate, frozenSnapshotText, latestVerifiedSnapshot } from "./sendClaims";
+import { buildSendClaimsForEstimate, frozenSnapshotTextState, latestVerifiedSnapshot } from "./sendClaims";
 import type { SendRefusedLine, SendSnapshot } from "./sendClaims";
 import { clampQueueLimit, decodeUpdatedAtCursor, encodeUpdatedAtCursor, buildUpdatedAtRange, QueuePage } from "../shared/pagination";
 import { expandCanonicalStatusFilter } from "../shared/statusFilter";
@@ -814,13 +814,13 @@ export class ProposalsService {
       // Frozen snapshot text wins over the live row, including frozen
       // nulls — same rule as the amounts. A legacy snapshot without
       // text fields (field absent) falls back to the live row.
-      companyName: frozenSnapshotText(snapshot, "companyName", row.companyName) ?? undefined,
+      companyName: frozenSnapshotTextState(snapshot, "companyName", row.companyName),
       showLineItemDetail: snapshot?.showLineItemDetail ?? row.showLineItemDetail,
-      termsAndConditions: frozenSnapshotText(snapshot, "termsAndConditions", row.termsAndConditions) ?? undefined,
-      scopeOfWork: frozenSnapshotText(snapshot, "scopeOfWork", row.scopeOfWork) ?? undefined,
-      assumptions: frozenSnapshotText(snapshot, "assumptions", row.assumptions) ?? undefined,
-      exclusions: frozenSnapshotText(snapshot, "exclusions", row.exclusions) ?? undefined,
-      timeline: frozenSnapshotText(snapshot, "timeline", row.timeline) ?? undefined,
+      termsAndConditions: frozenSnapshotTextState(snapshot, "termsAndConditions", row.termsAndConditions),
+      scopeOfWork: frozenSnapshotTextState(snapshot, "scopeOfWork", row.scopeOfWork),
+      assumptions: frozenSnapshotTextState(snapshot, "assumptions", row.assumptions),
+      exclusions: frozenSnapshotTextState(snapshot, "exclusions", row.exclusions),
+      timeline: frozenSnapshotTextState(snapshot, "timeline", row.timeline),
       priceLow: row.priceLow != null ? Number(row.priceLow) : null,
       priceHigh: row.priceHigh != null ? Number(row.priceHigh) : null,
       finalPrice: row.finalPrice != null ? Number(row.finalPrice) : null,
