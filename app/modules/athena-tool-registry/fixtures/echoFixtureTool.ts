@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { AthenaToolDefinition, AthenaToolRisk } from "../types";
+import type { AthenaToolConfirmationPolicy, AthenaToolDefinition, AthenaToolRisk } from "../types";
 
 // No-op fixture tool used only to exercise the A2 registry/dispatcher and
 // contract tests (docs/athena/roadmap/A2-tool-registry-implementation-plan.md
@@ -18,6 +18,7 @@ export interface EchoFixtureOverrides {
   timeoutMs?: number;
   permissions?: string[];
   risk?: AthenaToolRisk;
+  confirmationPolicy?: AthenaToolConfirmationPolicy;
   requiredFeatureFlags?: string[];
   onExecuted?: () => void;
 }
@@ -32,7 +33,7 @@ export function createEchoFixtureTool(overrides: EchoFixtureOverrides = {}): Ath
     description: "Test-only fixture tool that echoes its input. Calls no application service.",
     permissions: overrides.permissions ?? [],
     risk: overrides.risk ?? "low",
-    confirmationPolicy: "never",
+    confirmationPolicy: overrides.confirmationPolicy ?? "never",
     timeoutMs: overrides.timeoutMs ?? 1_000,
     idempotency: "not_supported",
     compensationPolicy: "draft_only",

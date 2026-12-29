@@ -14,3 +14,7 @@ export function isAthenaObservabilityEnabled(env: NodeJS.ProcessEnv = process.en
 export function isAthenaWebResearchEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
   return getAthenaFlags(env).webResearchEnabled;
 }
+
+export function isAthenaConfirmationPolicyEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  return getAthenaFlags(env).confirmationPolicyEnabled;
+}

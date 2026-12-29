@@ -50,4 +50,14 @@ describe("athena kernel feature flags", () => {
     expect(getAthenaFlags({ ATHENA_ACTION_ENGINE_ENABLED: "true" } as NodeJS.ProcessEnv).routerPlannerEnabled).toBe(false);
     expect(getAthenaFlags({ ATHENA_ACTION_ENGINE_ENABLED: "1" } as NodeJS.ProcessEnv).actionEngineEnabled).toBe(false);
   });
+
+  // Audit finding 14: confirmation gating ships OFF so the armed
+  // no-approval posture (founder, Dec 4 2026) is the default.
+  it("confirmationPolicyEnabled defaults to false and only literal 'true' enables it", () => {
+    expect(getAthenaFlags({} as NodeJS.ProcessEnv).confirmationPolicyEnabled).toBe(false);
+    expect(getAthenaFlags({ ATHENA_CONFIRMATION_POLICY_ENABLED: "1" } as NodeJS.ProcessEnv).confirmationPolicyEnabled).toBe(false);
+    expect(getAthenaFlags({ ATHENA_CONFIRMATION_POLICY_ENABLED: "false" } as NodeJS.ProcessEnv).confirmationPolicyEnabled).toBe(false);
+    expect(getAthenaFlags({ ATHENA_CONFIRMATION_POLICY_ENABLED: "true" } as NodeJS.ProcessEnv).confirmationPolicyEnabled).toBe(true);
+    expect(getAthenaFlags({ ATHENA_KERNEL_ENABLED: "true", ATHENA_ACTION_ENGINE_ENABLED: "true" } as NodeJS.ProcessEnv).confirmationPolicyEnabled).toBe(false);
+  });
 });

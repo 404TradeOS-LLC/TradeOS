@@ -152,3 +152,45 @@ describe("evaluateAthenaPermission - job object-scope resolution", () => {
     expect(decision.resourceScope).toBeUndefined();
   });
 });
+
+describe("evaluateAthenaPermission - confirmationPolicy wiring (audit finding 14, dark)", () => {
+  const tool = (overrides: Record<string, unknown> = {}): AthenaCapabilityRequest =>
+    ({ kind: "tool", id: "tradeos.test.mutating-tool", requiredPermissions: ["crm.read"], risk: "low", ...overrides }) as AthenaCapabilityRequest;
+
+  it.each(["contextual", "always"] as const)("armed default: %s low-risk tool is allowed with gating absent or off (Dec 4 no-approval posture)", async (confirmationPolicy) => {
+    for (const confirmationPolicyEnabled of [undefined, false]) {
+      const decision = await evaluateAthenaPermission({ rawRole: "owner", orgId: "org-1", userId: "user-1", request: tool({ confirmationPolicy, confirmationPolicyEnabled }) });
+      expect(decision.decision).toBe("allow");
+      expect(decision.reasonCode).toBe("athena_permission_allowed");
+    }
+  });
+
+  it.each(["contextual", "always"] as const)("enabled: %s low-risk tool requires approval", async (confirmationPolicy) => {
+    const decision = await evaluateAthenaPermission({ rawRole: "owner", orgId: "org-1", userId: "user-1", request: tool({ confirmationPolicy, confirmationPolicyEnabled: true }) });
+    expect(decision.decision).toBe("approval_required");
+    expect(decision.reasonCode).toBe(`athena_permission_approval_required_confirmation_${confirmationPolicy}`);
+  });
+
+  it("enabled: 'never' low-risk tool still allows", async () => {
+    const decision = await evaluateAthenaPermission({ rawRole: "owner", orgId: "org-1", userId: "user-1", request: tool({ confirmationPolicy: "never", confirmationPolicyEnabled: true }) });
+    expect(decision.decision).toBe("allow");
+    expect(decision.reasonCode).toBe("athena_permission_allowed");
+  });
+
+  it("enabled: missing or invalid declaration fails closed (deny), never a silent allow", async () => {
+    for (const confirmationPolicy of [undefined, "sometimes"]) {
+      const decision = await evaluateAthenaPermission({ rawRole: "owner", orgId: "org-1", userId: "user-1", request: tool({ confirmationPolicy, confirmationPolicyEnabled: true }) });
+      expect(decision.decision).toBe("deny");
+      expect(decision.reasonCode).toBe("athena_permission_missing_confirmation_policy");
+    }
+  });
+
+  it("enabled: permission denial and medium/high risk classification are unchanged", async () => {
+    const denied = await evaluateAthenaPermission({ rawRole: "technician", orgId: "org-1", userId: "user-1", request: tool({ requiredPermissions: ["dispatch.manage"], confirmationPolicy: "always", confirmationPolicyEnabled: true }) });
+    expect(denied.decision).toBe("deny");
+    expect(denied.reasonCode).toBe("athena_permission_denied_missing_permission");
+    const risky = await evaluateAthenaPermission({ rawRole: "owner", orgId: "org-1", userId: "user-1", request: tool({ risk: "high", confirmationPolicy: "never", confirmationPolicyEnabled: true }) });
+    expect(risky.decision).toBe("approval_required");
+    expect(risky.reasonCode).toBe("athena_permission_approval_required_risk_high");
+  });
+});

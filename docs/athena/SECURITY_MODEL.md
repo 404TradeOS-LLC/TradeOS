@@ -81,7 +81,14 @@ Provider selection and capability discovery share the same server-side decision.
 - object scope: when a tool declares `resourceScope`, Athena resolves
   job/customer/estimate/costbook-item scope before execution;
 - approval gate: medium/high-risk actions fail closed unless a valid approval is
-  presented;
+  presented. Audit finding 14 (2026-12-27, dark): a tool's declared
+  `confirmationPolicy` (contextual/always) is now also consulted by the A4
+  permission gate, the A6 action engine, and the tool-registry dispatcher —
+  but only when `ATHENA_CONFIRMATION_POLICY_ENABLED=true`. The flag defaults
+  OFF, preserving the armed no-approval posture (founder decision,
+  2026-12-04) byte-for-byte; enabling it is a founder decision. In enabled
+  mode a missing/invalid declaration fails closed, and a contextual/always
+  tool executes only with a verified, bound approval;
 - audit trail: request, context, tool consideration, action attempt, approval
   request, completion, and failure can be recorded with actor and organization
   metadata. S043 adds fixed security events for authenticated requests,

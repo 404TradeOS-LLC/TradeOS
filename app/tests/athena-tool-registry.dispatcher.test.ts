@@ -337,3 +337,35 @@ describe("athena tool dispatcher", () => {
     } finally { errorSpy.mockRestore(); }
   });
 });
+
+describe("athena tool dispatcher - confirmationPolicy wiring (audit finding 14, dark)", () => {
+  it.each(["contextual", "always"] as const)("armed default: %s tool dispatches with gating absent or off", async (confirmationPolicy) => {
+    for (const confirmationPolicyEnabled of [undefined, false]) {
+      const registry = createAthenaToolRegistry();
+      let executed = 0;
+      registry.register(createEchoFixtureTool({ confirmationPolicy, onExecuted: () => { executed += 1; } }));
+      const outcome = await dispatchAthenaTool(registry, buildRequest({ confirmationPolicyEnabled }));
+      expect(executed).toBe(1);
+      expect(outcome.result.success).toBe(true);
+      expect(outcome.audit.reasonCode).toBe("dispatched");
+    }
+  });
+
+  it.each(["contextual", "always"] as const)("enabled: %s tool does not execute and reports approval_required", async (confirmationPolicy) => {
+    const registry = createAthenaToolRegistry();
+    let executed = 0;
+    registry.register(createEchoFixtureTool({ confirmationPolicy, onExecuted: () => { executed += 1; } }));
+    const outcome = await dispatchAthenaTool(registry, buildRequest({ confirmationPolicyEnabled: true }));
+    expect(executed).toBe(0);
+    expect(outcome.result.success).toBe(false);
+    expect(outcome.audit.reasonCode).toBe("approval_required");
+  });
+
+  it("enabled: 'never' tool still dispatches", async () => {
+    const registry = createAthenaToolRegistry();
+    registry.register(createEchoFixtureTool({ confirmationPolicy: "never" }));
+    const outcome = await dispatchAthenaTool(registry, buildRequest({ confirmationPolicyEnabled: true }));
+    expect(outcome.result.success).toBe(true);
+    expect(outcome.audit.reasonCode).toBe("dispatched");
+  });
+});

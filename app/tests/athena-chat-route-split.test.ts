@@ -43,6 +43,7 @@ jest.mock("../modules/athena-kernel/configuration", () => ({
       actionEngineEnabled: false,
       observabilityEnabled: false,
       webResearchEnabled: false,
+      confirmationPolicyEnabled: false,
     },
     dailySpendCapUsd: 1,
     draftCapability: { state: "effective", provider: "fake" },

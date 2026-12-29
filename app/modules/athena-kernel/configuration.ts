@@ -14,6 +14,7 @@ export interface AthenaFeatureFlags {
   actionEngineEnabled: boolean;
   observabilityEnabled: boolean;
   webResearchEnabled: boolean;
+  confirmationPolicyEnabled: boolean;
 }
 
 function parseBooleanFlag(value: string | undefined, fallback: boolean): boolean {
@@ -64,6 +65,18 @@ export function getAthenaFlags(env: NodeJS.ProcessEnv = process.env): AthenaFeat
     // the D4 sub-budget must also pass (webResearchPolicy.ts). Do not set
     // this in production until staging evidence + eval floor 1.0 pass.
     webResearchEnabled: parseBooleanFlag(env.ATHENA_WEB_RESEARCH_ENABLED, false),
+    // Audit finding 14 (Dec 27, 2026): tool confirmationPolicy
+    // ("never"|"contextual"|"always") was registry-validated but consulted
+    // by no text-channel gate, and every registered tool is risk "low", so
+    // the risk gate alone never required approval. This flag wires the
+    // declared policy into the permission/action-engine/dispatcher gates.
+    // It ships OFF and must stay off by default: Athena is armed with no
+    // approval step (founder decision, Dec 4, 2026), and with this flag
+    // unset every gate returns exactly its pre-wiring decision. Only an
+    // explicit ATHENA_CONFIRMATION_POLICY_ENABLED=true makes a
+    // contextual/always tool require a verified approval. Enabling it is
+    // a founder decision, not an operator toggle to flip casually.
+    confirmationPolicyEnabled: parseBooleanFlag(env.ATHENA_CONFIRMATION_POLICY_ENABLED, false),
   };
 }
 

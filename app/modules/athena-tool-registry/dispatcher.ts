@@ -17,6 +17,7 @@ import { evaluateAthenaSecurityRisk } from "../athena-security/riskEngine";
 import { evaluateAthenaToolPolicy, hasAllRequiredFeatureFlags } from "./policy";
 import type { AthenaToolPolicyDecision } from "./policy";
 import type { AthenaToolRegistry } from "./registry";
+import type { AthenaToolDefinition } from "./types";
 import { assertValidAthenaToolResult } from "./resultEnvelope";
 import { AthenaToolDispatchAudit, AthenaToolDispatchOutcome, AthenaToolError, AthenaToolResult, AthenaToolRisk } from "./types";
 
@@ -32,6 +33,9 @@ export interface AthenaToolDispatchRequest<TInput = unknown> {
   traceId: string;
   executionId: string;
   approvalId?: string;
+  // Audit finding 14 wiring (dark, default off): see policy.ts. Absent
+  // preserves the armed no-approval dispatch exactly.
+  confirmationPolicyEnabled?: boolean;
   featureFlags: string[];
   // External cancellation source (e.g. a future kernel's own AbortSignal),
   // separate from the dispatcher-owned deadline below - mirrors
@@ -115,8 +119,8 @@ async function raceWithTimeout<T>(work: (signal: AbortSignal) => Promise<T>, tim
 // feature flag always forces "deny" even if risk would otherwise only
 // require approval - flag gating controls whether a caller may know the
 // tool exists at all, which is a stronger requirement than risk approval.
-function resolveDispatchDecision(candidate: { permissions: string[]; risk: AthenaToolRisk; requiredFeatureFlags?: string[] }, request: Pick<AthenaToolDispatchRequest, "role" | "featureFlags">): AthenaToolPolicyDecision {
-  const policyDecision = evaluateAthenaToolPolicy(request.role, candidate);
+function resolveDispatchDecision(candidate: { permissions: string[]; risk: AthenaToolRisk; confirmationPolicy?: AthenaToolDefinition["confirmationPolicy"]; requiredFeatureFlags?: string[] }, request: Pick<AthenaToolDispatchRequest, "role" | "featureFlags" | "confirmationPolicyEnabled">): AthenaToolPolicyDecision {
+  const policyDecision = evaluateAthenaToolPolicy(request.role, candidate, { confirmationPolicyEnabled: request.confirmationPolicyEnabled });
   if (!hasAllRequiredFeatureFlags(candidate.requiredFeatureFlags, request.featureFlags)) {
     return { ...policyDecision, decision: "deny" };
   }

@@ -1082,6 +1082,15 @@ replayed as if execution succeeded. Mobile field context remains
 forwarded into downstream tool execution and the model-provider seam without
 changing authorization, selected scope, or the public request shape.
 
+Text-channel confirmation gating is dark by default (audit finding 14,
+2026-12-27): with `ATHENA_CONFIRMATION_POLICY_ENABLED` unset or not `true`,
+chat tool execution keeps the armed no-approval behavior exactly (founder
+decision, 2026-12-04) and no request/response shape changes. Only an explicit
+`ATHENA_CONFIRMATION_POLICY_ENABLED=true` makes a low-risk tool declaring
+`confirmationPolicy: contextual|always` require a verified approval before
+execution; the existing approval-required response path then applies. The
+flag is not reported by `GET /api/v1/athena/capabilities`.
+
 The optional `idempotencyKey` is a caller-generated, trimmed, non-empty retry key
 of at most 200 characters. It is not an approval token and grants no permission.
 The controller forwards that stable retry key through the existing kernel seam

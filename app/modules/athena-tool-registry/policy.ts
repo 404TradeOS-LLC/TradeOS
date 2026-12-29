@@ -40,10 +40,27 @@ export function hasAllRequiredFeatureFlags(required: readonly string[] | undefin
   return required.every((flag) => actorFlags.includes(flag));
 }
 
-export function evaluateAthenaToolPolicy(role: CanonicalRole, tool: Pick<AthenaToolDefinition, "permissions" | "risk">): AthenaToolPolicyDecision {
+export function evaluateAthenaToolPolicy(
+  role: CanonicalRole,
+  tool: Pick<AthenaToolDefinition, "permissions" | "risk"> & Partial<Pick<AthenaToolDefinition, "confirmationPolicy">>,
+  options: { confirmationPolicyEnabled?: boolean } = {}
+): AthenaToolPolicyDecision {
   const granted = getRolePermissions(role) as readonly string[];
   const allowed = hasAllRequiredPermissions(role, tool.permissions);
-  const decision: AthenaToolPolicyDecision["decision"] = !allowed ? "deny" : tool.risk === "low" ? "allow" : "approval_required";
+  // Audit finding 14 wiring (dark, default off): only an explicit
+  // confirmationPolicyEnabled upgrades a low-risk contextual/always tool
+  // to approval_required. Default/absent is byte-identical to the armed
+  // no-approval posture (founder decision, Dec 4, 2026). An enabled
+  // caller that supplies no declaration fails closed as approval_required
+  // (never a silent allow); the dispatcher always passes the resolved
+  // tool's registry-validated declaration.
+  const confirmationApprovalRequired =
+    options.confirmationPolicyEnabled === true && tool.risk === "low" && tool.confirmationPolicy !== "never";
+  const decision: AthenaToolPolicyDecision["decision"] = !allowed
+    ? "deny"
+    : tool.risk !== "low" || confirmationApprovalRequired
+      ? "approval_required"
+      : "allow";
   return {
     decision,
     role,

@@ -118,6 +118,26 @@ export async function evaluateAthenaPermission(input: AthenaPermissionPolicyInpu
     return decision;
   }
   if (request.risk === "low") {
+    // Audit finding 14 wiring (dark, default off): every registered tool
+    // is risk "low", so the risk branch alone can never require approval
+    // and the declared confirmationPolicy was consulted nowhere on the
+    // text channel. Only when confirmation gating is explicitly enabled
+    // does a contextual/always declaration upgrade this allow to
+    // approval_required (the action engine then verifies a bound
+    // approval before executing). With the flag off/absent — the armed
+    // no-approval posture the founder set Dec 4, 2026 — this branch is
+    // byte-identical to before. Enabled mode fails closed on a missing
+    // or invalid declaration rather than silently allowing: a caller
+    // that turns gating on must supply the registry-validated policy.
+    if (request.confirmationPolicyEnabled === true && request.confirmationPolicy !== "never") {
+      if (request.confirmationPolicy === "contextual" || request.confirmationPolicy === "always") {
+        decision.decision = "approval_required";
+        decision.reasonCode = `athena_permission_approval_required_confirmation_${request.confirmationPolicy}`;
+        return decision;
+      }
+      decision.reasonCode = "athena_permission_missing_confirmation_policy";
+      return decision;
+    }
     decision.decision = "allow";
     decision.reasonCode = "athena_permission_allowed";
   } else {
