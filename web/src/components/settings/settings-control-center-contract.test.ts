@@ -358,15 +358,12 @@ test("Settings shows no sample-data sections or invented records", async () => {
 test("Push stays disabled and honest until a delivery path exists", async () => {
   const schema = await readSource("./settings-schema.tsx");
   const source = await readSource("./settings-console.tsx");
-  const push = schema.split('key: "pushNotifications",')[1].split("}),")[0];
-
   // No service worker / web-push / VAPID path exists in web or app, so
-  // the toggle must not accept a preference nothing can deliver.
-  assert.match(push, /label: "Push \(not available yet\)"/);
-  assert.match(push, /No push delivery is connected yet, so this stays off/);
-  assert.match(push, /disabled: true/);
+  // Lane F cuts the toggle entirely (stored value retained, never
+  // editable) rather than accepting a preference nothing can deliver.
+  assert.ok(!schema.includes('key: "pushNotifications"'));
   assert.doesNotMatch(schema, /Browser or future mobile push notifications/);
-  assert.match(source, /disabled=\{field\.disabled\}/);
+  assert.match(source, /disabled=\{readOnly \|\| field\.disabled\}/);
 });
 
 test("Pricing policy empty state explains the legacy suggestion mapping", async () => {
