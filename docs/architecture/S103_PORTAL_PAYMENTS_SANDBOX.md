@@ -90,3 +90,45 @@ idempotency identity) on retry, so provider timeouts cannot orphan
 or duplicate money operations. Connect onboarding returns to the
 real `/settings/payments` page, whose authenticated action mints a
 fresh account link for expired links. Livemode fence unchanged/OFF.
+
+## S103 disputes (design approved 2026-12-26, sandbox-only, dark, local)
+
+Billy approved the dispute design sandbox-only (5 Figma frames
+1474:45031/45059/45085/45108/45124, APPROVED DESIGN — NOT BUILT at
+approval; canonizing/approving ≠ enabling). Built locally, unpushed,
+livemode fence OFF unchanged; live activation still needs Billy's
+explicit word + §13 checklist.
+
+Audit finding: the merged sandbox handled disputes only as an attempt
+`failure_code` flag (`dispute_open`/`dispute_lost`) plus a lost-dispute
+reversal row — no dispute record, no owner surface, `charge.dispute.updated`
+ignored, portal still offered online payment while a dispute was open.
+
+Built (embedded design calls):
+- `payment_disputes` table (migration `20261226190000_add_payment_disputes_s103`,
+  additive, forced RLS, `livemode` constrained false): dispute facts only
+  (amount/reason/status/evidence deadline), owner/admin select+write RLS,
+  **no portal policy** — portal sessions cannot read dispute rows.
+- Webhook: `charge.dispute.created/updated/funds_withdrawn/funds_reinstated/closed`
+  with authoritative `/disputes/:id` re-retrieval on the connected account;
+  unknown status / non-USD / live-mode objects quarantine. Lost disputes
+  keep the exactly-once reversal (capped at attempt amount) reopening the
+  balance; won/closed clear the open flag.
+- Owner/admin card + banner on the invoice page
+  (`GET /api/v1/portal-payments/invoices/:invoiceId/disputes`, owner/admin
+  only, `enabled:false` + no rows while the fence is off so the UI hides).
+- Stripe link-out for evidence: `POST .../disputes/:disputeId/stripe-link`
+  mints a single-use Express Dashboard login link; TradeOS collects no
+  evidence.
+- Portal silent while open: eligibility hides online payment and checkout
+  refuses generically (no dispute mention) while an attempt carries
+  `dispute_open`; refunds on a disputed payment are refused until resolved.
+- Gated re-request, never auto-send: `POST .../disputes/:disputeId/re-request`
+  requires `{confirm:true}` from an owner/admin, only for a closed lost
+  dispute with a reopened balance, recorded once
+  (`re_requested_at/by`); it sends no email/portal message — sending the
+  invoice again stays the manual owner action.
+
+Still gated: staging proof (test-mode dispute simulation, login-link
+landing, RLS legs), migration apply, push/PR/merge, and Billy's explicit
+live word + §13 before any live dispute touches real money.

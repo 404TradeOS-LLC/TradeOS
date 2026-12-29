@@ -9,6 +9,7 @@ import { verifyStripeWebhook } from "../../modules/billing/stripeRest";
 
 const service = new PortalPaymentsService();
 const paySchema = z.object({ amountCents: z.number().int().positive().optional() }).strict();
+const reRequestSchema = z.object({ confirm: z.literal(true) }).strict();
 const refundSchema = z
   .object({
     amountCents: z.number().int().positive().optional(),
@@ -47,6 +48,23 @@ export const portalPaymentsController = {
     const auth = requireRoles(req, ["owner", "admin"]);
     const input = refundSchema.parse(req.body ?? {});
     res.status(201).json(await service.refund(auth, String(req.params.paymentId), input));
+  },
+
+  // S103 disputes (design 2026-12-26): owner/admin only, sandbox-dark.
+  async invoiceDisputes(req: Request, res: Response) {
+    const auth = requireRoles(req, ["owner", "admin"]);
+    res.json(await service.listInvoiceDisputes(auth, String(req.params.invoiceId)));
+  },
+
+  async disputeStripeLink(req: Request, res: Response) {
+    const auth = requireRoles(req, ["owner", "admin"]);
+    res.status(201).json(await service.createDisputeStripeLink(auth, String(req.params.disputeId)));
+  },
+
+  async disputeReRequest(req: Request, res: Response) {
+    const auth = requireRoles(req, ["owner", "admin"]);
+    const input = reRequestSchema.parse(req.body ?? {});
+    res.status(201).json(await service.confirmDisputeReRequest(auth, String(req.params.disputeId), input.confirm));
   },
 
   async connectWebhook(req: Request, res: Response) {

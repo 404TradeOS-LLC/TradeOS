@@ -48,6 +48,7 @@ jest.mock("../db/client", () => ({
   prisma: {
     comment: {
       findMany: jest.fn(),
+      findFirst: jest.fn(),
       create: jest.fn(),
     },
   },
@@ -555,6 +556,8 @@ describe("jobsController", () => {
         entityId: "job-1",
         body: "Component replaced, site left clean.",
         authorUserId: "tech-1",
+        // Online note path: no client mutation id (offline dedupe dark).
+        clientMutationId: null,
       },
     });
     expect((res as any).status).toHaveBeenCalledWith(201);
@@ -577,6 +580,108 @@ describe("jobsController", () => {
     await expect(jobsController.listNotes(req, responseDouble())).rejects.toMatchObject({ statusCode: 404 });
     expect(prisma.comment.create).not.toHaveBeenCalled();
     expect(prisma.comment.findMany).not.toHaveBeenCalled();
+  });
+
+  // Offline dedupe scope (audit finding 2026-12-27): (orgId,
+  // clientMutationId) alone must not prove a replay is the same note.
+  describe("addNote clientMutationId replay scope", () => {
+    const mutationId = "10000000-0000-4000-8000-0000000000aa";
+    const recorded = {
+      id: "note-1",
+      orgId: "org-1",
+      entityType: "job",
+      entityId: "job-1",
+      body: "Gate code is on the work order.",
+      authorUserId: "tech-1",
+      clientMutationId: mutationId,
+    };
+
+    function replayReq(overrides: { jobId?: string; body?: string; userId?: string } = {}) {
+      return {
+        params: { jobId: overrides.jobId ?? "job-1" },
+        body: { body: overrides.body ?? recorded.body, clientMutationId: mutationId },
+        orgId: "org-1",
+        auth: { userId: overrides.userId ?? "tech-1", orgId: "org-1", role: "technician" },
+      } as any;
+    }
+
+    function commentMock() {
+      return (jest.requireMock("../db/client") as {
+        prisma: { comment: { create: jest.Mock; findFirst: jest.Mock } };
+      }).prisma.comment;
+    }
+
+    it("returns the recorded note on an exact replay without creating a duplicate", async () => {
+      getById.mockResolvedValue({ id: "job-1" });
+      const comment = commentMock();
+      comment.findFirst.mockResolvedValue(recorded);
+      const res = responseDouble();
+
+      await jobsController.addNote(replayReq(), res);
+
+      expect(comment.findFirst).toHaveBeenCalledWith({
+        where: { orgId: "org-1", clientMutationId: mutationId },
+      });
+      expect(comment.create).not.toHaveBeenCalled();
+      expect((res as any).status).toHaveBeenCalledWith(200);
+      expect((res as any).json).toHaveBeenCalledWith(recorded);
+    });
+
+    it.each([
+      ["a different job", { jobId: "job-2" }],
+      ["a different author", { userId: "tech-2" }],
+      ["a different body", { body: "A completely different note." }],
+    ])("rejects a reused clientMutationId with %s instead of silently dropping the note", async (_label, overrides) => {
+      getById.mockResolvedValue({ id: "job-1" });
+      const comment = commentMock();
+      comment.findFirst.mockResolvedValue(recorded);
+      const res = responseDouble();
+
+      await expect(jobsController.addNote(replayReq(overrides), res)).rejects.toMatchObject({
+        statusCode: 409,
+      });
+      expect(comment.create).not.toHaveBeenCalled();
+      // The refusal must not leak the recorded note to the caller.
+      expect((res as any).json).not.toHaveBeenCalled();
+    });
+
+    it("applies the same scope check when the concurrent-flush race loses (P2002)", async () => {
+      getById.mockResolvedValue({ id: "job-1" });
+      const comment = commentMock();
+      comment.findFirst
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce(recorded);
+      comment.create.mockRejectedValue(Object.assign(new Error("unique"), { code: "P2002" }));
+
+      await expect(
+        jobsController.addNote(replayReq({ body: "Raced with different text." }), responseDouble()),
+      ).rejects.toMatchObject({ statusCode: 409 });
+    });
+
+    it("returns the race winner on an exact P2002 replay", async () => {
+      getById.mockResolvedValue({ id: "job-1" });
+      const comment = commentMock();
+      comment.findFirst
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce(recorded);
+      comment.create.mockRejectedValue(Object.assign(new Error("unique"), { code: "P2002" }));
+      const res = responseDouble();
+
+      await jobsController.addNote(replayReq(), res);
+
+      expect((res as any).status).toHaveBeenCalledWith(200);
+      expect((res as any).json).toHaveBeenCalledWith(recorded);
+    });
+
+    it("rejects an oversized queued note on the dedupe path", async () => {
+      getById.mockResolvedValue({ id: "job-1" });
+      const comment = commentMock();
+
+      await expect(
+        jobsController.addNote(replayReq({ body: "x".repeat(5_001) }), responseDouble()),
+      ).rejects.toThrow();
+      expect(comment.create).not.toHaveBeenCalled();
+    });
   });
 
 });

@@ -774,6 +774,32 @@ export interface EstimateLineItem {
    * null when no supplier material price backs the line.
    */
   priceReadiness?: EstimateLinePriceReadiness;
+  /**
+   * Historical recipe/version/mapping snapshot captured when an
+   * assembly-backed line was created (#518). Null for cost-item/custom
+   * lines and lines written before snapshots existed.
+   */
+  recipeSnapshot?: {
+    assemblyId: string;
+    assemblyCode: string;
+    assemblyName: string;
+    recipeId: string | null;
+    recipeVersion: number | null;
+    wasteOverridePct: number | null;
+    productionRateFactor: number | null;
+    capturedAt: string;
+    components: Array<{
+      componentKey: string | null;
+      costItemId: string | null;
+      costItemCode: string | null;
+      costItemName: string | null;
+      childAssemblyId: string | null;
+      childRecipeId: string | null;
+      childRecipeVersion: number | null;
+      quantityPerUnit: number;
+      unitOfMeasure: string | null;
+    }>;
+  } | null;
 }
 
 export type EstimateDetail = Estimate & { lineItems: EstimateLineItem[] };

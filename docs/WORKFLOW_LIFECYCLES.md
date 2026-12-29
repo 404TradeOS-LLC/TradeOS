@@ -616,3 +616,5 @@ As of 2026-12-27, the following draft PRs were `status:do-not-merge` — not mer
 | #1638 | feat(518): catalog price-freshness surfacing + estimate-line recipe snapshots |
 | #1641 | feat(documents): Copperline print/style/remaining + Brand Studio document settings (dark) |
 Draft note (2026-12-27, Copperline pixel-pass defects, stacked on #1669, status:do-not-merge): proposal/contract PDFs omit placeholder terms/payment-schedule sections when unsupplied, proposal subtotal foots to displayed lines, D2 label prints once, invoice PDFs drop raw UUID with Progress/Final titles. Not merged/deployed/enabled.
+
+Note (2026-12-28, Train C-M2): S103 dispute lifecycle surface lands dark/sandbox only (#1662, portal-silent, gated re-request never auto-sent, livemode constrained false); field offline note outbox lifecycle lands dark (#1661/#1702, clientMutationId dedupe, SW app-shell). No lifecycle is enabled in production by this batch; staging apply proof post-merge, production migration approval Billy's click.
