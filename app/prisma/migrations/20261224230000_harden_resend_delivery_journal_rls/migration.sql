@@ -171,9 +171,10 @@ BEGIN
     WHEN 'email.suppressed' THEN 'suppressed'
     ELSE NULL
   END;
-  v_expected_suppression :=
+  v_expected_suppression := COALESCE(
     p_event_type = 'email.complained'
-    OR (p_event_type = 'email.bounced' AND p_metadata ->> 'bounceType' = 'Permanent');
+    OR (p_event_type = 'email.bounced' AND p_metadata ->> 'bounceType' = 'Permanent'),
+    false);
   IF p_next_status IS DISTINCT FROM v_expected_status
      OR p_mark_suppression_candidate IS DISTINCT FROM v_expected_suppression THEN
     RAISE EXCEPTION 'Inconsistent resend delivery event outcome' USING ERRCODE = '22023';

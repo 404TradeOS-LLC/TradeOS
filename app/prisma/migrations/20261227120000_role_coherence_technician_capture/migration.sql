@@ -69,7 +69,7 @@ for update using (
 create policy project_files_technician_photo_insert_policy on public.project_files
 for insert with check (
   (select public.current_app_role()) = 'technician'
-  and project_files.file_type like 'image/%'
+  and (project_files.file_type = 'photo' or project_files.file_type like 'image/%')
   and exists (
     select 1
     from public.jobs j

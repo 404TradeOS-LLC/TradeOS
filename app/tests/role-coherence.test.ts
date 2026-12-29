@@ -198,6 +198,13 @@ describe("technician assigned-job capture", () => {
       .rejects.toMatchObject({ statusCode: 403 });
     expect(mockPrisma.projectFile.create).not.toHaveBeenCalled();
   });
+  it("assigned technician uploads with the intake payload fileType photo", async () => {
+    mockPrisma.jobAssignment.findFirst.mockResolvedValue({ id: "a-1" });
+    await projectFilesController.create(req("technician", {
+      params: { id: PROJECT }, body: { ...photoBody, fileType: "photo" },
+    }), res());
+    expect(mockPrisma.projectFile.create).toHaveBeenCalled();
+  });
   it("assigned technician cannot upload non-photo documents", async () => {
     mockPrisma.jobAssignment.findFirst.mockResolvedValue({ id: "a-1" });
     await expect(projectFilesController.create(req("technician", {

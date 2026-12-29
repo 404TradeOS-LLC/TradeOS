@@ -284,12 +284,14 @@ for insert with check (
 create policy comments_update_policy on public.comments
 for update using (
   org_id = (select public.current_app_org_id())
+  and (select public.current_app_can_write())
   and (
     author_user_id = (select public.current_app_user_id())
     or (select public.current_app_can_write_operations())
   )
 ) with check (
   org_id = (select public.current_app_org_id())
+  and (select public.current_app_can_write())
   and (
     author_user_id = (select public.current_app_user_id())
     or (select public.current_app_can_write_operations())
@@ -298,6 +300,7 @@ for update using (
 create policy comments_delete_policy on public.comments
 for delete using (
   org_id = (select public.current_app_org_id())
+  and (select public.current_app_can_write())
   and (
     author_user_id = (select public.current_app_user_id())
     or (select public.current_app_can_write_operations())

@@ -699,7 +699,7 @@ export const projectFilesController = {
 
     const input = projectFileSchema.parse(req.body);
     const auth = await assertFieldCaptureAccess(req, project.id);
-    if (auth.role === "technician" && !input.fileType.startsWith("image/")) {
+    if (auth.role === "technician" && input.fileType !== "photo" && !input.fileType.startsWith("image/")) {
       throw new ApiError(403, "Technicians may only upload photos on assigned jobs");
     }
     assertProjectFileStorageContainment(project.id, input);
