@@ -33,6 +33,13 @@ export interface SettingsFieldDefinition {
   placeholder?: string;
   options?: SettingsFieldOption[];
   keywords?: string[];
+  /**
+   * Capability truth: a disabled field names a channel with no delivery
+   * path behind it. It stays visible and honest instead of accepting a
+   * preference the product cannot honor. Remove only when the delivery
+   * path is built and staging-proved.
+   */
+  disabled?: boolean;
 }
 
 export interface SettingsAssetDefinition {
@@ -736,8 +743,10 @@ export const settingsSections: SettingsSectionDefinition[] = [
           field({
             key: "pushNotifications",
             kind: "toggle",
-            label: "Push",
-            description: "Browser or future mobile push notifications.",
+            label: "Push (not available yet)",
+            description:
+              "No push delivery is connected yet, so this stays off. Email and digest are unaffected.",
+            disabled: true,
           }),
           field({
             key: "reminderTiming",

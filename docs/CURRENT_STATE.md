@@ -3335,3 +3335,5 @@ change): set `TRUST_PROXY="1"` in Vercel Production + Preview for the
 backend project so the IP ceilings and IP logging use the real client
 IP. Draft + `status:do-not-merge`; no merge/deploy/enablement.
 Note (2026-12-28, #1632): S096 nightly regression timeouts, retained run-scoped logs, and flaky rules.
+
+Note (2026-12-28, settings push/pricing, #1618): pending until this PR merges — the Settings push toggle renders disabled and honest (no service-worker/web-push/VAPID delivery path exists; stored value untouched, email/digest unaffected) per Billy 2026-12-25 approval to keep push off, and the pricing-policy empty state clarifies the legacy suggestion is markup-only at 0% overhead with new estimates still starting at 0% (2026-12-11 decision); pricing policy stays empty, no values invented, and markup-mode policy % becomes estimate profit % on apply.
