@@ -68,14 +68,52 @@ export interface ProjectCloseoutDTO {
   updatedAt: string;
 }
 
+export type CloseoutAgreementBasis =
+  | "signed_contract"
+  | "accepted_proposal"
+  | "approved_estimate"
+  | "completed_job";
+
+export interface CloseoutWarning {
+  code: "unpaid_balance";
+  message: string;
+  amount: number;
+  invoiceIds: string[];
+}
+
 export interface CloseoutChecklist {
   completedJobs: { count: number; ids: string[] };
   signedContract: { present: boolean; contractId: string | null };
-  finalInvoice: { present: boolean; invoiceId: string | null };
+  /**
+   * The agreement evidence that lets closeout proceed. A signed contract
+   * is only one basis: an accepted proposal, an approved estimate, or —
+   * for small jobs run without paperwork — the completed job itself each
+   * suffice. `present` is false only when none of those exist yet.
+   */
+  agreement: { present: boolean; basis: CloseoutAgreementBasis | null; sourceId: string | null };
+  finalInvoice: {
+    present: boolean;
+    invoiceId: string | null;
+    status: string | null;
+    amount: number;
+    paidAmount: number;
+    /** Balance still owed across every non-draft, non-voided invoice. */
+    unpaidBalance: number;
+    unpaidInvoiceIds: string[];
+  };
   acceptedProposal: { status: "present" | "missing" | "not_applicable"; proposalId: string | null };
+  acceptedEstimate: { status: "present" | "missing" | "not_applicable"; estimateId: string | null };
   openPunchCount: number;
   missing: string[];
+  /** Non-blocking warnings (unpaid balance): ready stays true, but the
+   * ready/handoff transition requires an explicit acknowledgement that
+   * is recorded on the activity event. */
+  warnings: CloseoutWarning[];
   ready: boolean;
+}
+
+export interface CloseoutTransitionOptions {
+  acknowledgeUnpaidBalance?: boolean;
 }
 
 export interface GetCloseoutResult {

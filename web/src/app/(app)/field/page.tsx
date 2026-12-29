@@ -203,7 +203,7 @@ export default async function FieldPage({
                 key={job.id}
                 href={`/field?job=${encodeURIComponent(job.id)}`}
                 aria-current={job.id === selectedId ? "page" : undefined}
-                className={`min-w-[10rem] shrink-0 rounded-xl border px-3 py-2.5 transition-colors ${
+                className={`min-h-11 min-w-[10rem] shrink-0 rounded-xl border px-3 py-2.5 transition-colors ${
                   job.id === selectedId ? "border-copper bg-copper/10" : "border-border/70 bg-card hover:bg-muted/50"
                 }`}
               >
@@ -231,7 +231,7 @@ export default async function FieldPage({
                 <div className="flex shrink-0 flex-col items-end gap-2">
                   <StatusBadge status={selectedJob.status} />
                   {selectedJob.project?.id && athenaEnabled ? (
-                    <a href={`/projects/${selectedJob.project.id}/jobs/${selectedJob.id}/athena`} className="text-sm font-medium text-copper hover:underline">
+                    <a href={`/projects/${selectedJob.project.id}/jobs/${selectedJob.id}/athena`} className="inline-flex min-h-11 items-center text-sm font-medium text-copper hover:underline">
                       Ask Athena
                     </a>
                   ) : null}
@@ -271,7 +271,7 @@ export default async function FieldPage({
                     <p className="text-xs font-semibold uppercase tracking-[0.14em] text-muted-foreground">Location</p>
                     <p className="mt-1 text-sm font-medium">{formatAddress(selectedJob.serviceAddress)}</p>
                     {addressLink ? (
-                      <a href={addressLink} target="_blank" rel="noreferrer" className="mt-2 inline-flex min-h-10 items-center text-xs font-semibold text-copper hover:underline">
+                      <a href={addressLink} target="_blank" rel="noreferrer" className="mt-2 inline-flex min-h-11 items-center text-xs font-semibold text-copper hover:underline">
                         Open directions
                       </a>
                     ) : null}

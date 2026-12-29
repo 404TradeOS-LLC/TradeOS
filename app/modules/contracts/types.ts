@@ -6,16 +6,21 @@ export interface CreateContractInput {
   termsText?: string;
 }
 
+/**
+ * Staff-recorded (in-person) contract signing. Governed like staff
+ * proposal acceptance: the customer must be present and sign on the
+ * staff device — typed name plus a drawn signature — and the staff
+ * member must explicitly attest the customer was present. Staff
+ * IP/user-agent are never recorded as the signer's.
+ */
 export interface SignContractInput {
   orgId: string;
   actorUserId?: string;
   actorRole?: string;
   signerName: string;
   signerEmail?: string;
-  signatureDataUrl?: string;
-  /** Forwarded client metadata retained with explicit reported provenance. */
-  signatureIpReported?: string;
-  signatureUserAgentReported?: string;
+  signatureDataUrl: string;
+  customerPresentAttested: boolean;
 }
 
 export interface PortalSignContractInput {

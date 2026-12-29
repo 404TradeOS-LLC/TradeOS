@@ -57,38 +57,10 @@ export const costDatabaseController = {
     res.json(await service.listPage(query, requireOrgId(req)));
   },
 
-  async listDivisions(req: Request, res: Response) {
-    requirePermissions(req, ["costbook.read"]);
-    const divisions = await service.listDivisions(requireOrgId(req));
-    res.json(divisions);
-  },
 
-  async createDivision(req: Request, res: Response) {
-    requirePermissions(req, ["costbook.write"]);
-    const schema = z.object({ code: z.string().min(1), name: z.string().min(1), sortOrder: z.coerce.number().int().min(0).optional() });
-    const division = await service.createDivision({ ...schema.parse(req.body), orgId: requireOrgId(req) });
-    res.status(201).json(division);
-  },
 
-  async createCategory(req: Request, res: Response) {
-    requirePermissions(req, ["costbook.write"]);
-    const schema = z.object({ divisionId: z.guid(), code: z.string(), name: z.string(), sortOrder: z.number().optional() });
-    const category = await service.createCategory(schema.parse(req.body));
-    res.status(201).json(category);
-  },
 
-  async createSubcategory(req: Request, res: Response) {
-    requirePermissions(req, ["costbook.write"]);
-    const schema = z.object({ categoryId: z.guid(), code: z.string(), name: z.string(), sortOrder: z.number().optional() });
-    const subcategory = await service.createSubcategory(schema.parse(req.body));
-    res.status(201).json(subcategory);
-  },
 
-  async listSubcategoryCostItems(req: Request, res: Response) {
-    requirePermissions(req, ["costbook.read"]);
-    const items = await service.listSubcategoryCostItems(req.params.subcategoryId, requireOrgId(req));
-    res.json(items);
-  },
 
   /**
    * S094 short-transaction split (costbook-search-concurrent), following
@@ -156,11 +128,4 @@ export const costDatabaseController = {
     res.json(breakdown);
   },
 
-  async bulkImport(req: Request, res: Response) {
-    requirePermissions(req, ["costbook.write"]);
-    const schema = z.object({ rows: z.array(createCostItemSchema) }).strict();
-    const { rows } = schema.parse(req.body);
-    const result = await service.bulkImport(requireOrgId(req), rows);
-    res.json(result);
-  },
 };

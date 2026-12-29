@@ -11,11 +11,11 @@ import { ActivityTimelineService } from "../intelligence/service";
 import { getDefaultAthenaEventService } from "../athena-events/service";
 import { legacyProjectStatusMap, legacyProposalStatusMap, normalizeEstimateStatus, normalizeProposalStatus } from "../../domain";
 import { verifyDraftClaims } from "../athena-kernel/truthprotocol";
-import { buildSendClaimsForEstimate, latestVerifiedSnapshot } from "./sendClaims";
+import { buildSendClaimsForEstimate, frozenSnapshotTextState, latestVerifiedSnapshot } from "./sendClaims";
 import type { SendRefusedLine, SendSnapshot } from "./sendClaims";
 import { clampQueueLimit, decodeUpdatedAtCursor, encodeUpdatedAtCursor, buildUpdatedAtRange, QueuePage } from "../shared/pagination";
 import { expandCanonicalStatusFilter } from "../shared/statusFilter";
-import { CreateProposalAllowanceInput, CreateProposalInput, CreateProposalSelectionInput, ProposalAllowanceDTO, ProposalDTO, ProposalDeliveryDTO, ProposalDraftPreviewDTO, ProposalQueueFilters, ProposalQueueItemDTO, ProposalSelectionDTO, ProposalSelectionStatus, UpdateProposalAllowanceInput, UpdateProposalSelectionInput } from "./types";
+import { CreateProposalAllowanceInput, CreateProposalInput, CreateProposalSelectionInput, ProposalAllowanceDTO, ProposalChildDeleteResult, ProposalDTO, ProposalDeliveryDTO, ProposalDraftPreviewDTO, ProposalQueueFilters, ProposalQueueItemDTO, ProposalSelectionDTO, ProposalSelectionStatus, UpdateProposalAllowanceInput, UpdateProposalInput, UpdateProposalSelectionInput } from "./types";
 import { isValidSignatureDataUrl } from "./signatureValidation";
 import {
   assertDocumentEmailConfigured,
@@ -406,8 +406,37 @@ export class ProposalsService {
    * with, and a child-only change left updatedAt untouched. Runs inside
    * the same transaction as the child write, under the parent row lock.
    */
-  private async bumpProposalRevision(proposalId: string): Promise<void> {
-    await prisma.proposal.update({ where: { id: proposalId }, data: { updatedAt: new Date() } });
+  private async bumpProposalRevision(proposalId: string): Promise<string> {
+    const updatedAt = new Date();
+    await prisma.proposal.update({ where: { id: proposalId }, data: { updatedAt } });
+    return updatedAt.toISOString();
+  }
+
+  /**
+   * Optimistic-concurrency guard for child mutations, checked under the
+   * parent row lock before the child write. The staff editor sends the
+   * revision it rendered; if another writer advanced the proposal first,
+   * the child write refuses instead of bumping past that edit — so the
+   * editor can adopt the returned revision after its own child change
+   * (preserving unsaved fields) without ever adopting a revision that
+   * contains someone else's unsaved-over edit. Omitted token (older
+   * clients) keeps the previous unguarded behavior.
+   */
+  private async assertChildMutationRevision(
+    proposalId: string,
+    expectedUpdatedAt: string | undefined,
+    orgId?: string
+  ): Promise<void> {
+    const expected = parseExpectedUpdatedAt(expectedUpdatedAt);
+    if (!expected) return;
+    const row = await prisma.proposal.findFirst({
+      where: { id: proposalId, project: orgId ? { orgId } : undefined },
+      select: { updatedAt: true },
+    });
+    if (!row) throw new ApiError(404, `Proposal ${proposalId} not found`);
+    if (row.updatedAt.getTime() !== expected.getTime()) {
+      throw new ApiError(409, "This proposal changed since you opened it — reload the page to see the latest version before saving.", { code: "proposal_revision_conflict" });
+    }
   }
 
   /**
@@ -439,6 +468,7 @@ export class ProposalsService {
   private async createSelectionInTransaction(proposalId: string, input: CreateProposalSelectionInput, orgId?: string): Promise<ProposalSelectionDTO> {
     await this.lockProposalForMutation(proposalId);
     const parent = await this.findEditableProposal(proposalId, orgId);
+    await this.assertChildMutationRevision(proposalId, input.expectedUpdatedAt, orgId);
     const validated = validateSelectionInput(input);
     if (validated.label === undefined) throw new ApiError(400, "Selection label must be 1-120 characters");
     const childOrgId = parent.project.orgId ?? orgId;
@@ -460,8 +490,8 @@ export class ProposalsService {
         dueDate: validated.dueDate ?? null,
       },
     });
-    await this.bumpProposalRevision(proposalId);
-    return toSelectionDTO(row);
+    const proposalUpdatedAt = await this.bumpProposalRevision(proposalId);
+    return { ...toSelectionDTO(row), proposalUpdatedAt };
   }
 
   async updateSelection(selectionId: string, proposalId: string, input: UpdateProposalSelectionInput, orgId?: string): Promise<ProposalSelectionDTO> {
@@ -470,6 +500,7 @@ export class ProposalsService {
 
   private async updateSelectionInTransaction(selectionId: string, proposalId: string, input: UpdateProposalSelectionInput, orgId?: string): Promise<ProposalSelectionDTO> {
     await this.lockProposalForMutation(proposalId);
+    await this.assertChildMutationRevision(proposalId, input.expectedUpdatedAt, orgId);
     const validated = validateSelectionInput(input, true);
     const updated = await prisma.proposalSelection.updateMany({
       where: {
@@ -489,17 +520,30 @@ export class ProposalsService {
       },
     });
     if (updated.count !== 1) throw await this.selectionWriteError(selectionId, proposalId, orgId);
-    await this.bumpProposalRevision(proposalId);
+    const proposalUpdatedAt = await this.bumpProposalRevision(proposalId);
     const row = await prisma.proposalSelection.findFirstOrThrow({ where: { id: selectionId } });
-    return toSelectionDTO(row);
+    return { ...toSelectionDTO(row), proposalUpdatedAt };
   }
 
-  async deleteSelection(selectionId: string, proposalId: string, orgId?: string): Promise<void> {
-    return this.inProposalMutationTransaction(() => this.deleteSelectionInTransaction(selectionId, proposalId, orgId));
+  async deleteSelection(
+    selectionId: string,
+    proposalId: string,
+    orgId?: string,
+    expectedUpdatedAt?: string
+  ): Promise<ProposalChildDeleteResult> {
+    return this.inProposalMutationTransaction(() =>
+      this.deleteSelectionInTransaction(selectionId, proposalId, orgId, expectedUpdatedAt)
+    );
   }
 
-  private async deleteSelectionInTransaction(selectionId: string, proposalId: string, orgId?: string): Promise<void> {
+  private async deleteSelectionInTransaction(
+    selectionId: string,
+    proposalId: string,
+    orgId?: string,
+    expectedUpdatedAt?: string
+  ): Promise<ProposalChildDeleteResult> {
     await this.lockProposalForMutation(proposalId);
+    await this.assertChildMutationRevision(proposalId, expectedUpdatedAt, orgId);
     const deleted = await prisma.proposalSelection.deleteMany({
       where: {
         id: selectionId,
@@ -512,7 +556,7 @@ export class ProposalsService {
       },
     });
     if (deleted.count !== 1) throw await this.selectionWriteError(selectionId, proposalId, orgId);
-    await this.bumpProposalRevision(proposalId);
+    return { proposalUpdatedAt: await this.bumpProposalRevision(proposalId) };
   }
 
   // --- DES-10-F8: proposal allowances (Copperline section 04) ---
@@ -533,6 +577,7 @@ export class ProposalsService {
   private async createAllowanceInTransaction(proposalId: string, input: CreateProposalAllowanceInput, orgId?: string): Promise<ProposalAllowanceDTO> {
     await this.lockProposalForMutation(proposalId);
     const parent = await this.findEditableProposal(proposalId, orgId);
+    await this.assertChildMutationRevision(proposalId, input.expectedUpdatedAt, orgId);
     const validated = validateAllowanceInput(input);
     if (validated.description === undefined || validated.amount === undefined) {
       throw new ApiError(400, "Allowance description and amount are required");
@@ -554,8 +599,8 @@ export class ProposalsService {
         amount: validated.amount,
       },
     });
-    await this.bumpProposalRevision(proposalId);
-    return toAllowanceDTO(row);
+    const proposalUpdatedAt = await this.bumpProposalRevision(proposalId);
+    return { ...toAllowanceDTO(row), proposalUpdatedAt };
   }
 
   async updateAllowance(allowanceId: string, proposalId: string, input: UpdateProposalAllowanceInput, orgId?: string): Promise<ProposalAllowanceDTO> {
@@ -564,6 +609,7 @@ export class ProposalsService {
 
   private async updateAllowanceInTransaction(allowanceId: string, proposalId: string, input: UpdateProposalAllowanceInput, orgId?: string): Promise<ProposalAllowanceDTO> {
     await this.lockProposalForMutation(proposalId);
+    await this.assertChildMutationRevision(proposalId, input.expectedUpdatedAt, orgId);
     const validated = validateAllowanceInput(input, true);
     const updated = await prisma.proposalAllowance.updateMany({
       where: {
@@ -581,17 +627,30 @@ export class ProposalsService {
       },
     });
     if (updated.count !== 1) throw await this.allowanceWriteError(allowanceId, proposalId, orgId);
-    await this.bumpProposalRevision(proposalId);
+    const proposalUpdatedAt = await this.bumpProposalRevision(proposalId);
     const row = await prisma.proposalAllowance.findFirstOrThrow({ where: { id: allowanceId } });
-    return toAllowanceDTO(row);
+    return { ...toAllowanceDTO(row), proposalUpdatedAt };
   }
 
-  async deleteAllowance(allowanceId: string, proposalId: string, orgId?: string): Promise<void> {
-    return this.inProposalMutationTransaction(() => this.deleteAllowanceInTransaction(allowanceId, proposalId, orgId));
+  async deleteAllowance(
+    allowanceId: string,
+    proposalId: string,
+    orgId?: string,
+    expectedUpdatedAt?: string
+  ): Promise<ProposalChildDeleteResult> {
+    return this.inProposalMutationTransaction(() =>
+      this.deleteAllowanceInTransaction(allowanceId, proposalId, orgId, expectedUpdatedAt)
+    );
   }
 
-  private async deleteAllowanceInTransaction(allowanceId: string, proposalId: string, orgId?: string): Promise<void> {
+  private async deleteAllowanceInTransaction(
+    allowanceId: string,
+    proposalId: string,
+    orgId?: string,
+    expectedUpdatedAt?: string
+  ): Promise<ProposalChildDeleteResult> {
     await this.lockProposalForMutation(proposalId);
+    await this.assertChildMutationRevision(proposalId, expectedUpdatedAt, orgId);
     const deleted = await prisma.proposalAllowance.deleteMany({
       where: {
         id: allowanceId,
@@ -604,7 +663,7 @@ export class ProposalsService {
       },
     });
     if (deleted.count !== 1) throw await this.allowanceWriteError(allowanceId, proposalId, orgId);
-    await this.bumpProposalRevision(proposalId);
+    return { proposalUpdatedAt: await this.bumpProposalRevision(proposalId) };
   }
 
   /**
@@ -660,13 +719,22 @@ export class ProposalsService {
     };
   }
 
-  async update(id: string, input: Omit<CreateProposalInput, "estimateId" | "projectId">, orgId?: string): Promise<ProposalDTO> {
+  async update(id: string, input: UpdateProposalInput, orgId?: string): Promise<ProposalDTO> {
     // Lock before reading/revalidating terms: a concurrent terms PUT must
     // not commit between revalidation and applyRevalidatedTerms, or the
     // stale prepared package would silently restore the old schedule.
     return this.inProposalMutationTransaction(async () => {
     await this.lockProposalForMutation(id);
     const existing = await this.findOrThrow(id, orgId);
+    // Optimistic concurrency (pages audit §5.3): refuse a save from a
+    // stale editor instead of silently overwriting a newer edit. The
+    // row lock above serializes writers, and the updateMany predicate
+    // below re-checks atomically. Stable details.code so the web can
+    // tell a revision conflict from the immutability 409.
+    const expectedUpdatedAt = parseExpectedUpdatedAt(input.expectedUpdatedAt);
+    if (expectedUpdatedAt && existing.updatedAt.getTime() !== expectedUpdatedAt.getTime()) {
+      throw new ApiError(409, "This proposal changed since you opened it — reload the page to see the latest version before saving.", { code: "proposal_revision_conflict" });
+    }
     // Lane B: validate the merged money fields — a partial update that
     // only raises priceLow can still invert the stored range.
     assertProposalMoney({
@@ -686,6 +754,7 @@ export class ProposalsService {
         project: orgId ? { orgId } : undefined,
         status: { not: "accepted" },
         contracts: { none: {} },
+        ...(expectedUpdatedAt ? { updatedAt: expectedUpdatedAt } : {}),
       },
       data: {
         companyName: input.companyName,
@@ -742,13 +811,16 @@ export class ProposalsService {
     return this.proposalGenerator.generateProposal({
       estimateId: row.estimateId,
       orgId,
-      companyName: row.companyName ?? undefined,
-      showLineItemDetail: row.showLineItemDetail,
-      termsAndConditions: row.termsAndConditions ?? undefined,
-      scopeOfWork: row.scopeOfWork ?? undefined,
-      assumptions: row.assumptions ?? undefined,
-      exclusions: row.exclusions ?? undefined,
-      timeline: row.timeline ?? undefined,
+      // Frozen snapshot text wins over the live row, including frozen
+      // nulls — same rule as the amounts. A legacy snapshot without
+      // text fields (field absent) falls back to the live row.
+      companyName: frozenSnapshotTextState(snapshot, "companyName", row.companyName),
+      showLineItemDetail: snapshot?.showLineItemDetail ?? row.showLineItemDetail,
+      termsAndConditions: frozenSnapshotTextState(snapshot, "termsAndConditions", row.termsAndConditions),
+      scopeOfWork: frozenSnapshotTextState(snapshot, "scopeOfWork", row.scopeOfWork),
+      assumptions: frozenSnapshotTextState(snapshot, "assumptions", row.assumptions),
+      exclusions: frozenSnapshotTextState(snapshot, "exclusions", row.exclusions),
+      timeline: frozenSnapshotTextState(snapshot, "timeline", row.timeline),
       priceLow: row.priceLow != null ? Number(row.priceLow) : null,
       priceHigh: row.priceHigh != null ? Number(row.priceHigh) : null,
       finalPrice: row.finalPrice != null ? Number(row.finalPrice) : null,
@@ -960,7 +1032,21 @@ export class ProposalsService {
    * (`app/modules/proposals/service.ts`, `assertOwnerStatedSendGate`).
    */
   private async assertSendGate(
-    row: { id: string; projectId: string; estimateId?: string | null; finalPrice?: unknown; priceLow?: unknown; priceHigh?: unknown },
+    row: {
+      id: string;
+      projectId: string;
+      estimateId?: string | null;
+      finalPrice?: unknown;
+      priceLow?: unknown;
+      priceHigh?: unknown;
+      companyName?: string | null;
+      showLineItemDetail?: boolean;
+      scopeOfWork?: string | null;
+      assumptions?: string | null;
+      exclusions?: string | null;
+      timeline?: string | null;
+      termsAndConditions?: string | null;
+    },
     orgId?: string,
   ): Promise<SendSnapshot> {
     const estimate = row.estimateId
@@ -1009,6 +1095,18 @@ export class ProposalsService {
           description: allowance.description,
           amount: toNullableNumber(allowance.amount) ?? 0,
         })),
+      },
+      // Freeze the customer-visible text with the amounts: the portal
+      // and PDF render the snapshot, so a post-send scope/timeline edit
+      // stays invisible until a re-gated resend (pages audit §5.3).
+      proposalText: {
+        companyName: row.companyName ?? null,
+        showLineItemDetail: row.showLineItemDetail ?? false,
+        scopeOfWork: row.scopeOfWork ?? null,
+        assumptions: row.assumptions ?? null,
+        exclusions: row.exclusions ?? null,
+        timeline: row.timeline ?? null,
+        termsAndConditions: row.termsAndConditions ?? null,
       },
       orgId: orgId ?? estimate?.orgId ?? "",
     });
@@ -1676,7 +1774,10 @@ export class ProposalsService {
   }
 
   private async createFromEstimate(input: CreateProposalInput, idempotency?: { idempotencyKey: string; requestHash: string }) {
-    const estimate = await prisma.estimate.findFirst({ where: { id: input.estimateId, orgId: input.orgId } });
+    const estimate = await prisma.estimate.findFirst({
+      where: { id: input.estimateId, orgId: input.orgId },
+      include: { project: { select: { simpleScope: true } } },
+    });
     if (!estimate) throw new ApiError(404, `Estimate ${input.estimateId} not found`);
 
     const estimateStatus = normalizeEstimateStatus(estimate.status);
@@ -1688,6 +1789,14 @@ export class ProposalsService {
     }
     const finalizedEstimatePrice = estimate.totalPrice;
     const hasExplicitRange = input.priceLow != null || input.priceHigh != null;
+    // Pages audit §8: an estimate-backed proposal inherits the scope the
+    // estimate was built from, not a fresh intake draft. The estimate
+    // row carries no scope text of its own — the builder's Scope stage
+    // writes the project's simpleScope — so that is the inherited text
+    // when the caller supplies none. Assumptions/exclusions/timeline
+    // have no estimate-side source and stay caller-supplied (the form
+    // prefills them from the intake draft only for intake-only creates).
+    const inheritedScope = estimate.project?.simpleScope?.trim() ? estimate.project.simpleScope : undefined;
     // Beta item #11: a proposal created without a company name stores the
     // org's configured company (the same default the form shows), not null,
     // so the stored name agrees with what the PDF prints.
@@ -1707,7 +1816,7 @@ export class ProposalsService {
         estimateId: input.estimateId,
         companyName: resolvedCompanyName,
         showLineItemDetail: input.showLineItemDetail ?? false,
-        scopeOfWork: input.scopeOfWork,
+        scopeOfWork: input.scopeOfWork?.trim() ? input.scopeOfWork : inheritedScope,
         assumptions: input.assumptions,
         exclusions: input.exclusions,
         timeline: input.timeline,

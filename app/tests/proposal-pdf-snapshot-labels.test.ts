@@ -122,4 +122,55 @@ describe("Proposal PDF verified-snapshot labels", () => {
     expect(text).toContain("contractor-stated");
     expect(text).toContain("confirm before quoting");
   });
+
+  it("frozen null text suppresses renderer defaults on both PDF paths; legacy absence keeps them", async () => {
+    // A present frozen null means the customer was sent no text for the
+    // field: substituting DEFAULT_TERMS / default assumptions etc. would
+    // put words in the PDF the contractor never froze. A legacy snapshot
+    // without the text fields keeps the live/default fallback.
+    const frozenNulls = snapshot({
+      companyName: "",
+      scopeOfWork: null,
+      assumptions: null,
+      exclusions: null,
+      timeline: null,
+      termsAndConditions: null,
+    });
+    const projectText = pdfText(
+      await renderProjectProposalPdf(projectProposal, brand, null, { verifiedSnapshot: frozenNulls })
+    );
+    expect(projectText).not.toContain("valid for 30 days");
+    expect(projectText).not.toContain("currently documented site conditions");
+    expect(projectText).not.toContain("Exclusions will be finalized");
+    expect(projectText).not.toContain("Scheduling to be confirmed");
+    // Live text edited after send stays invisible too.
+    expect(projectText).not.toContain("Two weeks");
+
+    const estimateText = pdfText(
+      await renderEstimateProposalPdf(estimate, {
+        ...estimateArgs,
+        termsAndConditions: "",
+        scopeOfWork: null,
+        assumptions: null,
+        exclusions: null,
+        timeline: null,
+        verifiedSnapshot: frozenNulls,
+      })
+    );
+    expect(estimateText).not.toContain("valid for 30 days");
+    expect(estimateText).not.toContain("currently documented site conditions");
+    expect(estimateText).not.toContain("Exclusions will be finalized");
+    expect(estimateText).not.toContain("Scheduling to be confirmed");
+
+    const legacyText = pdfText(
+      await renderProjectProposalPdf(
+        { ...projectProposal, assumptions: null, exclusions: null, timeline: null, termsAndConditions: null },
+        brand,
+        null,
+        { verifiedSnapshot: snapshot() }
+      )
+    );
+    expect(legacyText).toContain("valid for 30 days");
+    expect(legacyText).toContain("currently documented site conditions");
+  });
 });

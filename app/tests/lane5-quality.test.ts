@@ -28,8 +28,10 @@ describe("lane5 quality/security/perf sweep", () => {
     expect(read("backend/controllers/billing.controller.ts")).not.toContain("requireOrgAdmin(req)");
     const athena = read("backend/controllers/athena.controller.ts");
     expect(athena).toMatch(/updateOrganizationPolicy[\s\S]{0,300}requireRoles\(req, \["owner", "admin"\]\)/);
+    // The feature-flag write endpoint was deleted with the caller-less
+    // intelligence surface (#1708); no flag write remains to gate.
     const intel = read("backend/controllers/intelligence.controller.ts");
-    expect(intel).toMatch(/upsertFeatureFlag[\s\S]{0,80}requireRoles\(req, \["owner", "admin"\]\)/);
+    expect(intel).not.toMatch(/upsertFeatureFlag/);
   });
 
   it("brand URLs reject non-https schemes", () => {

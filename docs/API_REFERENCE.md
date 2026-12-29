@@ -376,7 +376,7 @@ The backend is mounted under `/api/v1`.
 Special cases:
 
 - `/health` is the unauthenticated, dependency-free liveness endpoint. It reports `commitSha` and `environment` (the Vercel environment: `production` | `preview` | `development`, omitted when unrecognized) alongside status, service, version, timestamp, and uptime — the two identity fields the S071 deployment-identity contract verifies from the runtime (see `docs/architecture/S071_DEPLOYMENT_IDENTITY_PLAN.md`).
-- `/ready` is the unauthenticated, database-aware readiness endpoint (see `docs/PRODUCTION_HEALTH.md`). Its two probe queries run inside one transaction with `SET LOCAL statement_timeout = '5s'` plus a 5,000 ms application-level race, so a hung database fails fast with 503 instead of holding the function until the platform limit; the transaction also sets an explicit `maxWait` of 5,000 ms (Prisma's interactive-transaction default is 2,000 ms, and the pool holds one connection — without it, ordinary contention would 503 `/ready` before its advertised budget). The response shape is `status`, `checks.database.{status,latencyMs,projectRef}`, `checks.schema.{status,checkedColumns,missingColumns}`: the schema probe checks the 34-pair frontend-critical contract (`FRONTEND_CRITICAL_SCHEMA_REQUIREMENTS` in `app/backend/health.ts`, derived in `docs/architecture/S072_FRONTEND_CRITICAL_CONTRACT.md`) against `information_schema.columns` in the same transaction, reporting `checkedColumns` (34) and any `missingColumns` by `table.column` name.
+- `/ready` is the unauthenticated, database-aware readiness endpoint (see `docs/PRODUCTION_HEALTH.md`). Its two probe queries run inside one transaction with `SET LOCAL statement_timeout = '5s'` plus a 5,000 ms application-level race, so a hung database fails fast with 503 instead of holding the function until the platform limit; the transaction also sets an explicit `maxWait` of 5,000 ms (Prisma's interactive-transaction default is 2,000 ms, and the pool holds one connection — without it, ordinary contention would 503 `/ready` before its advertised budget). The response shape is `status`, `checks.database.{status,latencyMs,projectRef}`, `checks.schema.{status,checkedColumns,missingColumns}`: the schema probe checks the 34-pair frontend-critical contract (`FRONTEND_CRITICAL_SCHEMA_REQUIREMENTS` in `app/backend/health.ts`, derived in `docs/architecture/S072_FRONTEND_CRITICAL_CONTRACT.md`) against `information_schema.columns` in the same transaction, reporting `checkedColumns` (34) and any `missingColumns` by `table.column` name. The additive `slo` object carries the journey registry, dependency signals, performance budgets, and (2026-12-27) `slo.aggregation`: per-instance evaluation of buffered `slo.journey_completed` signals plus a process-CPU proxy warning, labeled `scope: "instance"` — counts reset on cold start and are not a fleet-wide SLO verdict.
 - `/admin` is the internal HTML admin surface
 - `/api/v1/platform/*` is reserved for organization provisioning
 - `/api/v1/auth/*` is public auth
@@ -609,7 +609,7 @@ Copperline proposal sections 03 (selections) and 04 (allowances) are persisted a
 - `GET /api/v1/proposals/:id/selections`, `POST /api/v1/proposals/:id/selections`, `PATCH /api/v1/proposals/:id/selections/:selectionId`, `DELETE /api/v1/proposals/:id/selections/:selectionId`
 - `GET /api/v1/proposals/:id/allowances`, `POST /api/v1/proposals/:id/allowances`, `PATCH /api/v1/proposals/:id/allowances/:allowanceId`, `DELETE /api/v1/proposals/:id/allowances/:allowanceId`
 
-A selection carries `label` (1–120 chars), nullable `detail` (≤ 500 chars), `status` (`action_required` | `confirmed`), and a nullable ISO `dueDate`. An allowance carries `description` (1–200 chars) and `amount` (>= 0). Writes on an accepted proposal, or one with a contract, fail with `409`; a missing or foreign-org proposal fails with `404`. Duplicating a proposal carries its selections and allowances to the copy. The allowances total is display-only: it is never added to `finalPrice`, and the customer-portal proposal representation includes the same fields. The proposal representation also carries `sendSnapshot` (null until a gated send, offline acceptance, or resend freezes it): the verified amounts as checked — lines with per-line labels, total + total label, range labels, allowances with labels — which the portal and the PDF render instead of the live rows. See [modules/proposals.md](modules/proposals.md).
+A selection carries `label` (1–120 chars), nullable `detail` (≤ 500 chars), `status` (`action_required` | `confirmed`), and a nullable ISO `dueDate`. An allowance carries `description` (1–200 chars) and `amount` (>= 0). Writes on an accepted proposal, or one with a contract, fail with `409`; a missing or foreign-org proposal fails with `404`. Duplicating a proposal carries its selections and allowances to the copy. The allowances total is display-only: it is never added to `finalPrice`, and the customer-portal proposal representation includes the same fields. The proposal representation also carries `sendSnapshot` (null until a gated send, offline acceptance, or resend freezes it): the verified amounts as checked — lines with per-line labels, total + total label, range labels, allowances with labels — which the portal and the PDF render instead of the live rows. The snapshot also freezes the customer-visible text (`companyName`, `showLineItemDetail`, `scopeOfWork`, `assumptions`, `exclusions`, `timeline`, `termsAndConditions`); portal scope/timeline, the portal project amount, staff snapshot amounts, and both PDF renderers read the frozen values, so a post-send edit to the frozen text or amounts reaches the customer only through a re-gated resend. Snapshots frozen before text capture omit those fields and readers fall back to the live row; a present null is the frozen value. Selections and allowances are the exception: the portal renders the live rows and `allowancesTotal` (the snapshot supplies only allowance labels), so a post-send selection or allowance edit reaches the customer before resend. `PATCH /api/v1/proposals/:id` accepts optional `expectedUpdatedAt` (the revision the editor rendered): a stale save fails `409` with code `proposal_revision_conflict` instead of last-write-wins; omitted keeps the previous behavior. Selection/allowance create, update, and delete accept the same optional `expectedUpdatedAt` with the same stale-token `409`, and their responses carry `proposalUpdatedAt` — the parent proposal revision after the child mutation bump (deletes return `{ proposalUpdatedAt }` with `200` instead of `204`) — so the staff editor can adopt the revision its own child change produced without remounting. An estimate-backed `POST /api/v1/proposals` with omitted or blank `scopeOfWork` inherits the project's saved scope (the text the builder's Scope stage writes); nonblank caller-supplied scope wins. See [modules/proposals.md](modules/proposals.md).
 
 ## Money-router request validation (strict schemas)
 
@@ -691,14 +691,16 @@ Importer publish (operator CLI, not an HTTP route) batches statements for sessio
 
 ABC Supply refresh-token rotation is durable-first: `ABC_SUPPLY_SANDBOX_REFRESH_TOKEN` is bootstrap/recovery configuration, while the default supplier feed reads/writes the current rotated token through private `tradeos_private` functions backed by Supabase Vault. Those functions require the active owner/admin tenant session and the configured `ABC_SUPPLY` supplier row; `tradeos_app` is not granted direct Vault table/view access.
 
-Change-order reads require `billing.read`; all change-order mutations, including line-item changes and approval/rejection, require `billing.write`. `POST /api/v1/change-orders` accepts an optional non-negative `amount`: when positive, the change order is created with a single line item (1 × amount, described as the change order) in the same transaction, so the created total is that amount immediately instead of $0; omitted or 0 keeps the previous $0 draft priced later through line items. The price lives on the line item, so later recalculations (add/remove line item, approve) keep it. Approval and rejection additionally emit an attributable `ActivityEvent` (`entityType: "change_order"`, `eventType: "change_order.approved" | "change_order.rejected"`) recording the authenticated staff user as actor, with the previous/new status, change-order number, project, and recalculated amount in metadata; `billing.write` is unchanged and no customer-portal approve/reject path exists for change orders — the only portal approve/reject path is the governed proposal response (DES-10-F7 amendment to ADR-010; proposals only, never change orders, contracts, or invoices). Supplier reads at `/api/v1/suppliers` require `costbook.read`; supplier create, update, and delete require `costbook.manage`. Both surfaces remain organization-scoped through the authenticated request session and forced RLS.
+Change-order reads require `billing.read`; all change-order mutations, including line-item changes and approval/rejection, require `billing.write`. `POST /api/v1/change-orders` accepts an optional non-negative `amount`: when positive, the change order is created with a single line item (1 × amount, described as the change order) in the same transaction, so the created total is that amount immediately instead of $0; omitted or 0 keeps the previous $0 draft priced later through line items. The price lives on the line item, so later recalculations (add/remove line item, approve) keep it. Approval and rejection additionally emit an attributable `ActivityEvent` (`entityType: "change_order"`, `eventType: "change_order.approved" | "change_order.rejected"`) recording the authenticated staff user as actor, with the previous/new status, change-order number, project, and recalculated amount in metadata; `billing.write` is unchanged and no customer-portal approve/reject path exists for change orders — the only portal approve/reject path is the governed proposal response (DES-10-F7 amendment to ADR-010; proposals only, never change orders, contracts, or invoices). The legacy `/api/v1/suppliers` surface was removed in the Dec 27, 2026 backend-deletions audit (zero verified callers); supplier data remains organization-scoped through the authenticated request session and forced RLS on the canonical Costbook/supplier-integration surfaces.
 
 ### Closeout and warranty workspace (S069)
 
 Mounted at `/api/v1/closeout` (`app/backend/routes/closeout.routes.ts`,
 `app/modules/closeout/service.ts`). No new permission is introduced: reads
 and punch/warranty writes reuse `crm.read` / `crm.write`, and no closeout
-operation writes a Contract, Proposal, Invoice, or Estimate row.
+operation writes a Contract, Proposal, Invoice, or Estimate row. The one
+project write is handoff advancing the project status to `completed`
+(already-completed/archived projects are left untouched).
 
 - Project closeout (one row per project; created at field completion):
   - `POST /projects/:projectId/closeout` — `crm.write`. Body `{ notes? }`.
@@ -707,20 +709,34 @@ operation writes a Contract, Proposal, Invoice, or Estimate row.
     closeout.
   - `GET /projects/:projectId/closeout` — `crm.read`. Returns
     `{ closeout, checklist }`; the checklist is computed at read time
-    (completed job, signed contract, final invoice, accepted proposal,
-    open punch count, `missing[]`, `ready`).
+    (completed job, agreement basis, final invoice with payment balance,
+    open punch count, `missing[]`, `warnings[]`, `ready`). A signed
+    contract is not required: an accepted proposal, an approved
+    estimate, or the completed job itself each suffice as the agreement
+    basis (contract-less small jobs), and the checklist names which
+    basis applies. The final invoice must be non-draft and non-voided;
+    any unpaid balance across such invoices (recorded payments net of
+    succeeded refunds) is a `warnings[]` entry — it does not block
+    readiness.
   - `POST /projects/:projectId/closeout/ready` — `crm.write` + manager role
-    (`owner` / `admin` / `dispatcher`). `409` unless the closeout is
-    `draft` with a ready checklist. Stamps `completedAt` /
+    (`owner` / `admin` / `dispatcher`). Body
+    `{ acknowledgeUnpaidBalance? }`. `409` unless the closeout is
+    `draft` with a ready checklist; when an unpaid balance remains,
+    `409` naming the balance unless the body acknowledges it, and the
+    acknowledgement is recorded as `unpaidBalanceOverride` on the
+    `project_closeout.ready` activity event. Stamps `completedAt` /
     `completedById`.
   - `POST /projects/:projectId/closeout/handoff` — `crm.write` + manager
-    role. `409` unless the closeout is `ready`. Stamps `handedOffAt` /
+    role. Body `{ acknowledgeUnpaidBalance? }` (same unpaid-balance
+    warning/override rule as ready). `409` unless the closeout is
+    `ready`. Stamps `handedOffAt` /
     `handedOffById`. Handoff rechecks the readiness checklist first (for
     the detailed `409`), and the write itself is conditional in a single
     statement — still `ready` and no `open` / `in_progress` punch item —
     so a punch item reopened or created between the recheck and the
     write makes the write match zero rows and the handoff `409`s instead
-    of landing with an open punch item.
+    of landing with an open punch item. A landed handoff also advances
+    the project status to `completed`.
   - `GET /projects/:projectId/closeout/document` — `crm.read`. Serves the
     closeout packet as `text/html` (`Content-Disposition: inline`), the
     rendered closeout frame with each rendered warranty frame's page
@@ -915,7 +931,7 @@ contract changed.
 
 `runWithBackgroundDatabaseSession` passes its resolved, membership-derived `AuthContext` to the operation it runs rather than only using it to establish the Postgres RLS session. Existing zero-argument callbacks remain compatible. `app/scripts/ingest-jones-and-sons-candidates.ts` uses that verified context to submit Jones & Sons Terre Haute research candidates without trusting a caller-supplied role.
 
-`GET /api/v1/intelligence/financial-summary` requires `billing.read` and derives organization scope only from the authenticated request. It returns `generatedAt` plus five source-aware sections: `cashCollected`, `receivables`, `unsignedOpportunity`, `projectedCommittedMargin`, and `actualJobCosts`. Cash uses recorded Payment rows in the current organization week. Receivables aggregate every non-paid/non-void invoice balance after recorded payments and identify overdue exposure at the generated instant. Unsigned opportunity sums known `Proposal.finalPrice` values and reports partial coverage when an unsigned proposal has no final price. Projected committed margin uses unique Estimate snapshots linked to accepted proposals, overhead-adjusted persisted cost, and pre-tax persisted sell value. `actualJobCosts` remains `null`/`unavailable` because no actual job-cost ledger exists. A source read failure returns null values and `coverage.status = "unavailable"`; unknown financial values are never coerced to zero. Tag names are slugified on creation (lowercased, non-alphanumeric runs collapsed to one dash, edge dashes trimmed); the edge-trim is a linear scan in `app/modules/intelligence/service.ts` (`slugify` / `trimEdgeDashes`), which replaced a polynomial edge-trim regex (CodeQL #38) with identical slugs.
+`GET /api/v1/intelligence/financial-summary` requires `billing.read` and derives organization scope only from the authenticated request. It returns `generatedAt` plus five source-aware sections: `cashCollected`, `receivables`, `unsignedOpportunity`, `projectedCommittedMargin`, and `actualJobCosts`. Cash uses recorded Payment rows in the current organization week. Receivables aggregate every non-paid/non-void invoice balance after recorded payments and identify overdue exposure at the generated instant. Unsigned opportunity sums known `Proposal.finalPrice` values and reports partial coverage when an unsigned proposal has no final price. Projected committed margin uses unique Estimate snapshots linked to accepted proposals, overhead-adjusted persisted cost, and pre-tax persisted sell value. `actualJobCosts` remains `null`/`unavailable` because no actual job-cost ledger exists. A source read failure returns null values and `coverage.status = "unavailable"`; unknown financial values are never coerced to zero. The caller-less intelligence surface (notifications, attachments, comments, tags, tag-assignments, saved-views, and feature-flags including its write/evaluate endpoints — 21 endpoints) was removed in the Dec 27, 2026 backend-deletions audit; the remaining `/api/v1/intelligence` endpoints are `financial-summary`, `search`, `activity` (GET/POST), and `recent-items` (GET/POST), each with a verified web caller. Polymorphic intelligence writes that remain reachable (`POST /api/v1/intelligence/activity`) and the retained internal Comment/Attachment/Notification/TagAssignment services resolve the `entityType`/`entityId` subject against its owning table with the authenticated organization in the predicate before inserting (audit finding 17, #1707): a subject owned by another organization, a foreign parent comment, or a foreign activity-event link reads as `404` and writes nothing. Attachment creates in the retained service additionally require a generated storage object under `organizations/<orgId>/` (or the subject project's generated project-file prefix) with `fileUrl`/`previewUrl` exactly that object's Supabase storage URL; arbitrary external URLs and other tenants' prefixes are `400`. Tag names are slugified on creation (lowercased, non-alphanumeric runs collapsed to one dash, edge dashes trimmed); the edge-trim is a linear scan in `app/modules/intelligence/service.ts` (`slugify` / `trimEdgeDashes`), which replaced a polynomial edge-trim regex (CodeQL #38) with identical slugs.
 
 Background scheduler jobs are not REST endpoints. The existing one-shot supplier
 price-sync and Athena observability scripts run each configured organization
@@ -1188,7 +1204,7 @@ cursor.
 - `POST /api/v1/costbook/codes/assessments` — requires `costbook.write`; creates one job assessment for the authenticated organization (201). Strict body: `projectId`, optional `estimateId`, `workType`, optional `status` (`needs_review` | `in_review` | `needs_verification`), `citations` (max 20 `{source_id, rationale}`), `unknowns` (max 20). Owner approval cannot be set at creation.
 - `POST /api/v1/costbook/codes/assessments/:id/sign-off` — owner/admin only; marks the assessment `owner_approved` with actor and timestamp, and refuses a second approval with 409.
 
-CostItem writes never accept a caller-controlled organization id. Before create/update, the service validates the referenced Subcategory and any supplied LaborRate, Material, Equipment, or Subcontractor against the authenticated organization. The same checks back the legacy `/api/v1/cost-database/cost-items/*` compatibility endpoints, which now explicitly require `costbook.read`, `costbook.write`, or `costbook.manage` according to the same read/write/lifecycle split. Existing forced RLS remains database-level defense in depth.
+CostItem writes never accept a caller-controlled organization id. Before create/update, the service validates the referenced Subcategory and any supplied LaborRate, Material, Equipment, or Subcontractor against the authenticated organization. The legacy `/api/v1/cost-database/cost-items/*` compatibility endpoints were removed in the Dec 27, 2026 backend-deletions audit (only the search alias remains; see below), so these checks now back the canonical Costbook routes only. Existing forced RLS remains database-level defense in depth.
 
 Costbook material DTO:
 
@@ -1237,13 +1253,16 @@ new Costbook layer treats `role`, optional `description`, `hourlyCost`,
 blank roles, blank/null numeric values, negative numeric values, and values
 outside the `numeric(10,2)` precision before writes reach the database.
 
-The legacy `/api/v1/materials/*` route group remains mounted for compatibility, but it now shares the same Costbook permission boundary: read-style operations require `costbook.read`, and create/update/delete/bulk-import operations require `costbook.write`.
-
-The legacy `/api/v1/labor-rates/*` route group also remains mounted for
-compatibility. Its read-style operations require `costbook.read`; create/update
-operations require `costbook.write`; delete requires `costbook.manage`; and
-its writes stay inside the same forced-RLS Costbook manage boundary as the new
-Costbook labor-rate routes.
+The legacy duplicate route groups `/api/v1/materials/*`,
+`/api/v1/labor-rates/*`, `/api/v1/equipment/*`, and `/api/v1/suppliers/*`
+were removed in the Dec 27, 2026 backend-deletions audit after a
+zero-caller verification across web, api, tests, and open drafts; the
+canonical `/api/v1/costbook/*` routes above are the only HTTP surface for
+these catalogs. The one legacy alias kept is
+`GET /api/v1/cost-database/cost-items/search` (estimate builder / AI
+estimate assist caller), plus the caller-backed `/api/v1/assemblies/*`
+subset (search, starter-catalog + install, list/create, unit-cost, items
+read/add); their caller-less duplicates were removed in the same audit.
 
 C005 hierarchy routes under `/api/v1/costbook`:
 
@@ -1279,7 +1298,7 @@ Costbook division DTO:
 
 Category and Subcategory DTOs are the same shape, replacing `organizationId`-only with `divisionId`/`organizationId` (Category) or `categoryId`/`organizationId` (Subcategory); `organizationId` on both is derived through the parent join, not a stored column.
 
-C005 reuses the existing `divisions`/`categories`/`subcategories` tables (no new models) and adds an `isActive` column to all three via migration `20260812120000_add_costbook_hierarchy_foundation` — previously only `CostItem` had a soft-delete flag in this hierarchy. That migration also tightens `divisions_write_policy`/`categories_write_policy`/`subcategories_write_policy` from the generic app-wide write boundary (which also granted the legacy `estimator` role) to the same `current_app_can_manage_costbook()` boundary C002/C003 already use, so legacy `estimator` loses direct database write access to these three tables. The legacy `/api/v1/cost-database/{divisions,categories,subcategories}` list+create routes remain mounted at the same paths, but `createDivision`/`createCategory`/`createSubcategory` require `costbook.write` at the controller layer too. C005 does not add pricing calculations, a first-class assembly builder, supplier synchronization, or Athena recommendation behavior.
+C005 reuses the existing `divisions`/`categories`/`subcategories` tables (no new models) and adds an `isActive` column to all three via migration `20260812120000_add_costbook_hierarchy_foundation` — previously only `CostItem` had a soft-delete flag in this hierarchy. That migration also tightens `divisions_write_policy`/`categories_write_policy`/`subcategories_write_policy` from the generic app-wide write boundary (which also granted the legacy `estimator` role) to the same `current_app_can_manage_costbook()` boundary C002/C003 already use, so legacy `estimator` loses direct database write access to these three tables. The legacy `/api/v1/cost-database/{divisions,categories,subcategories}` list+create routes were removed in the Dec 27, 2026 backend-deletions audit; the canonical hierarchy routes above are the only HTTP surface. C005 does not add pricing calculations, a first-class assembly builder, supplier synchronization, or Athena recommendation behavior.
 
 Stage 6 research-candidate review queue under `/api/v1/costbook` (see [architecture/COSTBOOK_RESEARCH_INGESTION_DESIGN.md](architecture/COSTBOOK_RESEARCH_INGESTION_DESIGN.md)):
 
@@ -1406,6 +1425,17 @@ S020's implementation lane now makes sign and void transitions status-conditiona
 and organization-scoped so a stale concurrent request fails closed before its
 contract event is recorded. Repeated voiding is rejected; route shape and
 authenticated `documents.manage` authorization are unchanged.
+
+Staff contract signing (`POST /api/v1/contracts/:id/sign`, audit finding 5,
+Dec 27 2026) is governed in-person signing: the body must carry the
+customer's typed `signerName`, a valid drawn `signatureDataUrl`, and
+`customerPresentAttested: true` — the staff actor attesting the customer was
+present and signed on the staff device. Staff IP/user-agent are no longer
+accepted or recorded as the signer's; the `contract.signed` event records
+`source: "staff_recorded_in_person"` with the attestation and attesting
+user. Remote signing stays on the customer-portal route.
+`POST /api/v1/contracts/:id/void` requires `{ reason }` (3-500 characters),
+recorded as `voidReason` in the `contract.voided` event.
 
 Document PDF responses for proposals, invoices, and contracts retain their
 existing authenticated routes, content type, and organization checks while

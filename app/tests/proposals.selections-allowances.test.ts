@@ -428,4 +428,59 @@ describe("ProposalsService selections and allowances (DES-10-F8)", () => {
     expect(duplicated.allowances).toHaveLength(1);
     expect(duplicated.allowancesTotal).toBe(1200);
   });
+
+  it("guarded child writes return the bumped parent revision; a stale token refuses before any write", async () => {
+    // The staff editor pins the revision it rendered and sends it with
+    // selection/allowance writes. A matching token lets the write land
+    // and returns proposalUpdatedAt for the editor to adopt (second save
+    // works, unsaved fields survive); a stale token — another writer
+    // advanced the proposal first — refuses with the same 409 code as a
+    // stale editor save, so the editor never adopts a revision that
+    // contains someone else's edit.
+    const renderedRevision = new Date("2026-12-28T12:00:00.000Z");
+    mockPrisma.proposal.findFirst.mockResolvedValue(
+      proposalRow("draft", { updatedAt: renderedRevision })
+    );
+    mockPrisma.proposalSelection.aggregate.mockResolvedValue({ _max: { sortOrder: null } });
+    mockPrisma.proposalSelection.create.mockResolvedValue(selectionRow());
+    mockPrisma.proposalAllowance.deleteMany.mockResolvedValue({ count: 1 });
+
+    const service = new ProposalsService();
+    const created = await service.createSelection(
+      "proposal-1",
+      { label: "PENDANTS", expectedUpdatedAt: renderedRevision.toISOString() },
+      "org-1"
+    );
+    expect(created.proposalUpdatedAt).toBeDefined();
+    expect(created.proposalUpdatedAt).not.toBe(renderedRevision.toISOString());
+    // The returned token is exactly the revision the bump wrote.
+    const bump = mockPrisma.proposal.update.mock.calls.at(-1)?.[0];
+    expect(bump.data.updatedAt.toISOString()).toBe(created.proposalUpdatedAt);
+
+    const deleted = await service.deleteAllowance(
+      "allowance-1",
+      "proposal-1",
+      "org-1",
+      renderedRevision.toISOString()
+    );
+    expect(deleted.proposalUpdatedAt).toBeDefined();
+    expect(mockPrisma.proposalAllowance.deleteMany).toHaveBeenCalledTimes(1);
+
+    const staleRevision = new Date("2026-12-28T11:00:00.000Z").toISOString();
+    await expect(
+      service.createSelection("proposal-1", { label: "FAUCETS", expectedUpdatedAt: staleRevision }, "org-1")
+    ).rejects.toMatchObject({ statusCode: 409, details: { code: "proposal_revision_conflict" } });
+    await expect(
+      service.updateSelection("selection-1", "proposal-1", { detail: "x", expectedUpdatedAt: staleRevision }, "org-1")
+    ).rejects.toMatchObject({ statusCode: 409, details: { code: "proposal_revision_conflict" } });
+    await expect(
+      service.deleteAllowance("allowance-1", "proposal-1", "org-1", staleRevision)
+    ).rejects.toMatchObject({ statusCode: 409, details: { code: "proposal_revision_conflict" } });
+    // Refused writes wrote nothing and bumped nothing: only the two
+    // successful mutations above created/deleted/bumped.
+    expect(mockPrisma.proposalSelection.create).toHaveBeenCalledTimes(1);
+    expect(mockPrisma.proposalSelection.updateMany).not.toHaveBeenCalled();
+    expect(mockPrisma.proposalAllowance.deleteMany).toHaveBeenCalledTimes(1);
+    expect(mockPrisma.proposal.update).toHaveBeenCalledTimes(2);
+  });
 });

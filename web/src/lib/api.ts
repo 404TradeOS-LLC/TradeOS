@@ -1161,22 +1161,36 @@ export function getChangeOrder(token: string, id: string) {
 // (app/modules/closeout/types.ts): GET .../closeout returns
 // { closeout, checklist } — the checklist is a separate computed object,
 // NOT a field on the closeout row, and it carries no generic `artifacts`
-// array. Its four checks are: completed jobs, signed contract, final
-// invoice, and accepted proposal (not_applicable when the project has no
-// proposal at all). The `missing` list is the backend's own readiness
-// verdict and is rendered verbatim. Warranty terms come only from what
-// the contractor recorded — the web layer never fills in default terms
-// or dates.
+// array. Agreement evidence does not require a signed contract: an
+// accepted proposal, an approved estimate, or the completed job itself
+// each suffice (audit finding 4 — contract-less small jobs). The final
+// invoice must be non-draft/non-voided, and any unpaid balance comes
+// back as an explicit warning: readiness is not blocked, but the
+// ready/handoff transition requires an acknowledgement the backend
+// records as an override. The `missing` list is the backend's own
+// readiness verdict and is rendered verbatim. Warranty terms come only
+// from what the contractor recorded — the web layer never fills in
+// default terms or dates.
 
 export type CloseoutStatus = "draft" | "ready" | "handed_off";
 
-export type CloseoutArtifactState = "present" | "missing" | "not_applicable";
+export type CloseoutArtifactState = "present" | "missing" | "not_applicable" | "warning";
 
 export interface CloseoutChecklistArtifact {
   key: string;
   label: string;
   state: CloseoutArtifactState;
+  detail?: string;
   sourceId?: string | null;
+}
+
+export type CloseoutAgreementBasis = "signed_contract" | "accepted_proposal" | "approved_estimate" | "completed_job";
+
+export interface CloseoutWarning {
+  code: "unpaid_balance";
+  message: string;
+  amount: number;
+  invoiceIds: string[];
 }
 
 // One row of the artifact checklist as the web renders it: derived from
@@ -1185,10 +1199,21 @@ export interface CloseoutChecklistArtifact {
 export interface CloseoutChecklist {
   completedJobs: { count: number; ids: string[] };
   signedContract: { present: boolean; contractId: string | null };
-  finalInvoice: { present: boolean; invoiceId: string | null };
+  agreement: { present: boolean; basis: CloseoutAgreementBasis | null; sourceId: string | null };
+  finalInvoice: {
+    present: boolean;
+    invoiceId: string | null;
+    status: string | null;
+    amount: number;
+    paidAmount: number;
+    unpaidBalance: number;
+    unpaidInvoiceIds: string[];
+  };
   acceptedProposal: { status: "present" | "missing" | "not_applicable"; proposalId: string | null };
+  acceptedEstimate: { status: "present" | "missing" | "not_applicable"; estimateId: string | null };
   openPunchCount: number;
   missing: string[];
+  warnings: CloseoutWarning[];
   ready: boolean;
 }
 
@@ -1213,14 +1238,23 @@ export interface GetProjectCloseoutResult {
   checklist: CloseoutChecklist;
 }
 
-// The backend's computed checklist has four named checks, not a generic
+const CLOSEOUT_AGREEMENT_BASIS_LABELS: Record<CloseoutAgreementBasis, string> = {
+  signed_contract: "Signed contract",
+  accepted_proposal: "Accepted proposal — no signed contract required",
+  approved_estimate: "Approved estimate — no signed contract required",
+  completed_job: "Completed job — no contract on this job",
+};
+
+// The backend's computed checklist has named checks, not a generic
 // artifacts array. Both the staff Closeout tab and the read-only portal
-// handoff render those four checks as the artifact checklist rows, in the
-// backend's own terms: a completed job, a signed contract (signedAt set),
-// a non-draft final invoice, and an accepted proposal — which is
-// "not applicable" when the project has no proposal at all. Nothing here
-// invents an artifact the backend did not compute.
+// handoff render them as the artifact checklist rows, in the backend's
+// own terms: a completed job, the agreement basis that actually applies
+// to this job, a non-draft final invoice, and the payment balance —
+// "warning" (not "missing") when money is still owed, because an unpaid
+// balance warns and records an override instead of blocking closeout.
+// Nothing here invents an artifact the backend did not compute.
 export function buildCloseoutChecklistArtifacts(checklist: CloseoutChecklist): CloseoutChecklistArtifact[] {
+  const unpaidBalance = checklist.finalInvoice.unpaidBalance ?? 0;
   return [
     {
       key: "completed-job",
@@ -1228,10 +1262,11 @@ export function buildCloseoutChecklistArtifacts(checklist: CloseoutChecklist): C
       state: checklist.completedJobs.count > 0 ? "present" : "missing",
     },
     {
-      key: "signed-contract",
-      label: "Signed contract",
-      state: checklist.signedContract.present ? "present" : "missing",
-      sourceId: checklist.signedContract.contractId,
+      key: "agreement",
+      label: "Agreement",
+      detail: checklist.agreement.basis ? CLOSEOUT_AGREEMENT_BASIS_LABELS[checklist.agreement.basis] : undefined,
+      state: checklist.agreement.present ? "present" : "missing",
+      sourceId: checklist.agreement.sourceId,
     },
     {
       key: "final-invoice",
@@ -1240,10 +1275,10 @@ export function buildCloseoutChecklistArtifacts(checklist: CloseoutChecklist): C
       sourceId: checklist.finalInvoice.invoiceId,
     },
     {
-      key: "accepted-proposal",
-      label: "Accepted proposal",
-      state: checklist.acceptedProposal.status,
-      sourceId: checklist.acceptedProposal.proposalId,
+      key: "payment-balance",
+      label: "Payment balance",
+      detail: unpaidBalance > 0 ? `$${unpaidBalance.toFixed(2)} still owed` : undefined,
+      state: !checklist.finalInvoice.present ? "not_applicable" : unpaidBalance > 0 ? "warning" : "present",
     },
   ];
 }
@@ -1556,6 +1591,16 @@ export interface ProposalSendSnapshot {
   priceHigh: number | null;
   rangeLabels: { low: string | null; high: string | null };
   allowances: Array<{ id: string; description: string; amount: number; label: string | null }>;
+  // Customer-visible text frozen at the same gated transition. Optional:
+  // snapshots frozen before text capture (or an older API) omit these —
+  // absent means live fallback, a present null is the frozen value.
+  companyName?: string | null;
+  showLineItemDetail?: boolean;
+  scopeOfWork?: string | null;
+  assumptions?: string | null;
+  exclusions?: string | null;
+  timeline?: string | null;
+  termsAndConditions?: string | null;
 }
 
 

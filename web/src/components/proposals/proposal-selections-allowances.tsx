@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   createProposalAllowanceAction,
   createProposalSelectionAction,
@@ -9,6 +9,7 @@ import {
   updateProposalAllowanceAction,
   updateProposalSelectionAction,
 } from "@/app/actions/proposals";
+import { useProposalRevision, useReconcilingProposalAction } from "@/components/proposals/proposal-revision";
 import { StatusBadge } from "@/components/shared/status-badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -32,8 +33,9 @@ function SelectionRow({
 }) {
   const [editing, setEditing] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
-  const [updateState, updateAction, updatePending] = useActionState(updateProposalSelectionAction, undefined);
-  const [deleteState, deleteAction, deletePending] = useActionState(deleteProposalSelectionAction, undefined);
+  const { revision } = useProposalRevision();
+  const [updateState, updateAction, updatePending] = useReconcilingProposalAction(updateProposalSelectionAction);
+  const [deleteState, deleteAction, deletePending] = useReconcilingProposalAction(deleteProposalSelectionAction);
   const dueDate = formatProposalDueDate(selection.dueDate);
 
   if (editing && editable) {
@@ -49,6 +51,7 @@ function SelectionRow({
         >
           <input type="hidden" name="projectId" value={projectId} />
           <input type="hidden" name="proposalId" value={proposalId} />
+          {revision ? <input type="hidden" name="expectedUpdatedAt" value={revision} /> : null}
           <input type="hidden" name="selectionId" value={selection.id} />
           <div className="grid gap-3 md:grid-cols-2">
             <div className="flex flex-col gap-2">
@@ -110,6 +113,7 @@ function SelectionRow({
             <form action={deleteAction} className="flex gap-2">
               <input type="hidden" name="projectId" value={projectId} />
               <input type="hidden" name="proposalId" value={proposalId} />
+              {revision ? <input type="hidden" name="expectedUpdatedAt" value={revision} /> : null}
               <input type="hidden" name="selectionId" value={selection.id} />
               <Button type="submit" variant="destructive" size="sm" disabled={deletePending}>
                 {deletePending ? "Deleting…" : "Confirm delete"}
@@ -131,7 +135,8 @@ function SelectionRow({
 }
 
 function SelectionAddForm({ projectId, proposalId }: { projectId: string; proposalId: string }) {
-  const [state, formAction, isPending] = useActionState(createProposalSelectionAction, undefined);
+  const { revision } = useProposalRevision();
+  const [state, formAction, isPending] = useReconcilingProposalAction(createProposalSelectionAction);
   // Returned validation/API errors are fulfilled actions, so React resets
   // uncontrolled fields. Keep edits on failure and clear the form only
   // after a successful save, by remounting it (same onReset guard as the
@@ -159,6 +164,7 @@ function SelectionAddForm({ projectId, proposalId }: { projectId: string; propos
     >
       <input type="hidden" name="projectId" value={projectId} />
       <input type="hidden" name="proposalId" value={proposalId} />
+      {revision ? <input type="hidden" name="expectedUpdatedAt" value={revision} /> : null}
       <div className="grid gap-3 md:grid-cols-2">
         <div className="flex flex-col gap-2">
           <Label htmlFor="new-selection-label">Selection</Label>
@@ -200,8 +206,9 @@ function AllowanceRow({
 }) {
   const [editing, setEditing] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
-  const [updateState, updateAction, updatePending] = useActionState(updateProposalAllowanceAction, undefined);
-  const [deleteState, deleteAction, deletePending] = useActionState(deleteProposalAllowanceAction, undefined);
+  const { revision } = useProposalRevision();
+  const [updateState, updateAction, updatePending] = useReconcilingProposalAction(updateProposalAllowanceAction);
+  const [deleteState, deleteAction, deletePending] = useReconcilingProposalAction(deleteProposalAllowanceAction);
 
   if (editing && editable) {
     return (
@@ -216,6 +223,7 @@ function AllowanceRow({
         >
           <input type="hidden" name="projectId" value={projectId} />
           <input type="hidden" name="proposalId" value={proposalId} />
+          {revision ? <input type="hidden" name="expectedUpdatedAt" value={revision} /> : null}
           <input type="hidden" name="allowanceId" value={allowance.id} />
           <div className="grid gap-3 md:grid-cols-2">
             <div className="flex flex-col gap-2">
@@ -268,6 +276,7 @@ function AllowanceRow({
             <form action={deleteAction} className="flex gap-2">
               <input type="hidden" name="projectId" value={projectId} />
               <input type="hidden" name="proposalId" value={proposalId} />
+              {revision ? <input type="hidden" name="expectedUpdatedAt" value={revision} /> : null}
               <input type="hidden" name="allowanceId" value={allowance.id} />
               <Button type="submit" variant="destructive" size="sm" disabled={deletePending}>
                 {deletePending ? "Deleting…" : "Confirm delete"}
@@ -289,7 +298,8 @@ function AllowanceRow({
 }
 
 function AllowanceAddForm({ projectId, proposalId }: { projectId: string; proposalId: string }) {
-  const [state, formAction, isPending] = useActionState(createProposalAllowanceAction, undefined);
+  const { revision } = useProposalRevision();
+  const [state, formAction, isPending] = useReconcilingProposalAction(createProposalAllowanceAction);
   // Returned validation/API errors are fulfilled actions, so React resets
   // uncontrolled fields. Keep edits on failure and clear the form only
   // after a successful save, by remounting it (same onReset guard as the
@@ -317,6 +327,7 @@ function AllowanceAddForm({ projectId, proposalId }: { projectId: string; propos
     >
       <input type="hidden" name="projectId" value={projectId} />
       <input type="hidden" name="proposalId" value={proposalId} />
+      {revision ? <input type="hidden" name="expectedUpdatedAt" value={revision} /> : null}
       <div className="grid gap-3 md:grid-cols-2">
         <div className="flex flex-col gap-2">
           <Label htmlFor="new-allowance-description">Allowance</Label>

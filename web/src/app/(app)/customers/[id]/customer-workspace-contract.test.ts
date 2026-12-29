@@ -76,7 +76,8 @@ test("Customer contact and administration reuse existing actions without inventi
   assert.match(source, /href=\{\`mailto:\$\{customer\.email\}\`\}/);
   assert.match(source, /<EditCustomerForm customer=\{customer\} \/>/);
   assert.match(source, /<CustomerPortalLink customerId=\{customer\.id\} \/>/);
-  assert.match(source, /form action=\{deleteCustomerAction\}/);
+  assert.match(source, /<RemoveCustomerForm customerId=\{customer\.id\} customerName=\{customer\.name\} \/>/);
+  assert.doesNotMatch(source, /form action=\{deleteCustomerAction\}/);
   assert.doesNotMatch(source, /sms:|sendMessage|Create message|Ask Athena|\/athena\?/);
 });
 

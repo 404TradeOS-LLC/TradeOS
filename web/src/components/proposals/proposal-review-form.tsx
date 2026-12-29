@@ -1,8 +1,8 @@
 "use client";
 
-import { useActionState } from "react";
 import { updateProposalAction } from "@/app/actions/proposals";
 import { PaymentScheduleFields } from "@/components/proposals/payment-schedule-fields";
+import { useProposalRevision, useReconcilingProposalAction } from "@/components/proposals/proposal-revision";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -10,12 +10,23 @@ import { Textarea } from "@/components/ui/textarea";
 import type { Proposal } from "@/lib/api";
 
 export function ProposalReviewForm({ projectId, proposal }: { projectId: string; proposal: Proposal }) {
-  const [state, formAction, isPending] = useActionState(updateProposalAction, undefined);
+  const [state, formAction, isPending] = useReconcilingProposalAction(updateProposalAction);
+  // The revision token is pinned by ProposalRevisionProvider to the
+  // values this editor rendered: page revalidation must not silently
+  // adopt a newer revision under stale uncontrolled field values. It
+  // advances only after this page's own successful save or
+  // selection/allowance change, adopting the exact revision that
+  // guarded write returned — so a second save works, unsaved fields
+  // survive a child change, and another writer's edit still 409s.
+  const { revision: renderedUpdatedAt } = useProposalRevision();
 
   return (
     <form action={formAction} className="grid gap-5" onReset={(event) => event.preventDefault()}>
       <input type="hidden" name="projectId" value={projectId} />
       <input type="hidden" name="proposalId" value={proposal.id} />
+      {/* Optimistic concurrency: the revision this editor rendered. A
+          stale save is refused instead of overwriting a newer edit. */}
+      {renderedUpdatedAt ? <input type="hidden" name="expectedUpdatedAt" value={renderedUpdatedAt} /> : null}
 
       <div className="grid gap-5 md:grid-cols-2">
         <div className="flex flex-col gap-2">
@@ -64,6 +75,11 @@ export function ProposalReviewForm({ projectId, proposal }: { projectId: string;
         <Textarea id="termsAndConditions" name="termsAndConditions" rows={6} defaultValue={proposal.termsAndConditions ?? ""} />
       </div>
 
+      <label className="flex min-h-11 items-center gap-2 text-sm">
+        <input type="checkbox" name="showLineItemDetail" defaultChecked={proposal.showLineItemDetail} />
+        Show line-item detail on the proposal
+      </label>
+
       <PaymentScheduleFields
         schedule={Array.isArray(proposal.paymentScheduleJson) ? (proposal.paymentScheduleJson as Array<{ label: string; amountPercent: number; notes?: string }>) : []}
         terms={proposal.paymentTerms ?? null}
@@ -74,7 +90,7 @@ export function ProposalReviewForm({ projectId, proposal }: { projectId: string;
       {state?.error && <p className="text-sm text-destructive">{state.error}</p>}
 
       <Button type="submit" disabled={isPending} className="w-full md:w-auto">
-        {isPending ? "Saving proposal…" : "Save proposal draft"}
+        {isPending ? "Saving proposal…" : "Save proposal"}
       </Button>
     </form>
   );

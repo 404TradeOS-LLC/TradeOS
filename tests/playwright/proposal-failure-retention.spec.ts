@@ -19,9 +19,9 @@ test.describe('Proposal creation failure recovery', () => {
       const edits = [
         ['Company name', 'Recovery test contractor'],
         ['Estimated timeline', 'Recovery test timeline'],
-        ['Scope of work override', 'Recovery test scope'],
-        ['Assumptions override', 'Recovery test assumption'],
-        ['Exclusions override', 'Recovery test exclusion'],
+        ['Scope of work', 'Recovery test scope'],
+        ['Assumptions', 'Recovery test assumption'],
+        ['Exclusions', 'Recovery test exclusion'],
         ['Terms & conditions', 'Recovery test terms'],
       ];
       for (const [label, value] of edits) await page.getByLabel(label, { exact: true }).fill(value);

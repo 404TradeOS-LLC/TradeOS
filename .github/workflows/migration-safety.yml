@@ -7,6 +7,7 @@ on:
       - "app/db/**"
       - "app/**/*.sql"
       - "app/scripts/test-integration-db.sh"
+      - "app/scripts/schema-drift-guard.cjs"
       - ".github/workflows/migration-safety.yml"
   workflow_dispatch:
 
@@ -31,7 +32,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "20"
+          node-version: "24"
           cache: npm
           cache-dependency-path: app/package-lock.json
       - name: Install PostgreSQL client
@@ -41,6 +42,26 @@ jobs:
         env:
           DATABASE_URL: postgresql://tradeos_ci:tradeos_ci@127.0.0.1:5432/tradeos_ci?schema=public
         run: npx prisma validate
+      # Audit finding 17: 14 migration tables have no Prisma model and
+      # partial unique indexes (incl. one-active-payment-attempt) are
+      # unrepresentable in the schema, so migrate diff proposes destructive
+      # drops. Freeze that drift in prisma/schema-drift-baseline.json and
+      # fail on any new drop, statically and against a real migrated DB.
+      - name: Schema drift guard (static)
+        run: node scripts/schema-drift-guard.cjs
+      - name: Schema drift guard (migrate diff proposes no new drops)
+        env:
+          DRIFT_DATABASE_URL: postgresql://postgres:tradeos_drift@127.0.0.1:55433/tradeos_drift?schema=public
+        run: |
+          docker run --name tradeos-drift-db -e POSTGRES_PASSWORD=tradeos_drift -e POSTGRES_DB=tradeos_drift -p 127.0.0.1:55433:5432 -d postgres:16-alpine
+          for _ in $(seq 1 30); do
+            if docker exec tradeos-drift-db pg_isready -U postgres -d tradeos_drift >/dev/null 2>&1; then break; fi
+            sleep 1
+          done
+          DATABASE_URL="$DRIFT_DATABASE_URL" npx prisma migrate deploy
+          DATABASE_URL="$DRIFT_DATABASE_URL" npx prisma migrate diff --from-url "$DRIFT_DATABASE_URL" --to-schema-datamodel prisma/schema.prisma --script > /tmp/schema-drift-diff.sql
+          node scripts/schema-drift-guard.cjs --diff-sql /tmp/schema-drift-diff.sql
+          docker rm -f tradeos-drift-db
       - name: Run PostgreSQL integration, migration rehearsal, and RLS coverage
         run: npm run test:integration
       - name: Ensure migration/test tooling leaves source clean

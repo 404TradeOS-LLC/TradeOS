@@ -819,3 +819,13 @@ As of 2026-12-27, the following draft PRs were `status:do-not-merge` — not mer
 | #1631 | feat(athena): formula planner routing + consolidated enablement proof dispatch, dark (Lane 6) |
 | #1632 | ci(s096): nightly regression timeouts, retained run-scoped logs, flaky rules |
 | #1652 | feat(knowledge): corpus freshness report + dark dispatch workflow |
+CI runtime note (2026-12-27, draft held): all workflow `node-version` pins
+are Node 24, matching `engines: 24.x` in root/app/web `package.json` and
+`.nvmrc`; `scripts/__tests__/ci-scope.test.mjs` guards the pin so CI cannot
+drift back to Node 20 silently. Verify-repository scope detection is the
+fail-closed `scripts/ci-scope.mjs`: unclassified paths, empty diffs, and
+diff failures run app + web + root script suites, `scripts/`/`forge-*`
+changes run the Root script tests (`pr:test`) job, and the aggregate
+required checks fail when scope detection produces no verdict instead of
+passing vacuously.
+Audit finding 17 — data integrity + schema drift (2026-12-27, held draft PR #1707, `status:do-not-merge`, not merged/deployed): polymorphic Comment/Attachment/Notification/Activity/TagAssignment writes resolve the `entityType`/`entityId` subject against its owning table with the caller's org in the predicate before inserting (`app/modules/intelligence/entityOwnership.ts`; foreign subject, parent comment, or activity-event link = 404, nothing written), and attachment storage references must be generated objects under `organizations/<orgId>/` (or the subject project's generated prefix) with matching Supabase object URLs (400 otherwise, mirroring finding 9). Schema drift is frozen in `app/prisma/schema-drift-baseline.json` (14 migration tables with no Prisma model; 14 partial unique indexes incl. `uq_portal_payment_attempts_one_active_per_invoice`; measured migrate-diff drops: 13 tables, 49 indexes, 1 column) and `app/scripts/schema-drift-guard.cjs` fails migration-safety CI on any new drop, statically and against a real migrated PostgreSQL 16. No schema change, no migration staged or applied. Follow-up: model the 14 tables, shrinking the baseline each time.
