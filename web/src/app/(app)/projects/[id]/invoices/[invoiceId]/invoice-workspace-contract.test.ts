@@ -23,10 +23,27 @@ test("invoice workspace keeps Record Payment as the primary open-balance action"
   const form = await readSource("./record-payment-form.tsx");
 
   assert.match(source, /<CardTitle className="text-base">Next action<\/CardTitle>/);
-  assert.match(source, /<RecordPaymentForm projectId=\{projectId\} invoiceId=\{invoice\.id\} balanceDue=\{invoice\.balanceDue\} createRequestKey=\{randomUUID\(\)\} \/>/);
+  assert.match(source, /<RecordPaymentForm projectId=\{projectId\} invoiceId=\{invoice\.id\} balanceDue=\{invoice\.balanceDue\} createRequestKey=\{randomUUID\(\)\} confirmedPaymentKey=\{confirmedPaymentKey\} \/>/);
   assert.match(form, />Record Payment<\/h3>/);
   assert.match(form, /money you have already received/);
   assert.match(form, /pending \? "Recording…" : "Record Payment"/);
+});
+
+// Tier-1 item 4: the payment idempotency key must stay stable across
+// retries until confirmed. The page seed regenerates per render and the
+// action revalidates on failure/unconfirmed, so the form resolves the
+// persisted attempt key into the hidden input and refuses React's form
+// reset (which reverted the key to the fresh seed and let a retry
+// double-record). Only the confirmed landing rotates the key.
+test("record payment keeps one idempotency key across retries until confirmed", async () => {
+  const source = await readSource("./page.tsx");
+  const form = await readSource("./record-payment-form.tsx");
+
+  assert.match(form, /resolvePaymentIdempotencyKey\(invoiceId, createRequestKey, getIdempotencyKeyStorage\(\), confirmedPaymentKey\)/);
+  assert.match(form, /keyInputRef\.current\.value = key/);
+  assert.match(form, /onReset=\{\(event\) => event\.preventDefault\(\)\}/);
+  assert.match(source, /paymentRecorded === "1" && confirmedPaymentKeyParam \? confirmedPaymentKeyParam : null/);
+  assert.match(source, /<ClearPaymentAttemptKey invoiceId=\{invoice\.id\} confirmedKey=\{confirmedPaymentKey\} \/>/);
 });
 
 test("payment recording is explicitly distinct from payment processing", async () => {
