@@ -35,6 +35,10 @@ name: Preview DATABASE_URL drift detector
 # A failed /ready fetch, a not_ready status, or a projectRef that does not
 # parse all count as drift (fail closed): the issue carries the observed
 # /ready output so the cause is visible without re-running anything.
+# Sole exception (#1610): HTTP 402 + DEPLOYMENT_DISABLED means Vercel
+# serving is paused, so the binding is unobservable, not drifted — those
+# targets report as paused/inconclusive and open no issue. Classification
+# lives in scripts/preview-drift-lib.mjs (unit-tested); keep it there.
 
 on:
   schedule:
@@ -74,6 +78,9 @@ jobs:
       STAGING_API_URL: https://tradeos-costbook-git-staging-billykshowalters.vercel.app
       API_PROJECT_ID: prj_BVJxF6rnO90wMdNjZ1Yn4QO1aGwD
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Resolve check targets
         id: targets
         shell: bash
@@ -145,6 +152,7 @@ jobs:
           set -euo pipefail
           report="$RUNNER_TEMP/drift-report.md"
           drift="false"
+          paused="false"
           {
             echo "## Preview DATABASE_URL drift check"
             echo
@@ -173,16 +181,23 @@ jobs:
               echo '```'
               echo
             } >> "$report"
-            if [ "$http_code" != "200" ] || [ "$status" != "ready" ] || [ "$observed" != "$EXPECTED_REF" ]; then
+            verdict="$(printf '%s' "$body" | node scripts/preview-drift-lib.mjs classify "$http_code" "$EXPECTED_REF")"
+            if [ "$verdict" = "drift" ]; then
               drift="true"
               echo "::warning::Drift at $url: HTTP ${http_code:-none}, status ${status:-unknown}, observed projectRef '${observed:-none}' != expected '$EXPECTED_REF'."
+            elif [ "$verdict" = "paused" ]; then
+              paused="true"
+              echo "::notice::Paused (serving disabled, binding unobservable) at $url: HTTP $http_code DEPLOYMENT_DISABLED."
             else
               echo "OK: $url -> $observed (HTTP $http_code, status $status)."
             fi
           done <<< "$TARGETS"
           echo "drift=$drift" >> "$GITHUB_OUTPUT"
+          echo "paused=$paused" >> "$GITHUB_OUTPUT"
           if [ "$drift" = "true" ]; then
             echo "DRIFT DETECTED — see the report in the run summary and the drift issue."
+          elif [ "$paused" = "true" ]; then
+            echo "INCONCLUSIVE — serving paused (402 DEPLOYMENT_DISABLED) on at least one target; no drift declared."
           else
             echo "NO DRIFT — all checked deployments report the expected ref."
           fi
@@ -193,6 +208,8 @@ jobs:
           set -euo pipefail
           if [ "${{ steps.check.outputs.drift }}" = "true" ]; then
             printf '%s\n' "## Drift detected — see the drift issue for the observed /ready output" >> "$GITHUB_STEP_SUMMARY"
+          elif [ "${{ steps.check.outputs.paused }}" = "true" ]; then
+            printf '%s\n' "## Inconclusive — serving paused (402 DEPLOYMENT_DISABLED); binding unobservable, no drift declared" >> "$GITHUB_STEP_SUMMARY"
           else
             printf '%s\n' "## No Preview DATABASE_URL drift" >> "$GITHUB_STEP_SUMMARY"
           fi

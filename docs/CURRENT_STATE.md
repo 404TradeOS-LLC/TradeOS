@@ -3366,3 +3366,5 @@ As of 2026-12-27, the following draft PRs were `status:do-not-merge` — not mer
 | #1660 | feat(abc): fail-closed production environment gate, sandbox default (#719) |
 | #1661 | feat(field): dark offline note outbox + clientMutationId dedupe, migration staged |
 | #1662 | feat(s103): dispute card/banner, Stripe link-out, portal-silent, gated re-request (dark, sandbox only) |
+
+Note (2026-12-28, #1625): static accessibility guard (`scripts/a11y-static-check.mjs`, `a11y:check`/`a11y:test`) pins the S095 baseline — img alt, no bare div/span onClick without role or backdrop opt-out, anchor href, root html lang — clean on the current web tree; manual keyboard/screen-reader S095 evidence remains serving-gated and nothing is enabled. Closeout status labels now have a single source (`web/src/lib/closeout-status-labels.ts`) shared by workspace and customer portal, and the preview drift detector treats 402 DEPLOYMENT_DISABLED as paused, not drift (#1610).
