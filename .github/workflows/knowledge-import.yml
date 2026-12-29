@@ -17,9 +17,17 @@ name: Knowledge import (approved manifests)
 #   reviewer gate; production waits on Billy's approval click.
 #   mode=batch-all publishes every approved manifest in order inside
 #   ONE job, so production needs ONE approval for the whole batch
-#   (Billy 2026-12-24); digests pin from committed digests.json, the
-#   loop fail-stops at the first failed manifest, and a runtime
-#   visibility preflight runs before anything publishes. KNOWLEDGE_IMPORTER_DATABASE_URL and the admin URL
+#   (Billy 2026-12-24); batch membership is the explicit allowlist in
+#   knowledge-manifests/batch-registry.json (never auto-discovery: a
+#   manifest directory neither registered nor excluded with a reason
+#   fail-stops the listing, so a future registry/labor batch joins the
+#   one approval only by deliberate registration in the PR that
+#   commits its manifests), digests pin from committed digests.json,
+#   the loop fail-stops at the first failed manifest, and a runtime
+#   visibility preflight runs before anything publishes. Preview the
+#   exact plan offline any time:
+#   node scripts/knowledge-import-batch-list.mjs --dry-run
+#   KNOWLEDGE_IMPORTER_DATABASE_URL and the admin URL
 #   come from that environment's secrets (importer URL placed by
 #   secret-rotation.yml knowledge-importer targets).
 # - manifest must match knowledge-manifests/<path>.json.gz in the
@@ -119,6 +127,9 @@ jobs:
             # pinned digests; set -e fail-stops at the first failure.
             # Already-published manifests re-publish as duplicate
             # no-ops (acceptance still runs in full).
+            # Print the registered batch plan (allowlist, exclusions,
+            # publish order) into the run log before anything publishes.
+            node scripts/knowledge-import-batch-list.mjs --dry-run
             EXPECTED_DIGEST="" node scripts/knowledge-import-run.mjs \
               --target staging \
               --manifest knowledge-manifests/doe/doe-manifest-04.json.gz \
@@ -189,6 +200,9 @@ jobs:
             # pinned digests; set -e fail-stops at the first failure.
             # Already-published manifests re-publish as duplicate
             # no-ops (acceptance still runs in full).
+            # Print the registered batch plan (allowlist, exclusions,
+            # publish order) into the run log before anything publishes.
+            node scripts/knowledge-import-batch-list.mjs --dry-run
             EXPECTED_DIGEST="" node scripts/knowledge-import-run.mjs \
               --target production \
               --manifest knowledge-manifests/doe/doe-manifest-04.json.gz \

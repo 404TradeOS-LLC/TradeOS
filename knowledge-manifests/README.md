@@ -14,6 +14,45 @@ publishes wait on the owner's environment approval click. There is no
 document-search feature flag in the code — publishing to an
 environment is what enables search there.
 
+## Batch registry — what batch-all publishes (explicit allowlist)
+
+`batch-registry.json` in this directory is the complete, ordered
+allowlist for `knowledge-import.yml` `mode=batch-all` — the one job
+that publishes under Billy's single production-environment approval.
+It currently registers `doe/`, `indiana/`, `archive/`, and
+`manufacturer/` (38 manifests, DOE acceptance manifest first), with
+no exclusions. There is no auto-discovery.
+
+A future batch — for example a national-code link registry
+(`national-registry/`) or BLS labor-rate manifests (`labor-rates/`),
+neither of which exists or is registered yet — joins the batched
+approval only by deliberate registration, in the same PR that commits
+its reviewer-approved `.json.gz` manifests and `digests.json` pins:
+add `{ "dir": "<name>", "description": "<what it is + approval>" }`
+to `batches` in publish order. Registering a directory before its
+manifests are committed fails the listing, by design.
+
+Held material that must stay out of batch-all is listed in `excluded`
+with a reason instead. A manifest directory on disk that is neither
+registered nor excluded **fails** `scripts/knowledge-import-batch-list.mjs`
+(and therefore fail-stops batch-all before anything publishes), so a
+new batch can never be silently skipped by the batched approval or
+silently published by it. The listing also fail-stops on duplicate
+or traversing directory names, missing/empty/malformed `digests.json`,
+unpinned or missing manifests, duplicate pins, and pin counts that
+disagree with the committed bytes.
+
+Preview the exact plan offline, any time, with nothing collected or
+published:
+
+```bash
+node scripts/knowledge-import-batch-list.mjs --dry-run
+```
+
+Registration is not approval to publish: staging acceptance with the
+same digests still runs first, and production still waits on Billy's
+one environment-approval click for the whole batch.
+
 ## doe/ — DOE Building America guides
 
 Approved 2026-12-21 (Billy, reviewer of record). 316 dated guides,
