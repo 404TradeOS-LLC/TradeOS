@@ -64,6 +64,7 @@ const PRIMARY_NAV_LINKS: NavLink[] = [
 // (today-experience.tsx). A second global entry here — plus the old
 // "View all" panel link — made three doors to the same queue.
 const SECONDARY_NAV_LINKS: NavLink[] = [
+  { href: "/invoices", label: "Invoices", shortLabel: "Invoices", icon: Receipt },
   { href: "/costbook", label: "Costbook", shortLabel: "Costbook", icon: BookOpen },
   { href: "/brand-studio", label: "Brand Studio", shortLabel: "Brand", icon: Palette },
   { href: "/settings", label: "Settings", shortLabel: "Settings", icon: Settings },
