@@ -191,6 +191,7 @@ export interface SendSnapshot {
   exclusions?: string | null;
   timeline?: string | null;
   termsAndConditions?: string | null;
+  /**
    * Manual discount frozen at send (Lane A): the "Discount" amount the
    * customer saw, so portal/PDF/email foot after later estimate edits.
    * Absent on legacy snapshots (no discount existed).
