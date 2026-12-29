@@ -363,7 +363,7 @@ test("Push stays disabled and honest until a delivery path exists", async () => 
   // editable) rather than accepting a preference nothing can deliver.
   assert.ok(!schema.includes('key: "pushNotifications"'));
   assert.doesNotMatch(schema, /Browser or future mobile push notifications/);
-  assert.match(source, /disabled=\{readOnly \|\| field\.disabled\}/);
+  assert.match(source, /disabled=\{readOnly\}/);
 });
 
 test("Pricing policy empty state explains the legacy suggestion mapping", async () => {

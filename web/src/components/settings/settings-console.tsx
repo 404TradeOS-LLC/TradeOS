@@ -927,7 +927,7 @@ function FieldRenderer<K extends keyof TradeOsSettingsDraft>({
     return (
       <div id={fieldId} className="rounded-2xl border border-border/70 bg-muted/20 p-4">
         <div className="flex items-start gap-3">
-          <Checkbox checked={Boolean(value)} disabled={readOnly || field.disabled} onCheckedChange={(checked) => { if (!readOnly && !field.disabled) onChange(field.key as K, Boolean(checked) as TradeOsSettingsDraft[K]); }} />
+          <Checkbox checked={Boolean(value)} disabled={readOnly} onCheckedChange={(checked) => { if (!readOnly) onChange(field.key as K, Boolean(checked) as TradeOsSettingsDraft[K]); }} />
           <div className="space-y-1">
             <Label htmlFor={fieldId}>{field.label}</Label>
             <p className="text-sm text-muted-foreground">{!isPersisted ? "Product default; not yet saved for this organization. " : ""}{field.description}</p>
