@@ -31,6 +31,8 @@ async function renderField(tasks: Task[] | undefined) {
     if (name === "@/components/field/field-task-status-editor") return { FieldTaskStatusEditor: () => React.createElement("button", null, "Save assigned field task") };
     if (name === "@/components/field/field-job-actions") return { FieldJobActions: () => React.createElement("p", null, "Existing job actions") };
     if (name === "@/components/field/field-note-form") return { FieldNoteForm: () => React.createElement("form", { "aria-label": "Job notes" }) };
+    if (name === "@/components/field/field-connectivity-notice") return { FieldConnectivityNotice: () => React.createElement("p", null, "Connectivity notice") };
+    if (name === "@/lib/field-offline-config") return { isFieldOfflineQueueEnabled: () => false };
     if (name === "@/components/field/job-expense-section") return { JobExpenseSection: () => React.createElement("section", null, "Job costs") };
     throw new Error(`Unexpected Field page dependency: ${name}`);
   } });
@@ -45,6 +47,8 @@ test("actual Field page renders shared task details, calendar due date and safe 
   assert.equal(html.includes("No tasks attached"), false);
   assert.equal(html.includes("Task details are unavailable"), false);
   assert.equal(html.includes("Save task status"), false);
+  // Dark offline slice: gate off renders no connectivity notice.
+  assert.equal(html.includes("Connectivity notice"), false);
 });
 
 test("actual Field page distinguishes an empty task list from unavailable details", async () => {

@@ -3,6 +3,8 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { FieldTaskStatusEditor } from "@/components/field/field-task-status-editor";
 import { FieldJobActions } from "@/components/field/field-job-actions";
 import { FieldNoteForm } from "@/components/field/field-note-form";
+import { FieldConnectivityNotice } from "@/components/field/field-connectivity-notice";
+import { isFieldOfflineQueueEnabled } from "@/lib/field-offline-config";
 import { JobExpenseSection } from "@/components/field/job-expense-section";
 import { StatusBadge } from "@/components/shared/status-badge";
 import { LifecycleLine } from "@/components/motion/lifecycle-line";
@@ -148,6 +150,11 @@ export default async function FieldPage({
     ? [selectedJob, ...jobs.filter((job) => job.id !== selectedJob.id)]
     : jobs;
   const timezone = settings.settings.timezone || "UTC";
+  // Dark slice (2026-12-26): on-device note outbox + connectivity
+  // banner, only where FIELD_OFFLINE_QUEUE_ENABLED is on outside
+  // production. Gate off = shipped field behavior, nothing advertised.
+  const offlineQueueEnabled =
+    isFieldOfflineQueueEnabled() && Boolean(settings.currentUserId);
   const addressLink = mapsHref(selectedJob?.serviceAddress ?? null);
   // Job progress renders only for linear-progression statuses. Paused,
   // unscheduled, and cancelled have no progression position, so the
@@ -172,6 +179,10 @@ export default async function FieldPage({
           <a href="/dispatch" className="hidden shrink-0 text-sm font-medium text-copper hover:underline sm:block">Open Dispatch</a>
         </div>
       </header>
+
+      {offlineQueueEnabled ? (
+        <FieldConnectivityNotice userScope={settings.currentUserId ?? ""} />
+      ) : null}
 
       {updated ? (
         <p className="rounded-xl border border-success/20 bg-success/10 px-4 py-3 text-sm text-success" role="status">
@@ -337,7 +348,7 @@ export default async function FieldPage({
                   <p className="text-xs font-semibold uppercase tracking-[0.14em] text-muted-foreground">Field action</p>
                   <h3 id="field-action-heading" className="mt-1 font-heading text-lg font-medium">What happens next?</h3>
                 </div>
-                <FieldJobActions job={selectedJob} />
+                <FieldJobActions job={selectedJob} offlineQueueEnabled={offlineQueueEnabled} />
               </section>
             ) : null}
 
@@ -363,7 +374,7 @@ export default async function FieldPage({
               )}
 
               <div className="border-t border-border/70 pt-4">
-                <FieldNoteForm jobId={selectedJob.id} />
+                <FieldNoteForm jobId={selectedJob.id} offlineQueueEnabled={offlineQueueEnabled} userScope={settings.currentUserId ?? ""} />
               </div>
             </section>
 

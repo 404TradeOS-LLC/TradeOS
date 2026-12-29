@@ -126,6 +126,10 @@ const scheduleConflictsQuerySchema = z.object({
 
 const noteSchema = z.object({
   body: z.string().trim().min(1),
+  // Offline outbox dedupe (dark, 2026-12-26): present only when the
+  // field client flushes a note queued on-device. See
+  // docs/field-offline-decision-packet-2026-12-26.md.
+  clientMutationId: z.guid().optional(),
 });
 
 export const jobsController = {
@@ -420,18 +424,48 @@ export const jobsController = {
     // read-only and must not create notes (#1700).
     const auth = requirePermissions(req, ["notes.write"]);
     const body = noteSchema.parse(req.body);
-    await service.getById(requireOrgId(req), req.params.jobId, auth);
-    res.status(201).json(
-      await prisma.comment.create({
-        data: {
-          orgId: requireOrgId(req),
-          entityType: "job",
-          entityId: req.params.jobId,
-          body: body.body,
-          authorUserId: auth.userId,
-        },
-      })
-    );
+    const orgId = requireOrgId(req);
+    await service.getById(orgId, req.params.jobId, auth);
+    // Idempotent replay: a flush whose response was lost retries with
+    // the same clientMutationId and must land the note exactly once.
+    if (body.clientMutationId) {
+      const existing = await prisma.comment.findFirst({
+        where: { orgId, clientMutationId: body.clientMutationId },
+      });
+      if (existing) {
+        res.status(200).json(existing);
+        return;
+      }
+    }
+    try {
+      res.status(201).json(
+        await prisma.comment.create({
+          data: {
+            orgId,
+            entityType: "job",
+            entityId: req.params.jobId,
+            body: body.body,
+            authorUserId: auth.userId,
+            clientMutationId: body.clientMutationId ?? null,
+          },
+        })
+      );
+    } catch (error) {
+      // Concurrent flush race: unique (org_id, client_mutation_id)
+      // lost — return the winner instead of erroring the retry.
+      const code =
+        error && typeof error === "object" && "code" in error ? error.code : null;
+      if (code === "P2002" && body.clientMutationId) {
+        const existing = await prisma.comment.findFirst({
+          where: { orgId, clientMutationId: body.clientMutationId },
+        });
+        if (existing) {
+          res.status(200).json(existing);
+          return;
+        }
+      }
+      throw error;
+    }
   },
 };
 

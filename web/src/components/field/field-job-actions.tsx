@@ -4,6 +4,7 @@ import { useActionState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { transitionFieldJobAction, type FieldActionState } from "@/app/actions/field";
+import { useOnlineStatus } from "./use-online-status";
 import type { FieldJobDetail } from "@/lib/api";
 
 const EMPTY_STATE: FieldActionState = undefined;
@@ -34,8 +35,21 @@ function primaryHintFor(transition: FieldTransition) {
   return "";
 }
 
-export function FieldJobActions({ job }: { job: FieldJobDetail }) {
+export function FieldJobActions({
+  job,
+  offlineQueueEnabled = false,
+}: {
+  job: FieldJobDetail;
+  /** Dark slice gate, resolved server-side; off = shipped behavior. */
+  offlineQueueEnabled?: boolean;
+}) {
   const [state, action, pending] = useActionState(transitionFieldJobAction, EMPTY_STATE);
+  const online = useOnlineStatus();
+  // Dark offline slice: transitions are never queued (they carry a job
+  // revision and conflict on reconnect), so while the gate is on an
+  // offline tap is blocked with the reason instead of failing silently
+  // and losing a typed pause reason.
+  const offlineBlocked = offlineQueueEnabled && !online;
   const primaryTransition = primaryTransitionFor(job.status);
   const canPause = job.status === "on_site";
 
@@ -72,9 +86,14 @@ export function FieldJobActions({ job }: { job: FieldJobDetail }) {
             <span>Need to pause?</span>
             <Input name="reason" placeholder="Why are you pausing?" aria-label="Pause reason" />
           </label>
-          <Button type="submit" disabled={pending} variant="outline" className="min-h-11 w-full">
+          <Button type="submit" disabled={pending || offlineBlocked} variant="outline" className="min-h-11 w-full">
             {pending ? "Saving…" : ACTION_COPY.pause}
           </Button>
+          {offlineBlocked ? (
+            <p role="status" className="text-xs text-muted-foreground">
+              You&apos;re offline. Reconnect before pausing — job actions aren&apos;t queued.
+            </p>
+          ) : null}
         </form>
       ) : null}
 
@@ -85,11 +104,13 @@ export function FieldJobActions({ job }: { job: FieldJobDetail }) {
             <input type="hidden" name="jobId" value={job.id} />
           <input type="hidden" name="expectedUpdatedAt" value={job.updatedAt ?? ""} />
             <input type="hidden" name="transition" value={primaryTransition} />
-            <Button type="submit" disabled={pending} className="min-h-12 w-full text-sm font-semibold">
+            <Button type="submit" disabled={pending || offlineBlocked} className="min-h-12 w-full text-sm font-semibold">
               {pending ? "Saving…" : ACTION_COPY[primaryTransition]}
             </Button>
             <p className="px-1 text-center text-[11px] leading-4 text-muted-foreground">
-              {primaryHintFor(primaryTransition)}
+              {offlineBlocked
+                ? "You're offline. Reconnect before saving — job actions aren't queued."
+                : primaryHintFor(primaryTransition)}
             </p>
           </form>
         </div>
