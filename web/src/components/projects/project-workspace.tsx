@@ -63,6 +63,7 @@ interface ProjectWorkspaceProps {
   tasks: ProjectTask[];
   jobs?: JobSummary[];
   currentRole: string;
+  currentUserId?: string;
   timeZone: string;
   canAssignTaskIdentity?: boolean;
   taskMembers?: Array<{ userId: string; fullName: string | null; email: string; status: string }>;
@@ -95,6 +96,7 @@ export async function ProjectWorkspace({
   tasks,
   jobs = [],
   currentRole,
+  currentUserId,
   timeZone,
   taskMembers = [],
   canAssignTaskIdentity = false,
@@ -720,6 +722,8 @@ export async function ProjectWorkspace({
           closeoutData={closeoutData}
           canWrite={canCrmWrite}
           canManage={isManager}
+          currentRole={currentRole}
+          currentUserId={currentUserId}
           assigneeName={assigneeName}
         />
       );
@@ -779,7 +783,7 @@ function SiteVisitsSection({
                 <CardContent className="grid gap-4">
                   <div>
                     <Link
-                      href={visit.jobId ? buildSiteVisitCaptureHref(project.id, visit.jobId) : `/projects/${project.id}/intake`}
+                      href={visit.jobId ? buildSiteVisitCaptureHref(project.id, visit.jobId, visit.id) : `/projects/${project.id}/intake?visit=${encodeURIComponent(visit.id)}`}
                       className={buttonVariants({ variant: "outline", size: "sm" })}
                     >
                       {visit.scheduledAt && !isCapturedSiteVisit(visit) ? "Capture or reschedule on Site Visit" : "Open Site Visit"}
@@ -907,6 +911,8 @@ function CloseoutTab({
   closeoutData,
   canWrite,
   canManage,
+  currentRole,
+  currentUserId,
   assigneeName,
 }: {
   project: Project;
@@ -921,6 +927,8 @@ function CloseoutTab({
   // (owner/admin/dispatcher) additionally for ready/handoff.
   canWrite: boolean;
   canManage: boolean;
+  currentRole: string;
+  currentUserId?: string;
   assigneeName: (assignedUserId: string | null | undefined, assignedTo: string | null | undefined) => string | null;
 }) {
   if (!closeoutData) {
@@ -1059,7 +1067,7 @@ function CloseoutTab({
           ) : punchItems.length === 0 ? (
             <p className="text-sm text-muted-foreground">No punch items yet.</p>
           ) : (
-            punchItems.map((item) => <PunchItemRow key={item.id} projectId={project.id} item={item} jobs={jobs} canWrite={canWrite} assigneeName={assigneeName} />)
+            punchItems.map((item) => <PunchItemRow key={item.id} projectId={project.id} item={item} jobs={jobs} canWrite={canWrite} canResolve={canManage || (currentRole === "technician" && !!currentUserId && item.assignedUserId === currentUserId)} assigneeName={assigneeName} />)
           )}
         </CardContent>
       </Card>
@@ -1113,7 +1121,7 @@ function CloseoutTab({
   );
 }
 
-function PunchItemRow({ projectId, item, jobs, canWrite, assigneeName }: { projectId: string; item: PunchItem; jobs: JobSummary[]; canWrite: boolean; assigneeName: (assignedUserId: string | null | undefined, assignedTo: string | null | undefined) => string | null }) {
+function PunchItemRow({ projectId, item, jobs, canWrite, canResolve, assigneeName }: { projectId: string; item: PunchItem; jobs: JobSummary[]; canWrite: boolean; canResolve: boolean; assigneeName: (assignedUserId: string | null | undefined, assignedTo: string | null | undefined) => string | null }) {
   const linkedJob = item.jobId ? jobs.find((job) => job.id === item.jobId) ?? null : null;
   return (
     <div className="rounded-xl border border-border/60 bg-muted/20 p-4">
@@ -1132,17 +1140,17 @@ function PunchItemRow({ projectId, item, jobs, canWrite, assigneeName }: { proje
             {item.resolvedAt ? ` • Resolved ${formatDateTime(item.resolvedAt)}` : ""}
           </div>
         </div>
-        {canWrite ? (<div className="flex flex-wrap gap-2">
-          {(item.status === "open" || item.status === "in_progress") && (
+        {(canWrite || canResolve) ? (<div className="flex flex-wrap gap-2">
+          {canResolve && (item.status === "open" || item.status === "in_progress") && (
             <PunchItemTransitionForm projectId={projectId} punchItemId={item.id} transition="resolve" />
           )}
-          {item.status === "resolved" && (
+          {canWrite && item.status === "resolved" && (
             <>
               <PunchItemTransitionForm projectId={projectId} punchItemId={item.id} transition="verify" />
               <PunchItemTransitionForm projectId={projectId} punchItemId={item.id} transition="reopen" />
             </>
           )}
-          {item.status === "verified" && (
+          {canWrite && item.status === "verified" && (
             <PunchItemTransitionForm projectId={projectId} punchItemId={item.id} transition="reopen" />
           )}
         </div>) : null}

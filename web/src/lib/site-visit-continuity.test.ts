@@ -4,6 +4,7 @@ import {
   buildSiteVisitCaptureHref,
   canCaptureSiteVisit,
   firstSiteVisitSearchParam,
+  resolveSelectedSiteVisit,
   resolveSiteVisitJob,
 } from "./site-visit-continuity.ts";
 
@@ -36,4 +37,11 @@ test("site visit capture href keeps project and job context explicit", () => {
     buildSiteVisitCaptureHref("project/unsafe", "job?unsafe"),
     "/projects/project%2Funsafe/intake?job=job%3Funsafe"
   );
+});
+
+test("capture href carries selected visit and resolver honors it", () => {
+  assert.equal(buildSiteVisitCaptureHref("p1", "j1", "v2"), "/projects/p1/intake?job=j1&visit=v2");
+  const visits=[{id:"v1",scheduledAt:"2026-12-29T10:00:00Z"},{id:"v2",scheduledAt:"2026-12-30T10:00:00Z"}];
+  assert.equal(resolveSelectedSiteVisit(visits,"v2")?.id,"v2");
+  assert.equal(resolveSelectedSiteVisit(visits,"foreign"),null);
 });
