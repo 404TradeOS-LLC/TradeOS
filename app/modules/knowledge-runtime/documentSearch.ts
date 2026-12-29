@@ -275,7 +275,51 @@ function parseTimestamp(value: string | null | undefined): number | null {
  * failed check does not advance the clock — only `source_checked_at`
  * moves it.
  */
+/**
+ * Substantive supersession the date clock cannot see (audit Dec 27 A1):
+ * Indiana plumbing LSA #26-128 took effect 2026-11-27, but the published
+ * 675 IAC 16-1.4 corpus (2012 Indiana Plumbing Code, effectiveFrom
+ * 2012-12-24) predates it — no 605.2.1/NSF 372 lead-free text — while its
+ * 2026-12-03 source check made it read "Current". Rows from that corpus
+ * are stale-labelled with the D2 label until recollection lands a
+ * revision whose effective interval starts on/after the amendment.
+ * Dates are never refreshed to clear this; only recollected content does.
+ */
+export const PLUMBING_LSA_26_128_EFFECTIVE_FROM = "2026-11-27";
+export const SUPERSEDED_PLUMBING_LABEL = "unverified — reference data, confirm before quoting";
+
+export function isSupersededPlumbingPassage(
+  row: { title?: string | null; effectiveFrom?: string | null; jurisdictionKey?: string | null },
+): boolean {
+  if (!row.title || !/^675 IAC 16-1\.4-/.test(row.title)) return false;
+  const effective = isoDatePart(row.effectiveFrom);
+  return effective !== null && effective < PLUMBING_LSA_26_128_EFFECTIVE_FROM;
+}
+
+/** Plumbing row whose effective interval is unknown: unverified, not stale. */
+export function isUndatedPlumbingPassage(
+  row: { title?: string | null; effectiveFrom?: string | null },
+): boolean {
+  return Boolean(row.title && /^675 IAC 16-1\.4-/.test(row.title) && isoDatePart(row.effectiveFrom) === null);
+}
+
 export function freshnessForPassage(row: DocumentPassageRow, now: Date): DocumentFreshness {
+  if (row.publicationState !== "superseded" && isUndatedPlumbingPassage(row)) {
+    return {
+      status: "unverified",
+      label: SUPERSEDED_PLUMBING_LABEL,
+      lastVerified: isoDatePart(row.sourceCheckedAt),
+      supersededByRevisionId: row.supersededByRevisionId,
+    };
+  }
+  if (row.publicationState !== "superseded" && isSupersededPlumbingPassage(row)) {
+    return {
+      status: "stale",
+      label: SUPERSEDED_PLUMBING_LABEL,
+      lastVerified: isoDatePart(row.sourceCheckedAt),
+      supersededByRevisionId: row.supersededByRevisionId,
+    };
+  }
   if (row.publicationState === "superseded") {
     return {
       status: "superseded",
@@ -342,8 +386,17 @@ export function freshnessForPassage(row: DocumentPassageRow, now: Date): Documen
  * recorded: the claim is then unverified, never current.
  */
 export function documentRecheckExpiresAt(
-  row: Pick<DocumentPassageRow, "sourceCheckedAt" | "authorityKind">
+  row: Pick<DocumentPassageRow, "sourceCheckedAt" | "authorityKind"> & {
+    title?: string | null;
+    effectiveFrom?: string | null;
+    jurisdictionKey?: string | null;
+  }
 ): string | null {
+  // Superseded plumbing expired when LSA #26-128 took effect, whatever
+  // the recheck clock says — claim and citation stay in agreement.
+  if (isSupersededPlumbingPassage(row)) {
+    return `${PLUMBING_LSA_26_128_EFFECTIVE_FROM}T00:00:00.000Z`;
+  }
   const checkedAt = parseTimestamp(row.sourceCheckedAt);
   if (checkedAt === null) return null;
   return new Date(checkedAt + DOCUMENT_RECHECK_DAYS[row.authorityKind] * MS_PER_DAY).toISOString();

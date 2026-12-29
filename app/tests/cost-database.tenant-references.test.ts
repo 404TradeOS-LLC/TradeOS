@@ -205,6 +205,7 @@ describe("CostDatabaseService cost-item tenant references", () => {
         orgId: "org-1",
       },
       orderBy: { code: "asc" },
+      include: { material: { select: { lastPriceUpdate: true } } },
     });
   });
 });

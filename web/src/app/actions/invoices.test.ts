@@ -191,6 +191,18 @@ test("updateInvoiceAction revalidates and redirects back to the invoice detail p
   assert.match(afterApiCall, /redirect\(`\/projects\/\$\{projectId\}\/invoices\/\$\{invoiceId\}`\)/);
 });
 
+test("recordInvoicePaymentAction sends the form's idempotency key so a resubmit replays instead of duplicating", () => {
+  const fnSource = readRecordInvoicePaymentActionSource();
+  assert.match(fnSource, /formData\.get\("createRequestKey"\)/);
+  assert.match(fnSource, /headers: \{ "Idempotency-Key": createRequestKey \}/);
+  // A missing/malformed key means a stale form: refuse before the API
+  // call rather than recording an unkeyed (duplicable) payment.
+  const keyGuardIndex = fnSource.indexOf("Refresh this form before recording a payment.");
+  const apiCallIndex = fnSource.indexOf("apiFetch(`/api/v1/invoices/${id}/payments`");
+  assert.notEqual(keyGuardIndex, -1, "expected a stale-form key guard");
+  assert.ok(keyGuardIndex < apiCallIndex, "the key guard must run before the API call");
+});
+
 test("recordInvoicePaymentAction surfaces the backend's ApiClientError message instead of a generic failure", () => {
   const fnSource = readRecordInvoicePaymentActionSource();
   const catchIndex = fnSource.indexOf("} catch (err) {");
@@ -258,4 +270,16 @@ test("invoice create and edit actions normalize and reject invalid typed due dat
   const occurrences = source.match(/parseInvoiceDueDate\(String\(formData.get\("dueDate"\)/g) ?? [];
   assert.equal(occurrences.length, 2, "create and edit must both normalize the due date");
   assert.match(source, /if \("error" in parsedDueDate\) return \{ error: parsedDueDate.error \};/);
+});
+
+// Cumulative billing cap (audit finding 10): a cap refusal is a definitive
+// no-save, not an unconfirmed save — the action returns billingCapExceeded
+// so the form accepts a corrected submission with an override reason
+// instead of retaining the refused attempt.
+test("createInvoiceAction forwards the override reason and distinguishes cap refusals", () => {
+  const fnSource = readCreateInvoiceActionSource();
+  assert.match(fnSource, /formData\.get\("billingCapOverrideReason"\)/);
+  assert.match(fnSource, /billingCapOverride: billingCapOverrideReason/);
+  assert.match(fnSource, /"billing_cap_exceeded"/);
+  assert.match(fnSource, /billingCapExceeded: true/);
 });

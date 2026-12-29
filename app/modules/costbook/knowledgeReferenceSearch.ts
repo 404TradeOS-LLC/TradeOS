@@ -73,6 +73,12 @@ function provenanceStatus(result: KnowledgeSearchResult): CostDataProvenanceStat
   return result.provenanceStatus;
 }
 
+/** Corpus sourceDate when the record carries one; null otherwise (never invented). */
+function priceAsOf(result: KnowledgeSearchResult): string | null {
+  const raw = result.metadata?.sourceDate;
+  return typeof raw === "string" && /^\d{4}-\d{2}-\d{2}/.test(raw) ? raw.slice(0, 10) : null;
+}
+
 export function toReferenceCostItem(result: KnowledgeSearchResult): CostItemDTO {
   return {
     id: toKnowledgeReferenceId(result.id),
@@ -90,6 +96,7 @@ export function toReferenceCostItem(result: KnowledgeSearchResult): CostItemDTO 
     source: KNOWLEDGE_REFERENCE_SOURCE,
     provenanceStatus: provenanceStatus(result),
     referenceUnitCost: referenceUnitCost(result),
+    priceAsOf: priceAsOf(result),
   };
 }
 
@@ -112,6 +119,7 @@ export function toReferenceAssembly(result: KnowledgeSearchResult): AssemblyDTO 
     productionRateFactor: null,
     source: KNOWLEDGE_REFERENCE_SOURCE,
     provenanceStatus: provenanceStatus(result),
+    priceAsOf: priceAsOf(result),
   };
 }
 

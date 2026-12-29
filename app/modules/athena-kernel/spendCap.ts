@@ -36,13 +36,14 @@ import { runInDatabaseTransaction } from "../../db/requestSession";
 //   org-wide total and no caller can read another org's spend. Cap-check
 //   DB errors (including that 42501) propagate — the draft fails rather
 //   than calling the provider uncapped.
-// - The check runs in the kernel (service.ts produceDraftResponse) before
-//   EVERY real provider attempt, including client-level retries: the
-//   kernel never re-fires generateDraft inside one request, so each retry
-//   is a fresh produceDraftResponse call and re-checks the cap. Concurrent
-//   attempts can overshoot slightly (each sees the spend as of its own
-//   read, ~$0.002 per in-flight call) - the cap is a budget guard, not a
-//   real-time ledger.
+// - The kernel (service.ts produceDraftResponse) reserves before EVERY
+//   real provider attempt (reserveDailySpend, migration
+//   20261228120000): the check and the reservation insert are one
+//   advisory-locked step, so concurrent attempts see each other's
+//   reservations instead of all reading the pre-spend total
+//   (check-then-act overshoot, audit Dec 27 A3). Settlement replaces
+//   the $0.01 estimate with actuals; a non-chargeable failure releases
+//   it; an abandoned reservation stops counting after 15 minutes.
 // - The cap is per org because the spend ledger is org-scoped; with one
 //   real org per environment the per-org cap is the effective global cap.
 
@@ -98,5 +99,82 @@ async function readSpendWindow(orgId: string, start: Date, end: Date): Promise<n
     );
     const raw = rows[0]?.spend_usd;
     return raw == null ? 0 : typeof raw === "number" ? raw : raw.toNumber();
+  });
+}
+
+/**
+ * Conservative per-call reservation estimate. A draft call costs ~$0.002
+ * (1024 max output tokens at $2.50/1M = $0.00256 plus input); reserving
+ * $0.01 bounds in-flight overshoot to actuals while never letting
+ * parallelism multiply past the cap. Settlement replaces the estimate
+ * with the actual estimatedUsd, so the reserve amount never inflates
+ * settled spend.
+ */
+export const ATHENA_SPEND_RESERVATION_USD = 0.01;
+
+export interface AthenaSpendReservationInput {
+  orgId: string;
+  executionId?: string;
+  requestId: string;
+  traceId: string;
+  provider: string;
+  model: string;
+  capUsd: number;
+  retentionExpiresAt: Date;
+  now?: Date;
+}
+
+/**
+ * Reserve-before-call (audit Dec 27 A3): atomically checks settled +
+ * active reserved spend against the cap and inserts the reservation
+ * row in one locked step. Returns the reservation id, or null when the
+ * cap is already reached. DB errors propagate — fail closed, never
+ * call the provider uncapped.
+ */
+export async function reserveDailySpend(input: AthenaSpendReservationInput): Promise<string | null> {
+  const { start, end } = getUtcDayWindow(input.now);
+  return runInDatabaseTransaction(basePrisma, async () => {
+    const rows = await prisma.$queryRaw<{ reservation_id: string | null }[]>(
+      Prisma.sql`select public.athena_reserve_daily_spend(
+        ${input.orgId}::uuid, ${input.executionId ?? null}::uuid, ${input.requestId}, ${input.traceId},
+        ${input.provider}, ${input.model}, ${ATHENA_SPEND_RESERVATION_USD}, ${input.capUsd},
+        ${start}, ${end}, ${input.retentionExpiresAt}
+      ) as reservation_id`
+    );
+    return rows[0]?.reservation_id ?? null;
+  });
+}
+
+export interface AthenaSpendSettlementInput {
+  reservationId: string;
+  status: "succeeded" | "failed" | "cancelled";
+  model?: string;
+  failureCode?: string;
+  providerVersion?: string;
+  inputTokens?: number;
+  outputTokens?: number;
+  estimatedUsd?: number;
+  latencyMs: number;
+  provenance?: Record<string, unknown>;
+  completedAt: Date;
+}
+
+/**
+ * Settle-after: replaces the reservation estimate with actuals
+ * (succeeded/failed) or releases it (cancelled, nothing chargeable).
+ * Returns false when the row was no longer reserved (already settled
+ * or expired) — callers treat that as already-accounted, not an error.
+ */
+export async function settleSpendReservation(input: AthenaSpendSettlementInput): Promise<boolean> {
+  return runInDatabaseTransaction(basePrisma, async () => {
+    const rows = await prisma.$queryRaw<{ settled: boolean }[]>(
+      Prisma.sql`select public.athena_settle_spend_reservation(
+        ${input.reservationId}::uuid, ${input.status}, ${input.model ?? null}, ${input.failureCode ?? null},
+        ${input.providerVersion ?? null}, ${input.inputTokens ?? null}, ${input.outputTokens ?? null},
+        ${input.estimatedUsd ?? null}, ${input.latencyMs},
+        ${input.provenance ? JSON.stringify(input.provenance) : null}::jsonb, ${input.completedAt}
+      ) as settled`
+    );
+    return rows[0]?.settled === true;
   });
 }

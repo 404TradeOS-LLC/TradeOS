@@ -298,7 +298,7 @@ describe("invoice includes approved change orders on live PostgreSQL", () => {
   // one row per (invoice, change order) — so the second invoice's remaining
   // computation sees the first invoice's billing.
   it("bills an approved change order once across invoices, and void releases it", async () => {
-    const createLedgerInvoice = (overrides: { type?: "full" | "progress"; percentComplete?: number } = {}) =>
+    const createLedgerInvoice = (overrides: { type?: "full" | "progress"; percentComplete?: number; billingCapOverride?: { reason: string } } = {}) =>
       inSession(adminUser, org, "admin", () =>
         new InvoicesService().create({
           orgId: org,
@@ -322,7 +322,15 @@ describe("invoice includes approved change orders on live PostgreSQL", () => {
     ]);
 
     // Scenario 1 — a second full invoice excludes the exhausted COs: $604.
-    const second = await createLedgerInvoice();
+    // It also exceeds the cumulative billing cap ($769 already billed
+    // against the $604 + $165 cap), so it carries a recorded override —
+    // without one the cap refuses it (audit finding 10).
+    await expect(createLedgerInvoice()).rejects.toMatchObject({
+      details: expect.objectContaining({ code: "billing_cap_exceeded", overageCents: 60400 }),
+    });
+    const second = await createLedgerInvoice({
+      billingCapOverride: { reason: "Ledger scenario: repeat full invoice" },
+    });
     expect(second.amount).toBe(604);
     const secondInvoice = await inSession(adminUser, org, "admin", () => new InvoicesService().getById(second.id, org));
     expect(secondInvoice.lineItems.map((line) => line.description)).toEqual(["Condo turnover"]);
@@ -330,7 +338,11 @@ describe("invoice includes approved change orders on live PostgreSQL", () => {
 
     // Scenario 3 — a progress invoice after a full invoice charges no CO
     // share either: 50% of the $604 estimate only.
-    const third = await createLedgerInvoice({ type: "progress", percentComplete: 50 });
+    const third = await createLedgerInvoice({
+      type: "progress",
+      percentComplete: 50,
+      billingCapOverride: { reason: "Ledger scenario: progress after full" },
+    });
     expect(third.amount).toBe(302);
 
     // Void the first invoice (no payments — allowed): its CO amounts
@@ -342,7 +354,9 @@ describe("invoice includes approved change orders on live PostgreSQL", () => {
     // The voided invoice's ledger rows are kept as history.
     expect(await adminClient.changeOrderBilling.findMany({ where: { invoiceId: first.id } })).toHaveLength(2);
 
-    const fourth = await createLedgerInvoice();
+    const fourth = await createLedgerInvoice({
+      billingCapOverride: { reason: "Ledger scenario: re-bill after void release" },
+    });
     expect(fourth.amount).toBe(769);
     const fourthInvoice = await inSession(adminUser, org, "admin", () => new InvoicesService().getById(fourth.id, org));
     expect(fourthInvoice.lineItems.map((line) => [line.description, line.lineTotal])).toEqual([
@@ -374,7 +388,7 @@ describe("invoice includes approved change orders on live PostgreSQL", () => {
   // through capped shares ($50 + $50), and the full invoice after them
   // charges nothing more for it.
   it("bills a change order once through capped progress shares, then nothing on the full invoice (scenario 2)", async () => {
-    const createSharesInvoice = (overrides: { type?: "full" | "progress"; percentComplete?: number } = {}) =>
+    const createSharesInvoice = (overrides: { type?: "full" | "progress"; percentComplete?: number; billingCapOverride?: { reason: string } } = {}) =>
       inSession(adminUser, org, "admin", () =>
         new InvoicesService().create({
           orgId: org,
@@ -398,7 +412,12 @@ describe("invoice includes approved change orders on live PostgreSQL", () => {
     expect((await adminClient.changeOrderBilling.findMany({ where: { invoiceId: secondShare.id } })).map((row) => Number(row.billedAmount))).toEqual([50]);
 
     // Full invoice after 50% + 50%: CO-1 is exhausted — $604, no CO line.
-    const full = await createSharesInvoice();
+    // Cumulative cap: $704 already billed against the $604 + $100 cap, so
+    // the full invoice needs a recorded override (audit finding 10).
+    const full = await createSharesInvoice({
+      billingCapOverride: { reason: "Shares scenario: full after progress shares" },
+    });
+    expect(full.billingCapOverride?.overageCents).toBe(60400);
     expect(full.amount).toBe(604);
     const fullInvoice = await inSession(adminUser, org, "admin", () => new InvoicesService().getById(full.id, org));
     expect(fullInvoice.lineItems.map((line) => line.description)).toEqual(["Condo turnover"]);

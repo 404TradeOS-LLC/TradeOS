@@ -53,7 +53,7 @@ import { jobsRouter, scheduleRouter } from "./routes/jobs.routes";
 import { todayRouter } from "./routes/today.routes";
 import { expensesRouter, projectJobExpensesRouter } from "./routes/expenses.routes";
 import { paymentsRouter } from "./routes/payments.routes";
-import { athenaCapabilitiesRouter, athenaChatRouter, athenaMaterialIntakeRouter, athenaRouter } from "./routes/athena.routes";
+import { athenaCapabilitiesRouter, athenaChatRouter, athenaMaterialIntakeRouter, athenaRouter, athenaTalkthroughRouter } from "./routes/athena.routes";
 import { athenaObservabilityRouter } from "./routes/athenaObservability.routes";
 import { operationsRouter } from "./routes/operations.routes";
 import { customerPortalRouter } from "./routes/customerPortal.routes";
@@ -152,6 +152,10 @@ export function createServer() {
   // before databaseSession like chat; see athena.routes.ts. Dark behind
   // ATHENA_PHOTO_INTAKE_ENABLED (404 while off).
   app.use("/api/v1/athena", athenaMaterialIntakeRouter);
+  // Talk-through estimate replay: no database access, mounts before
+  // databaseSession like /capabilities. Dark (404) while
+  // ATHENA_TALKTHROUGH_ESTIMATE_ENABLED is off.
+  app.use("/api/v1/athena", athenaTalkthroughRouter);
   // Stored-catalog reads (issue #735): the Layerbase wait must not hold
   // the request-scoped RLS transaction (and its pool connection) across a
   // cold wake. Mounted after requireAuth but before databaseSession, like

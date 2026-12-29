@@ -156,6 +156,14 @@ export function completeOnboarding(token: string, input: CompleteOnboardingInput
 export interface AthenaCapabilities {
   kernelEnabled: boolean;
   draftConfiguration?: unknown;
+  transport?: {
+    voiceEnabled?: boolean;
+    photoIntakeEnabled?: boolean;
+    conversationsEnabled?: boolean;
+    materialIntakeLiveExtractionEnabled?: boolean;
+    talkthroughEstimateEnabled?: boolean;
+    manualDiscountEnabled?: boolean;
+  };
 }
 
 export function getAthenaCapabilities(token: string, signal?: AbortSignal) {
@@ -695,6 +703,14 @@ export interface Estimate {
    * finalize-time variance gate checks. Null for catalog estimates.
    */
   statedTotal: number | null;
+  /** Manual discount (Lane A): fixed dollars off the pre-tax sell price; preTaxTotalPrice is net of it. */
+  discountAmount?: number;
+  /** Manual stated-total anchor (pre-tax) the discount was derived from, or null. */
+  manualStatedTotal?: number | null;
+  /** manualStatedTotal − preTaxTotalPrice; $0 at entry, honest after line edits. */
+  manualStatedTotalVariance?: number | null;
+  /** ESTIMATE_MANUAL_DISCOUNT_ENABLED (server flag, default OFF): builder shows the discount field only when true or a discount exists. */
+  manualDiscountEnabled?: boolean;
   /** S081 applied-policy snapshot; null when priced manually. */
   appliedPricingPolicyId?: string | null;
   appliedPricingPolicyVersion?: number | null;
@@ -1545,6 +1561,9 @@ export interface ProposalSendSnapshot {
   exclusions?: string | null;
   timeline?: string | null;
   termsAndConditions?: string | null;
+  /** Manual discount frozen at send (Lane A); absent on legacy snapshots. */
+  discountAmount?: number;
+  taxAmount?: number;
 }
 
 export type PaymentRowKind = "deposit" | "milestone" | "final";
@@ -1808,6 +1827,17 @@ export interface Invoice {
   // Customer-facing note printed on the PDF. Optional so fixtures and
   // older payloads keep compiling.
   notes?: string | null;
+  // Cumulative billing-cap override record (audit finding 10); null when
+  // billed within estimate/contract + approved change orders.
+  billingCapOverride?: {
+    reason: string;
+    actorUserId: string | null;
+    basisKind: string;
+    capCents: number;
+    priorBilledCents: number;
+    overageCents: number;
+    recordedAt: string;
+  } | null;
   sentAt: string | null;
   viewedAt: string | null;
   paidAt: string | null;

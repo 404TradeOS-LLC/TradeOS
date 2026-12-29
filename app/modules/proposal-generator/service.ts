@@ -178,6 +178,7 @@ interface EstimateWithRelations {
   totalPrice: unknown;
   subtotalCost?: unknown;
   taxAmount?: unknown;
+  discountAmount?: unknown;
   createdAt: Date;
   project: {
     name: string;
@@ -212,6 +213,7 @@ interface ProposalWithRelations {
     subtotalCost: unknown;
     taxAmount: unknown;
     totalPrice: unknown;
+    discountAmount?: unknown;
     lineItems: { description: string; quantity: unknown; unitOfMeasure: string; lineCost: unknown }[];
   } | null;
   project: {
@@ -278,18 +280,21 @@ export async function renderEstimateProposalPdf(
       secondary: opts.finalPrice != null ? "Proposal price" : priceRange ? "Proposal price range" : "Lump-sum project price",
       note: snapshotPriceNote(opts.verifiedSnapshot),
     });
+    const estimateSummary = discountSummaryRows({
+      subtotalCost: displayedLinesSubtotal(scopeLineItems) ?? estimate.subtotalCost,
+      taxAmount: estimate.taxAmount,
+      totalPrice: opts.finalPrice ?? estimate.totalPrice,
+      discountAmount: estimate.discountAmount,
+      snapshot: opts.verifiedSnapshot,
+    });
     drawFinancialSummary(doc, fonts, [
-      // Subtotal foots to the displayed lines: subtotalCost is defined
-      // as the sum of line costs, so a stored subtotal that disagrees
-      // with the printed lines (stale row, edited-after-send snapshot)
-      // must not print a non-footing summary (Dec 27 pixel pass D3:
-      // lines $850.40 under a $900 subtotal).
-      { label: "SUBTOTAL", amount: summaryAmount(displayedLinesSubtotal(scopeLineItems) ?? estimate.subtotalCost) },
-      // No estimate-level allowance or discount data exists: "—" rather
-      // than an invented $0.00 (F9-G4).
+      { label: "SUBTOTAL", amount: estimateSummary.subtotal },
+      // No estimate-level allowance data exists: "—" rather than an
+      // invented $0.00 (F9-G4). DISCOUNT is real when a manual
+      // discount exists (Lane A) and the rows foot to TOTAL.
       { label: "ALLOWANCE", amount: "—" },
-      { label: "DISCOUNT", amount: "—" },
-      { label: "TAX", amount: summaryAmount(estimate.taxAmount) },
+      { label: "DISCOUNT", amount: estimateSummary.discount },
+      { label: "TAX", amount: estimateSummary.tax },
       { label: "TOTAL", amount: opts.finalPrice != null ? formatCurrency(opts.finalPrice) : summaryAmount(estimate.totalPrice) },
     ]);
     writeScopeSection(doc, fonts, opts.scopeOfWork, scopeLineItems, opts.showLineItemDetail);
@@ -365,11 +370,18 @@ export async function renderProjectProposalPdf(
       : (proposal.allowances ?? []).map((item) => ({ description: item.description, amount: item.amount, label: null }));
     const allowanceTotal = allowanceRows.reduce((sum, item) => sum + (toNullableNumber(item.amount) ?? 0), 0);
     const hasAllowances = allowanceRows.length > 0;
+    const proposalSummary = discountSummaryRows({
+      subtotalCost: displayedLinesSubtotal(proposal.estimate?.lineItems) ?? proposal.estimate?.subtotalCost,
+      taxAmount: proposal.estimate?.taxAmount,
+      totalPrice: toNullableNumber(proposal.finalPrice) ?? proposal.estimate?.totalPrice,
+      discountAmount: proposal.estimate?.discountAmount,
+      snapshot: opts?.verifiedSnapshot,
+    });
     drawFinancialSummary(doc, fonts, [
-      { label: "SUBTOTAL", amount: summaryAmount(displayedLinesSubtotal(proposal.estimate?.lineItems) ?? proposal.estimate?.subtotalCost) },
+      { label: "SUBTOTAL", amount: proposalSummary.subtotal },
       { label: "ALLOWANCE", amount: hasAllowances ? formatDocumentWholeDollars(allowanceTotal) : "—" },
-      { label: "DISCOUNT", amount: "—" },
-      { label: "TAX", amount: summaryAmount(proposal.estimate?.taxAmount) },
+      { label: "DISCOUNT", amount: proposalSummary.discount },
+      { label: "TAX", amount: proposalSummary.tax },
       {
         label: "TOTAL",
         amount:
@@ -448,6 +460,38 @@ function displayedLinesSubtotal(
     cents += Math.round(value * 100);
   }
   return cents / 100;
+}
+
+/**
+ * Financial-summary rows with a manual discount (Lane A). When a
+ * discount exists the summary must foot exactly:
+ * SUBTOTAL (gross pre-tax sell price) − DISCOUNT + TAX = TOTAL.
+ * The gross subtotal is derived from the authoritative total
+ * (total − tax + discount) rather than subtotalCost, which is job
+ * cost and does not foot against a marked-up sell price. With no
+ * discount the legacy rows render unchanged (subtotalCost, "—").
+ * A frozen send snapshot's discount/tax/total win over live reads.
+ */
+function discountSummaryRows(input: {
+  subtotalCost: unknown;
+  taxAmount: unknown;
+  totalPrice: unknown;
+  discountAmount: unknown;
+  snapshot?: SendSnapshot;
+}): { subtotal: string; discount: string; tax: string } {
+  const snapshot = input.snapshot;
+  const discount = snapshot ? (snapshot.discountAmount ?? 0) : (toNullableNumber(input.discountAmount) ?? 0);
+  const tax = snapshot ? (snapshot.taxAmount ?? 0) : toNullableNumber(input.taxAmount);
+  if (!(discount > 0)) {
+    return { subtotal: summaryAmount(input.subtotalCost), discount: "—", tax: summaryAmount(input.taxAmount) };
+  }
+  const total = snapshot ? snapshot.total : toNullableNumber(input.totalPrice);
+  const grossSubtotal = total !== null ? total - (tax ?? 0) + discount : null;
+  return {
+    subtotal: grossSubtotal !== null ? formatDocumentWholeDollars(grossSubtotal) : summaryAmount(input.subtotalCost),
+    discount: `-${formatDocumentWholeDollars(discount)}`,
+    tax: tax !== null ? formatDocumentWholeDollars(tax) : "—",
+  };
 }
 
 /** A summary row amount: a real number formats; a missing value is "—",

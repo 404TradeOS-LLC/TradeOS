@@ -18,6 +18,7 @@ import { loadOrganizationPdfLogo } from "../documents/pdf-logo-storage";
 import { clampQueueLimit, decodeUpdatedAtCursor, encodeUpdatedAtCursor, QueuePage } from "../shared/pagination";
 import { expandCanonicalStatusFilter } from "../shared/statusFilter";
 import {
+  BillingCapOverrideInput,
   CreateInvoiceInput,
   InvoiceContractRelationDTO,
   InvoiceDTO,
@@ -31,6 +32,14 @@ import {
 } from "./types";
 import { calculateInvoiceFinancials, resolveInvoiceContractRelation, toInvoicePaymentDTO } from "./presentation";
 import { changeOrderPreviewCharge } from "../../domain/changeOrderBilling";
+import {
+  BILLING_CAP_BASIS_LABELS,
+  BillingCapBasis,
+  BillingCapEvaluation,
+  dollarsToBillingCents,
+  evaluateBillingCap,
+  formatBillingCents,
+} from "../../domain/billingCap";
 
 export class InvoicesService {
   private readonly activityService = new ActivityTimelineService();
@@ -47,6 +56,9 @@ export class InvoicesService {
     // the notes field existed replays identically after deployment instead
     // of 409ing on a changed serialization.
     const normalizedNotes = normalizeInvoiceNotes(input.notes);
+    // Same present-only rule as notes: a pre-cap request replays identically,
+    // while adding/removing an override reason is a different request.
+    const overrideReason = normalizeBillingCapOverrideReason(input.billingCapOverride);
     const hash = createHash("sha256").update(JSON.stringify({
       estimateId: input.estimateId ?? null,
       proposalId: input.proposalId ?? null,
@@ -54,6 +66,7 @@ export class InvoicesService {
       percentComplete: type === "progress" ? input.percentComplete ?? null : null,
       dueDate: toValidDueDate(input.dueDate)?.toISOString() ?? null,
       ...(normalizedNotes === null ? {} : { notes: normalizedNotes }),
+      ...(overrideReason === null ? {} : { billingCapOverrideReason: overrideReason }),
       lineItems: input.lineItems?.map(({ description, quantity, unitOfMeasure, unitPrice, lineTotal }) =>
         [description, quantity, unitOfMeasure, unitPrice, lineTotal ?? null]) ?? null,
     })).digest("hex");
@@ -112,6 +125,12 @@ export class InvoicesService {
     }
     assertFiniteLineItems(input.lineItems);
     const dueDate = toValidDueDate(input.dueDate);
+    // Serialize creates on this project before pricing: the cumulative
+    // billing cap (and the change-order remaining amounts pricing reads)
+    // are check-then-insert, so two concurrent creates must not both pass
+    // against the same prior-billed sum. Inside the request/idempotency
+    // transaction the lock holds to commit.
+    await this.lockProjectForBilling(input.projectId);
 
     const pricingProposal = await this.resolvePricingProposal(input);
     // A caller that sends only the accepted proposalId prices from that
@@ -136,6 +155,24 @@ export class InvoicesService {
     const amount = roundCurrency(pricing.amount);
     const taxAmount = roundCurrency(pricing.taxAmount);
     const subtotal = roundCurrency(amount - taxAmount);
+    // Cumulative billing cap (audit finding 10): progress + full invoices
+    // against one estimate/contract may not exceed basis + approved
+    // change orders without an explicit recorded override.
+    const capOverride = await this.assertWithinBillingCap({
+      orgId: input.orgId,
+      projectId: input.projectId,
+      actorUserId: input.actorUserId,
+      basis: await this.resolveBillingCapBasis({
+        orgId: input.orgId,
+        projectId: input.projectId,
+        estimateId: effectiveInput.estimateId,
+        proposalId: pricingProposal?.id ?? input.proposalId,
+        estimateBasis: pricing.estimateCapBasis,
+        proposalFinalPrice: pricingProposal?.finalPrice,
+      }),
+      invoiceCents: dollarsToBillingCents(amount) ?? 0,
+      override: input.billingCapOverride,
+    });
     const nextNumber = (await prisma.invoice.aggregate({ where: { projectId: input.projectId }, _max: { invoiceNumber: true } }))._max
       .invoiceNumber ?? 0;
 
@@ -154,6 +191,7 @@ export class InvoicesService {
         taxAmount,
         dueDate,
         notes: normalizeInvoiceNotes(input.notes),
+        ...(capOverride ? billingCapOverrideColumns(capOverride, input.actorUserId) : {}),
         lineItems: {
           create: lineItems.map((li, index) => ({
             description: li.description,
@@ -183,8 +221,19 @@ export class InvoicesService {
         type: row.type,
         amount,
         ...(pricing.changeOrderIds?.length ? { changeOrderIds: pricing.changeOrderIds } : {}),
+        ...(capOverride ? { billingCapOverride: billingCapOverrideMetadata(capOverride) } : {}),
       },
     });
+    if (capOverride) {
+      await this.recordBillingCapOverrideEvent({
+        orgId: input.orgId,
+        invoiceId: row.id,
+        projectId: row.projectId,
+        actorUserId: input.actorUserId,
+        invoiceNumber: row.invoiceNumber,
+        evaluation: capOverride,
+      });
+    }
     return this.getById(row.id, input.orgId);
   }
 
@@ -226,6 +275,32 @@ export class InvoicesService {
       );
       await this.assertMilestoneAmount(row, editedAmount);
     }
+    // Cumulative billing cap: a line edit may not push cumulative
+    // invoicing past estimate/contract + approved change orders without
+    // the same explicit override create() requires. Checked before any
+    // line is touched, so a refused edit leaves the draft intact.
+    let capOverride: (BillingCapEvaluation & { reason: string }) | null = null;
+    if (newLines !== undefined) {
+      const editedAmount = roundCurrency(
+        newLines.reduce((sum, li) => sum + (li.lineTotal ?? li.quantity * li.unitPrice), 0),
+      );
+      capOverride = await this.assertWithinBillingCap({
+        orgId: input.orgId,
+        projectId: row.projectId,
+        actorUserId: input.actorUserId,
+        basis: await this.resolveBillingCapBasis({
+          orgId: input.orgId,
+          projectId: row.projectId,
+          estimateId: row.estimateId ?? undefined,
+          proposalId: row.proposalId ?? undefined,
+        }),
+        invoiceCents: dollarsToBillingCents(editedAmount) ?? 0,
+        excludeInvoiceId: row.id,
+        existingOverrideOverageCents:
+          row.billingCapOverrideOverageCents != null ? Number(row.billingCapOverrideOverageCents) : null,
+        override: input.billingCapOverride,
+      });
+    }
 
     const previousAmount = Number(row.amount);
     let amount = previousAmount;
@@ -252,12 +327,16 @@ export class InvoicesService {
       });
     }
 
-    const data: { amount?: number; subtotal?: number; taxPct?: number; taxAmount?: number; dueDate?: Date | null; notes?: string | null } = {};
+    const data: {
+      amount?: number; subtotal?: number; taxPct?: number; taxAmount?: number;
+      dueDate?: Date | null; notes?: string | null;
+    } & Partial<ReturnType<typeof billingCapOverrideColumns>> = {};
     if (newLines !== undefined) {
       data.amount = amount;
       data.subtotal = subtotal;
       data.taxPct = taxPct;
       data.taxAmount = taxAmount;
+      if (capOverride) Object.assign(data, billingCapOverrideColumns(capOverride, input.actorUserId));
     }
     if (input.dueDate !== undefined) data.dueDate = toValidDueDate(input.dueDate) ?? null;
     if (input.notes !== undefined) data.notes = normalizeInvoiceNotes(input.notes);
@@ -270,8 +349,21 @@ export class InvoicesService {
       projectId: row.projectId,
       actorUserId: input.actorUserId,
       eventType: "invoice.updated",
-      metadata: { previousAmount, newAmount: amount, invoiceNumber: row.invoiceNumber },
+      metadata: {
+        previousAmount, newAmount: amount, invoiceNumber: row.invoiceNumber,
+        ...(capOverride ? { billingCapOverride: billingCapOverrideMetadata(capOverride) } : {}),
+      },
     });
+    if (capOverride) {
+      await this.recordBillingCapOverrideEvent({
+        orgId: input.orgId ?? row.project.orgId ?? undefined,
+        invoiceId: row.id,
+        projectId: row.projectId,
+        actorUserId: input.actorUserId,
+        invoiceNumber: row.invoiceNumber,
+        evaluation: capOverride,
+      });
+    }
     return this.getById(row.id, input.orgId);
   }
 
@@ -538,6 +630,27 @@ export class InvoicesService {
     // S102: never send a milestone-linked invoice at other than the frozen
     // milestone amount (covers drafts edited before the update guard).
     await this.assertMilestoneAmount(row, Number(row.amount));
+    // Cumulative billing cap at the send boundary: drafts created before
+    // the cap existed (or before another invoice consumed the remaining
+    // cap) must not go to the customer over the cap. An override recorded
+    // at create/edit covers its authorized overage; anything beyond it
+    // refuses here — void and recreate with an override reason, or void
+    // the invoice that consumed the cap.
+    await this.assertWithinBillingCap({
+      orgId: orgId ?? row.project.orgId ?? "",
+      projectId: row.projectId,
+      actorUserId,
+      basis: await this.resolveBillingCapBasis({
+        orgId: orgId ?? row.project.orgId ?? "",
+        projectId: row.projectId,
+        estimateId: row.estimateId ?? undefined,
+        proposalId: row.proposalId ?? undefined,
+      }),
+      invoiceCents: dollarsToBillingCents(Number(row.amount)) ?? 0,
+      excludeInvoiceId: row.id,
+      existingOverrideOverageCents:
+        row.billingCapOverrideOverageCents != null ? Number(row.billingCapOverrideOverageCents) : null,
+    });
     // Real email delivery (Lane 1): never flip to "sent" with no recipient
     // or no durable delivery path — the status must mean an email was
     // queued to the customer through the S074 outbox. Both refusals run
@@ -969,7 +1082,24 @@ export class InvoicesService {
     const taxPct = Number(estimate.taxPct ?? 0);
     const taxAmount = sourceTotal > 0 && sourceTaxAmount > 0 ? roundCurrency(sourceTaxAmount * (estimateTotal / sourceTotal) * scale) : 0;
     const subtotal = roundCurrency(amount - taxAmount);
-    const allocations = allocateInvoiceLineCosts(lines.map((line) => line.directCost), subtotalCost, subtotal);
+    // Manual discount (Lane A): allocate the GROSS pre-tax sell price
+    // across the scope lines, then carry the discount as its own
+    // customer-facing "Discount" line — the lines keep their stated
+    // amounts (27h × $30 = $810) and the invoice foots exactly
+    // ($810 − $10 = $800) instead of silently rescaling every line.
+    // Progress invoices scale the discount with the same percent;
+    // a proposal finalPrice that differs from the estimate total
+    // scales it proportionally, mirroring the tax scaling above.
+    const sourceDiscount = Number(estimate.discountAmount ?? 0);
+    const discountLineTotal =
+      sourceDiscount > 0 && Number.isFinite(sourceDiscount)
+        ? roundCurrency(sourceDiscount * (sourceTotal > 0 ? estimateTotal / sourceTotal : 1) * scale)
+        : 0;
+    const allocations = allocateInvoiceLineCosts(
+      lines.map((line) => line.directCost),
+      subtotalCost,
+      roundCurrency(subtotal + discountLineTotal)
+    );
 
     const estimateLines: InvoiceLineItemInput[] = lines.map((line, index) => ({
       description: line.description,
@@ -979,6 +1109,15 @@ export class InvoicesService {
       unitPrice: line.quantity > 0 ? roundUnitCost(allocations[index] / line.quantity) : 0,
       lineTotal: allocations[index],
     }));
+    if (discountLineTotal > 0) {
+      estimateLines.push({
+        description: "Discount",
+        quantity: 1,
+        unitOfMeasure: "EA",
+        unitPrice: -discountLineTotal,
+        lineTotal: -discountLineTotal,
+      });
+    }
 
     // Beta fix-list item #2: an approved change order is billable scope the
     // estimate never contained, so an estimate-derived invoice that ignores
@@ -1007,6 +1146,11 @@ export class InvoicesService {
       lineItems: [...estimateLines, ...changeOrderLines],
       taxPct,
       taxAmount,
+      // Cap basis for the estimate path: Billy's stated total governs over
+      // the line sum when one was stated; otherwise the estimate total.
+      // (An accepted proposal / signed contract outranks both — resolved
+      // in resolveBillingCapBasis.)
+      estimateCapBasis: estimateCapBasis(estimate),
       changeOrderIds: billableChangeOrders.map(({ changeOrder }) => changeOrder.id),
       changeOrderBillings: billableChangeOrders.map(({ changeOrder, charge }) => ({
         changeOrderId: changeOrder.id,
@@ -1088,6 +1232,172 @@ export class InvoicesService {
   }
 
   /**
+   * Cumulative billing cap basis for one invoice (audit finding 10).
+   * Precedence: a signed contract governing the priced proposal, then the
+   * accepted proposal's final price, then the estimate (stated total over
+   * line sum). No basis — a purely manual invoice with no estimate,
+   * proposal, or contract behind it — means no cap to measure against;
+   * the caller's lines are their own pricing, exactly as manual lines
+   * already bypass change-order appending. Approved change orders are
+   * added on top of the basis in assertWithinBillingCap.
+   */
+  private async resolveBillingCapBasis(input: {
+    orgId: string;
+    projectId: string;
+    estimateId?: string;
+    proposalId?: string;
+    estimateBasis?: BillingCapBasis;
+    proposalFinalPrice?: unknown;
+  }): Promise<BillingCapBasis | null> {
+    if (input.proposalId) {
+      const contracts = typeof prisma.contract?.findMany === "function"
+        ? await prisma.contract.findMany({
+            where: { projectId: input.projectId, proposalId: input.proposalId, project: { orgId: input.orgId } },
+            select: { id: true, status: true, signedAt: true, createdAt: true, contractAmount: true },
+          })
+        : [];
+      const relation = resolveInvoiceContractRelation(contracts);
+      const governing = relation.contractId
+        ? contracts.find((contract) => contract.id === relation.contractId)
+        : undefined;
+      const contractCents = governing ? dollarsToBillingCents(governing.contractAmount) : null;
+      if (contractCents !== null) return { kind: "contract", amountCents: contractCents };
+
+      const proposalCents = dollarsToBillingCents(input.proposalFinalPrice);
+      if (proposalCents !== null) return { kind: "proposal", amountCents: proposalCents };
+      const proposal = await prisma.proposal.findFirst({
+        where: { id: input.proposalId, projectId: input.projectId, project: { orgId: input.orgId } },
+        select: { finalPrice: true },
+      });
+      const fetchedCents = proposal ? dollarsToBillingCents(proposal.finalPrice) : null;
+      if (fetchedCents !== null) return { kind: "proposal", amountCents: fetchedCents };
+    }
+    if (input.estimateBasis) return input.estimateBasis;
+    if (input.estimateId) {
+      const estimate = await prisma.estimate.findFirst({
+        where: { id: input.estimateId, orgId: input.orgId, projectId: input.projectId },
+        select: { statedTotal: true, totalPrice: true },
+      });
+      if (estimate) return estimateCapBasis(estimate);
+    }
+    return null;
+  }
+
+  /**
+   * Hard cumulative cap: prior non-voided invoicing on the project plus
+   * this invoice may not exceed basis + approved change orders. Drafts
+   * count — a draft full invoice plus a draft progress invoice is exactly
+   * the 150-200% shape the audit found, and voiding a draft releases its
+   * share. Over the cap, only an explicit override (named actor + written
+   * reason) proceeds; the returned evaluation is the record to persist,
+   * with the overage derived here, never caller-stated. An override
+   * already recorded on the invoice covers up to its authorized overage.
+   * Returns null when within the cap or already covered.
+   */
+  private async assertWithinBillingCap(input: {
+    orgId: string;
+    projectId: string;
+    actorUserId?: string;
+    basis: BillingCapBasis | null;
+    invoiceCents: number;
+    excludeInvoiceId?: string;
+    existingOverrideOverageCents?: number | null;
+    override?: BillingCapOverrideInput;
+  }): Promise<(BillingCapEvaluation & { reason: string }) | null> {
+    if (!input.basis) return null;
+
+    const approvedChangeOrders = await prisma.changeOrder.findMany({
+      where: { projectId: input.projectId, status: "approved", project: { orgId: input.orgId } },
+      select: { amount: true },
+    });
+    const approvedChangeOrderCents = approvedChangeOrders.reduce(
+      (sum, changeOrder) => sum + (dollarsToBillingCents(changeOrder.amount) ?? 0),
+      0,
+    );
+    const prior = await prisma.invoice.aggregate({
+      where: {
+        projectId: input.projectId,
+        project: { orgId: input.orgId },
+        status: { notIn: ["void", "voided", "cancelled"] },
+        ...(input.excludeInvoiceId ? { id: { not: input.excludeInvoiceId } } : {}),
+      },
+      _sum: { amount: true },
+    });
+    const priorBilledCents = dollarsToBillingCents(prior?._sum?.amount ?? 0) ?? 0;
+
+    const evaluation = evaluateBillingCap({
+      basis: input.basis,
+      approvedChangeOrderCents,
+      priorBilledCents,
+      invoiceCents: input.invoiceCents,
+    });
+    if (evaluation.withinCap) return null;
+    if (
+      input.existingOverrideOverageCents != null &&
+      evaluation.overageCents <= input.existingOverrideOverageCents
+    ) {
+      return null;
+    }
+
+    const reason = normalizeBillingCapOverrideReason(input.override);
+    if (reason === null || !input.actorUserId) {
+      throw new ApiError(
+        409,
+        `This invoice would bill ${formatBillingCents(evaluation.cumulativeCents)} against a ` +
+          `${formatBillingCents(evaluation.capCents)} cumulative cap (${BILLING_CAP_BASIS_LABELS[evaluation.basisKind]} ` +
+          `${formatBillingCents(evaluation.basisCents)}` +
+          (evaluation.approvedChangeOrderCents !== 0
+            ? ` + approved change orders ${formatBillingCents(evaluation.approvedChangeOrderCents)}`
+            : "") +
+          `): ${formatBillingCents(evaluation.priorBilledCents)} already invoiced, ` +
+          `${formatBillingCents(Math.max(0, evaluation.remainingBeforeCents))} remaining, ` +
+          `this invoice is ${formatBillingCents(evaluation.invoiceCents)} ` +
+          `(${formatBillingCents(evaluation.overageCents)} over). Void an earlier invoice, ` +
+          `reduce this invoice, or record a billing-cap override reason to bill past the cap.`,
+        { code: "billing_cap_exceeded", ...evaluation },
+      );
+    }
+    return { ...evaluation, reason };
+  }
+
+  /** The override as its own audit event, beside the invoice columns. */
+  private async recordBillingCapOverrideEvent(input: {
+    orgId?: string;
+    invoiceId: string;
+    projectId: string;
+    actorUserId?: string;
+    invoiceNumber: number;
+    evaluation: BillingCapEvaluation & { reason: string };
+  }): Promise<void> {
+    await this.recordDeliveryEvent({
+      orgId: input.orgId,
+      invoiceId: input.invoiceId,
+      projectId: input.projectId,
+      actorUserId: input.actorUserId,
+      eventType: "invoice.billing_cap_override",
+      metadata: {
+        invoiceNumber: input.invoiceNumber,
+        ...billingCapOverrideMetadata(input.evaluation),
+      },
+    });
+  }
+
+  /**
+   * Serialize invoice creates per project (cumulative cap + invoice
+   * numbering are check-then-insert). Same lock idiom as the change-order
+   * billing lock; a no-op only where the client has no raw query surface
+   * (unit-test doubles), never in production.
+   */
+  private async lockProjectForBilling(projectId: string): Promise<void> {
+    if (typeof prisma.$queryRaw !== "function") return;
+    await prisma.$queryRaw(Prisma.sql`
+      SELECT id FROM projects
+      WHERE id = ${projectId}::uuid
+      FOR UPDATE
+    `);
+  }
+
+  /**
    * Serialize concurrent invoice creates on the same change orders.
    * Follows the estimate-engine lock idiom (`lockEstimateForMutation`):
    * the rows are locked inside the create transaction before the remaining
@@ -1156,6 +1466,8 @@ interface InvoicePricing {
   changeOrderIds?: string[];
   /** Ledger rows to write with the invoice — one per billed change order. */
   changeOrderBillings?: Array<{ changeOrderId: string; billedAmount: number }>;
+  /** Cumulative-cap basis from the pricing estimate, when estimate-priced. */
+  estimateCapBasis?: BillingCapBasis;
 }
 
 function roundCurrency(value: number): number {
@@ -1207,6 +1519,72 @@ function normalizeInvoiceNotes(value: string | null | undefined): string | null 
     throw new ApiError(400, `notes must be ${INVOICE_NOTES_MAX_LENGTH} characters or fewer`);
   }
   return trimmed || null;
+}
+
+export const BILLING_CAP_OVERRIDE_REASON_MIN_LENGTH = 8;
+export const BILLING_CAP_OVERRIDE_REASON_MAX_LENGTH = 500;
+
+/**
+ * A supplied-but-blank or token reason is a 400, not a silent pass: the
+ * override record is the audit trail for billing past the agreed price,
+ * so "ok" is not a why. Absent override returns null (the cap check then
+ * refuses with the numbers when over).
+ */
+function normalizeBillingCapOverrideReason(
+  override: BillingCapOverrideInput | undefined,
+): string | null {
+  if (override === undefined) return null;
+  if (typeof override?.reason !== "string") {
+    throw new ApiError(400, "billingCapOverride.reason must be text");
+  }
+  const trimmed = override.reason.trim();
+  if (trimmed.length < BILLING_CAP_OVERRIDE_REASON_MIN_LENGTH) {
+    throw new ApiError(
+      400,
+      `billingCapOverride.reason must explain why billing past the cap is authorized (at least ${BILLING_CAP_OVERRIDE_REASON_MIN_LENGTH} characters)`,
+    );
+  }
+  if (trimmed.length > BILLING_CAP_OVERRIDE_REASON_MAX_LENGTH) {
+    throw new ApiError(400, `billingCapOverride.reason must be ${BILLING_CAP_OVERRIDE_REASON_MAX_LENGTH} characters or fewer`);
+  }
+  return trimmed;
+}
+
+/** Stated total governs over the line sum when Billy stated one. */
+function estimateCapBasis(estimate: { statedTotal?: unknown; totalPrice?: unknown }): BillingCapBasis {
+  const statedCents = dollarsToBillingCents(estimate.statedTotal);
+  if (statedCents !== null) return { kind: "estimate_stated_total", amountCents: statedCents };
+  return { kind: "estimate_total", amountCents: dollarsToBillingCents(estimate.totalPrice) ?? 0 };
+}
+
+/** Invoice columns for the override record (who / why / amount). */
+function billingCapOverrideColumns(
+  evaluation: BillingCapEvaluation & { reason: string },
+  actorUserId: string | undefined,
+) {
+  return {
+    billingCapOverrideReason: evaluation.reason,
+    billingCapOverrideActorUserId: actorUserId ?? null,
+    billingCapOverrideBasisKind: evaluation.basisKind,
+    billingCapOverrideCapCents: BigInt(evaluation.capCents),
+    billingCapOverridePriorBilledCents: BigInt(evaluation.priorBilledCents),
+    billingCapOverrideOverageCents: BigInt(evaluation.overageCents),
+    billingCapOverrideAt: new Date(),
+  };
+}
+
+function billingCapOverrideMetadata(evaluation: BillingCapEvaluation & { reason: string }) {
+  return {
+    reason: evaluation.reason,
+    basisKind: evaluation.basisKind,
+    basisCents: evaluation.basisCents,
+    approvedChangeOrderCents: evaluation.approvedChangeOrderCents,
+    capCents: evaluation.capCents,
+    priorBilledCents: evaluation.priorBilledCents,
+    invoiceCents: evaluation.invoiceCents,
+    cumulativeCents: evaluation.cumulativeCents,
+    overageCents: evaluation.overageCents,
+  };
 }
 
 function toValidDueDate(value: string | null | undefined): Date | undefined {
@@ -1297,6 +1675,13 @@ export function toInvoiceDTO(
     taxAmount?: unknown;
     dueDate: Date | null;
     notes?: string | null;
+    billingCapOverrideReason?: string | null;
+    billingCapOverrideActorUserId?: string | null;
+    billingCapOverrideBasisKind?: string | null;
+    billingCapOverrideCapCents?: bigint | number | null;
+    billingCapOverridePriorBilledCents?: bigint | number | null;
+    billingCapOverrideOverageCents?: bigint | number | null;
+    billingCapOverrideAt?: Date | null;
     sentAt: Date | null;
     viewedAt?: Date | null;
     paidAt: Date | null;
@@ -1347,6 +1732,18 @@ export function toInvoiceDTO(
     taxAmount: row.taxAmount != null ? Number(row.taxAmount) : 0,
     dueDate: row.dueDate,
     notes: row.notes ?? null,
+    billingCapOverride:
+      row.billingCapOverrideReason && row.billingCapOverrideAt
+        ? {
+            reason: row.billingCapOverrideReason,
+            actorUserId: row.billingCapOverrideActorUserId ?? null,
+            basisKind: row.billingCapOverrideBasisKind ?? "",
+            capCents: Number(row.billingCapOverrideCapCents ?? 0),
+            priorBilledCents: Number(row.billingCapOverridePriorBilledCents ?? 0),
+            overageCents: Number(row.billingCapOverrideOverageCents ?? 0),
+            recordedAt: row.billingCapOverrideAt,
+          }
+        : null,
     sentAt: row.sentAt,
     viewedAt: row.viewedAt ?? null,
     paidAt: row.paidAt,

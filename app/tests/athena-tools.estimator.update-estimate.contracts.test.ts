@@ -51,6 +51,10 @@ function createFakeEstimateEngine(): EstimateUpdateToolDeps["estimateEngine"] {
         appliedTargetMarginPct: null,
         appliedOverheadPct: null,
         appliedPricingPolicyAt: null,
+        discountAmount: 0,
+        manualStatedTotal: null,
+        manualStatedTotalVariance: null,
+        manualDiscountEnabled: false,
       },
     })),
   };
@@ -170,6 +174,10 @@ describe("athena-tools estimator: update-estimate", () => {
         appliedTargetMarginPct: null,
         appliedOverheadPct: null,
         appliedPricingPolicyAt: null,
+        discountAmount: 0,
+        manualStatedTotal: null,
+        manualStatedTotalVariance: null,
+        manualDiscountEnabled: false,
       },
     }));
     const tool = createEstimateUpdateTool({ estimateEngine });

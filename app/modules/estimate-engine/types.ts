@@ -52,6 +52,24 @@ export interface UpdateEstimateInput {
   overheadPct?: number;
   taxPct?: number;
   /**
+   * Manual contractor-entered discount (Lane A): a fixed dollar
+   * amount off the pre-tax sell price, customer-labelled "Discount".
+   * `0`/`null` clears it (and the manual stated-total anchor).
+   * Mutually exclusive with a non-null `manualStatedTotal`.
+   * Setting a positive discount is dark behind
+   * ESTIMATE_MANUAL_DISCOUNT_ENABLED; clearing always works.
+   */
+  discountAmount?: number | null;
+  /**
+   * Manual stated total (Lane A): the contractor's desired PRE-TAX
+   * total; the discount is derived as gross sell price − stated.
+   * Stored as the variance anchor shown internally after later line
+   * edits. `null` clears the anchor only, keeping any discount.
+   * Distinct from the Athena stated-total path (`statedTotal`
+   * below), whose variance≠0 refusal is untouched.
+   */
+  manualStatedTotal?: number | null;
+  /**
    * DES-10-F2 review readiness checklist. Setting a flag records the
    * review time (server `now()`); clearing it sets the timestamp back
    * to null. Both flags must be set before `finalize()` allows the
@@ -190,6 +208,21 @@ export interface EstimateDTO {
    * sum. Null for catalog estimates (no stated total exists).
    */
   statedTotal: number | null;
+  /**
+   * Manual discount (Lane A): fixed dollars off the pre-tax sell
+   * price, 0 when none. `preTaxTotalPrice` is already net of it;
+   * gross sell price = preTaxTotalPrice + discountAmount.
+   */
+  discountAmount: number;
+  /** Manual stated-total anchor (pre-tax), or null. */
+  manualStatedTotal: number | null;
+  /**
+   * manualStatedTotal − preTaxTotalPrice, or null with no anchor.
+   * $0 right after entry; honest non-zero after later line edits.
+   */
+  manualStatedTotalVariance: number | null;
+  /** ESTIMATE_MANUAL_DISCOUNT_ENABLED — builder shows the field only when true (or a discount already exists). */
+  manualDiscountEnabled: boolean;
   /**
    * S081 applied-policy snapshot: set only when the author explicitly
    * applied the governing org pricing policy to this draft. Manual

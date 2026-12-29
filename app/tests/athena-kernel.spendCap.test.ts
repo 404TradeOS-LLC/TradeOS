@@ -15,7 +15,7 @@ jest.mock("../db/client", () => ({
   basePrisma: { $transaction: (callback: (tx: unknown) => unknown) => callback({}) },
 }));
 
-import { ATHENA_DEFAULT_DAILY_SPEND_CAP_USD, getDailySpendStatus, getUtcDayWindow, parseDailySpendCapUsd } from "../modules/athena-kernel/spendCap";
+import { ATHENA_DEFAULT_DAILY_SPEND_CAP_USD, ATHENA_SPEND_RESERVATION_USD, getDailySpendStatus, getUtcDayWindow, parseDailySpendCapUsd, reserveDailySpend, settleSpendReservation } from "../modules/athena-kernel/spendCap";
 
 describe("parseDailySpendCapUsd", () => {
   it("defaults to $1.00 when unset", () => {
@@ -114,5 +114,47 @@ describe("getDailySpendStatus", () => {
     queryRaw.mockRejectedValue(new Error("permission denied"));
 
     await expect(getDailySpendStatus({ orgId: "org-1", capUsd: 1, now })).rejects.toThrow("permission denied");
+  });
+});
+
+
+describe("spend reservation (audit Dec 27 A3)", () => {
+  beforeEach(() => jest.clearAllMocks());
+
+  it("reserves atomically via the reservation function with the $0.01 estimate and unchanged cap", async () => {
+    queryRaw.mockResolvedValue([{ reservation_id: "res-1" }]);
+    const id = await reserveDailySpend({
+      orgId: "org-1", executionId: "exec-1", requestId: "req-1", traceId: "trace-1",
+      provider: "google", model: "gemini", capUsd: 1,
+      retentionExpiresAt: new Date("2027-03-01T00:00:00Z"),
+      now: new Date("2026-12-28T12:00:00Z"),
+    });
+    expect(id).toBe("res-1");
+    const call = queryRaw.mock.calls[0][0] as { sql: string; values: unknown[] };
+    expect(call.sql).toContain("athena_reserve_daily_spend");
+    expect(call.values).toContain(ATHENA_SPEND_RESERVATION_USD);
+    expect(call.values).toContain(1);
+  });
+
+  it("returns null when the cap is already reached (no provider call)", async () => {
+    queryRaw.mockResolvedValue([{ reservation_id: null }]);
+    await expect(reserveDailySpend({
+      orgId: "org-1", requestId: "req-1", traceId: "trace-1", provider: "google",
+      model: "gemini", capUsd: 1, retentionExpiresAt: new Date(),
+    })).resolves.toBeNull();
+  });
+
+  it("settles with actuals and reports already-settled as false", async () => {
+    queryRaw.mockResolvedValue([{ settled: true }]);
+    await expect(settleSpendReservation({
+      reservationId: "res-1", status: "succeeded", estimatedUsd: 0.002,
+      latencyMs: 900, completedAt: new Date(),
+    })).resolves.toBe(true);
+    const call = queryRaw.mock.calls[0][0] as { sql: string };
+    expect(call.sql).toContain("athena_settle_spend_reservation");
+    queryRaw.mockResolvedValue([{ settled: false }]);
+    await expect(settleSpendReservation({
+      reservationId: "res-1", status: "cancelled", latencyMs: 0, completedAt: new Date(),
+    })).resolves.toBe(false);
   });
 });
