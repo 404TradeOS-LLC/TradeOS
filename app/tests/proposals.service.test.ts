@@ -535,6 +535,26 @@ describe("ProposalsService", () => {
     expect(mockPrisma.proposal.updateMany).not.toHaveBeenCalled();
   });
 
+  it("refuses lifecycle transitions presenting a stale revision (#1728)", async () => {
+    const stale = "2026-11-13T11:00:00.000Z";
+    mockPrisma.proposal.findFirst.mockResolvedValue(proposalRow("sent"));
+    await expect(
+      new ProposalsService().reject("proposal-1", "org-1", "owner-1", stale),
+    ).rejects.toMatchObject({ statusCode: 409, details: { code: "proposal_revision_conflict" } });
+
+    mockPrisma.proposal.findFirst.mockResolvedValue(proposalRow("draft"));
+    await expect(
+      new ProposalsService().send("proposal-1", "org-1", "owner-1", stale),
+    ).rejects.toMatchObject({ statusCode: 409, details: { code: "proposal_revision_conflict" } });
+
+    mockPrisma.proposal.findFirst.mockResolvedValue(proposalRow("sent"));
+    await expect(
+      new ProposalsService().resend("proposal-1", "org-1", "owner-1", stale),
+    ).rejects.toMatchObject({ statusCode: 409, details: { code: "proposal_revision_conflict" } });
+
+    expect(mockPrisma.proposal.updateMany).not.toHaveBeenCalled();
+  });
+
   it("predicates the update on the expected revision when it matches", async () => {
     mockPrisma.proposal.findFirst.mockResolvedValue(proposalRow("draft"));
     mockPrisma.proposal.updateMany.mockResolvedValue({ count: 1 });
@@ -1086,7 +1106,7 @@ describe("ProposalsService", () => {
 
     expect(proposal.status).toBe("declined");
     expect(mockPrisma.proposal.updateMany).toHaveBeenCalledWith({
-      where: { id: "proposal-1", status: "sent", project: { orgId: "org-1" } },
+      where: { id: "proposal-1", status: "sent", updatedAt: proposalUpdatedAt, project: { orgId: "org-1" } },
       data: expect.objectContaining({ status: "declined", respondedAt: expect.any(Date) }),
     });
     expect(mockPrisma.proposalDelivery.create).toHaveBeenCalledWith(

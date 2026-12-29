@@ -8,6 +8,7 @@ import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import { CommandPaletteContext, useCommandPalette } from "@/hooks/use-command-palette";
 import { useBodyScrollLock } from "@/hooks/use-body-scroll-lock";
+import { confirmProgrammaticNavigation } from "@/lib/navigation-guard";
 import { CommandAction, commandPaletteActions, listRecentItems, recordRecentItem, searchIntelligence, SearchResult } from "@/lib/intelligence";
 
 type PaletteItem =
@@ -175,6 +176,11 @@ export function GlobalCommandPaletteProvider({ children }: { children: React.Rea
     Boolean(query.trim()) && completedSearchQuery === query.trim() && items.length === 0 && !isSearchLoading && !searchError;
 
   const navigateToItem = async (item: PaletteItem) => {
+    // Pre-dispatch unsaved-changes guard (#1736): a page with a dirty
+    // draft (Brand Studio) can refuse here, before router.push starts
+    // a transition that history interception cannot cancel. On refusal
+    // the palette stays open and nothing is recorded or dispatched.
+    if (!confirmProgrammaticNavigation(item.href)) return;
     closePalette();
     if (item.kind !== "action") {
       void recordRecentItem({

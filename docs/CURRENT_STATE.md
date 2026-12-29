@@ -164,6 +164,24 @@ redirect), and Tier 1 items 1, 2, 8 gate dark enablement
 coverage). Dark features do not enable until their gates clear,
 staging proof passes, and Billy gives the enablement word.
 
+## Tier 2 batch A late-bot follow-ups — implemented on branch, draft held (2026-12-29)
+
+Branch `fix/tier2-a-dec29` (held draft, not merged/deployed/enabled) fixes
+seven late-bot P2s from integration batches #1727/#1728/#1736: Needs You
+field issues now map the Today loader's actual attention labels
+(Jobs/Tasks/Job tasks/Schedule, conflicts distinguished); customer-portal
+rate-limit identity keying is route-aware (redeem=body token, staff
+access-token routes=bearer, portal pay=portal session header; irrelevant
+rotating headers cannot mint buckets); proposal lifecycle transitions
+accept optional `expectedUpdatedAt` and the staff editor reconciles the
+post-transition revision; the schema-drift guard parses multi-action
+`ALTER TABLE` column drops; deletion audit events record for
+already-validated hard-deleted tasks/warranties; costbook research deep
+links fetch the requested candidate by ID instead of falling back to the
+first page row; and Brand Studio programmatic navigation is guarded
+pre-dispatch (command palette/guided tour ask `lib/navigation-guard.ts`)
+because history interception cannot cancel a Next router transition.
+
 ## Project-detail payload narrowing + tenant-index declarations — draft PR #1666 (2026-12-27)
 
 Draft PR #1666 (`prep/quality-remainder-dec27`, held

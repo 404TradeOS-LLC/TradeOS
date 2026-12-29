@@ -130,6 +130,16 @@ export interface ActivityEventDTO extends EntityReference {
 
 export interface CreateActivityEventInput extends EntityReference {
   orgId: string;
+  /**
+   * Set ONLY when the caller already proved org ownership of the subject
+   * with an org-scoped lookup and the subject row no longer exists at
+   * record time — i.e. a hard-delete audit event recorded after (or in
+   * the same transaction as) the deletion (#1728). Without this, the
+   * ownership lookup in ActivityTimelineService.record would 404 on the
+   * deleted row and roll the deletion back. Never set this from
+   * caller-supplied request data.
+   */
+  ownershipPrevalidated?: boolean;
   eventType: string;
   title: string;
   description?: string;

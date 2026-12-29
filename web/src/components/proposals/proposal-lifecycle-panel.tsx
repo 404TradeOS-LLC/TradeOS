@@ -1,6 +1,7 @@
 "use client";
 
 import { useActionState, useState } from "react";
+import { useProposalRevision, useReconcilingProposalAction } from "@/components/proposals/proposal-revision";
 import Link from "next/link";
 import { createContractAction } from "@/app/actions/contracts";
 import { acceptOfflineProposalAction, duplicateProposalAction, rejectProposalAction, resendProposalAction, sendProposalAction } from "@/app/actions/proposals";
@@ -22,10 +23,14 @@ interface ProposalLifecyclePanelProps {
 }
 
 export function ProposalLifecyclePanel({ projectId, proposal, customer }: ProposalLifecyclePanelProps) {
-  const [sendState, sendFormAction, sendPending] = useActionState(sendProposalAction, undefined);
-  const [resendState, resendFormAction, resendPending] = useActionState(resendProposalAction, undefined);
-  const [offlineState, offlineFormAction, offlinePending] = useActionState(acceptOfflineProposalAction, undefined);
-  const [rejectState, rejectFormAction, rejectPending] = useActionState(rejectProposalAction, undefined);
+  // Lifecycle forms present the editor's pinned revision and reconcile
+  // the post-transition revision (#1728); this panel must render inside
+  // ProposalRevisionProvider, shared with the editor.
+  const { revision } = useProposalRevision();
+  const [sendState, sendFormAction, sendPending] = useReconcilingProposalAction(sendProposalAction);
+  const [resendState, resendFormAction, resendPending] = useReconcilingProposalAction(resendProposalAction);
+  const [offlineState, offlineFormAction, offlinePending] = useReconcilingProposalAction(acceptOfflineProposalAction);
+  const [rejectState, rejectFormAction, rejectPending] = useReconcilingProposalAction(rejectProposalAction);
   const [contractState, contractFormAction, contractPending] = useActionState(createContractAction, undefined);
   const [duplicateState, duplicateFormAction, duplicatePending] = useActionState(duplicateProposalAction, undefined);
 
@@ -61,7 +66,7 @@ export function ProposalLifecyclePanel({ projectId, proposal, customer }: Propos
 
         {proposal.status === "draft" && (
           <form action={sendFormAction} className="space-y-3">
-            <HiddenFields projectId={projectId} proposalId={proposal.id} />
+            <HiddenFields projectId={projectId} proposalId={proposal.id} expectedUpdatedAt={revision} />
             {recipient ? (
               confirmingSend ? (
                 <div className="space-y-3 rounded-lg border border-border/70 bg-muted/20 p-4">
@@ -108,7 +113,7 @@ export function ProposalLifecyclePanel({ projectId, proposal, customer }: Propos
 
         {proposal.status === "draft" && (
           <form action={offlineFormAction} className="space-y-3 rounded-lg border border-border/70 bg-muted/20 p-4">
-            <HiddenFields projectId={projectId} proposalId={proposal.id} />
+            <HiddenFields projectId={projectId} proposalId={proposal.id} expectedUpdatedAt={revision} />
             <div>
               <p className="font-medium">Customer accepted outside TradeOS</p>
               <p className="mt-1 text-xs text-muted-foreground">
@@ -151,7 +156,7 @@ export function ProposalLifecyclePanel({ projectId, proposal, customer }: Propos
         {(proposal.status === "sent" || proposal.status === "viewed") && (
           <div className="space-y-3">
             <form action={resendFormAction} className="space-y-3">
-              <HiddenFields projectId={projectId} proposalId={proposal.id} />
+              <HiddenFields projectId={projectId} proposalId={proposal.id} expectedUpdatedAt={revision} />
               {recipient ? (
                 <p className="text-sm text-muted-foreground">
                   Resends to {recipient.name} ({recipient.email}).
@@ -171,7 +176,7 @@ export function ProposalLifecyclePanel({ projectId, proposal, customer }: Propos
             </form>
             <StaffProposalAcceptanceForm projectId={projectId} proposalId={proposal.id} />
             <form action={rejectFormAction} className="space-y-3">
-              <HiddenFields projectId={projectId} proposalId={proposal.id} />
+              <HiddenFields projectId={projectId} proposalId={proposal.id} expectedUpdatedAt={revision} />
               <Button type="submit" variant="outline" className="w-full" disabled={isPending}>
                 {rejectPending ? "Saving…" : "Mark declined"}
               </Button>
@@ -182,7 +187,7 @@ export function ProposalLifecyclePanel({ projectId, proposal, customer }: Propos
 
         {proposal.status === "accepted" && (
           <form action={contractFormAction} className="space-y-3">
-            <HiddenFields projectId={projectId} proposalId={proposal.id} />
+            <HiddenFields projectId={projectId} proposalId={proposal.id} expectedUpdatedAt={revision} />
             <Button type="submit" className="w-full" disabled={isPending}>
               {contractPending ? "Creating…" : "Create contract"}
             </Button>
@@ -214,14 +219,14 @@ export function ProposalLifecyclePanel({ projectId, proposal, customer }: Propos
               <p className="text-xs text-muted-foreground">Revise the proposal, then resend it for a fresh accept / decline / request-changes response. Nothing was accepted and no payment is due.</p>
             </div>
             <form action={resendFormAction} className="space-y-3">
-              <HiddenFields projectId={projectId} proposalId={proposal.id} />
+              <HiddenFields projectId={projectId} proposalId={proposal.id} expectedUpdatedAt={revision} />
               <Button type="submit" variant="outline" className="w-full" disabled={isPending || !recipient}>
                 {resendPending ? "Resending…" : "Resend revised proposal"}
               </Button>
               {resendState?.error && <p className="text-sm text-destructive">{resendState.error}</p>}
             </form>
             <form action={duplicateFormAction} className="space-y-3">
-              <HiddenFields projectId={projectId} proposalId={proposal.id} />
+              <HiddenFields projectId={projectId} proposalId={proposal.id} expectedUpdatedAt={revision} />
               <Button type="submit" variant="outline" className="w-full" disabled={isPending}>
                 {duplicatePending ? "Duplicating…" : "Duplicate proposal into new draft"}
               </Button>
@@ -232,7 +237,7 @@ export function ProposalLifecyclePanel({ projectId, proposal, customer }: Propos
 
         {proposal.status === "declined" && (
           <form action={duplicateFormAction} className="space-y-3">
-            <HiddenFields projectId={projectId} proposalId={proposal.id} />
+            <HiddenFields projectId={projectId} proposalId={proposal.id} expectedUpdatedAt={revision} />
             <Button type="submit" variant="outline" className="w-full" disabled={isPending}>
               {duplicatePending ? "Duplicating…" : "Duplicate proposal into new draft"}
             </Button>
@@ -245,11 +250,22 @@ export function ProposalLifecyclePanel({ projectId, proposal, customer }: Propos
   );
 }
 
-function HiddenFields({ projectId, proposalId }: { projectId: string; proposalId: string }) {
+function HiddenFields({
+  projectId,
+  proposalId,
+  expectedUpdatedAt,
+}: {
+  projectId: string;
+  proposalId: string;
+  expectedUpdatedAt?: string;
+}) {
   return (
     <>
       <input type="hidden" name="proposalId" value={proposalId} />
       <input type="hidden" name="projectId" value={projectId} />
+      {expectedUpdatedAt ? (
+        <input type="hidden" name="expectedUpdatedAt" value={expectedUpdatedAt} />
+      ) : null}
     </>
   );
 }

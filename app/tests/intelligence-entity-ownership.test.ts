@@ -309,3 +309,52 @@ describe("assertAttachmentStorageReference", () => {
     ).toThrow(expect.objectContaining({ statusCode: 400 }));
   });
 });
+
+describe("activity recording for entities deleted in-transaction (#1728)", () => {
+  const deletedRow = {
+    id: "event-1",
+    entityType: "task",
+    entityId: OWN_ENTITY,
+    eventType: "task.deleted",
+    title: "Task removed: Paint",
+    description: null,
+    actorUserId: "user-1",
+    metadataJson: null,
+    occurredAt: new Date("2026-12-29T00:00:00Z"),
+    createdAt: new Date("2026-12-29T00:00:00Z"),
+  };
+
+  it("without prevalidation, a deleted subject still fails closed with 404", async () => {
+    mockPrisma.projectTask.findFirst.mockResolvedValue(null);
+    const service = new ActivityTimelineService();
+    await expect(
+      service.record({
+        orgId: ORG,
+        entityType: "task",
+        entityId: OWN_ENTITY,
+        eventType: "task.deleted",
+        title: "Task removed: Paint",
+      })
+    ).rejects.toMatchObject({ statusCode: 404 });
+    expect(mockPrisma.activityEvent.create).not.toHaveBeenCalled();
+  });
+
+  it("with ownershipPrevalidated, the deletion event is recorded after the row is gone", async () => {
+    mockPrisma.projectTask.findFirst.mockResolvedValue(null);
+    mockPrisma.activityEvent.create.mockResolvedValue(deletedRow);
+    const service = new ActivityTimelineService();
+    const event = await service.record({
+      orgId: ORG,
+      ownershipPrevalidated: true,
+      entityType: "task",
+      entityId: OWN_ENTITY,
+      eventType: "task.deleted",
+      title: "Task removed: Paint",
+      actorUserId: "user-1",
+    });
+    expect(event.eventType).toBe("task.deleted");
+    // No ownership re-lookup against the deleted row.
+    expect(mockPrisma.projectTask.findFirst).not.toHaveBeenCalled();
+    expect(mockPrisma.activityEvent.create).toHaveBeenCalledTimes(1);
+  });
+});

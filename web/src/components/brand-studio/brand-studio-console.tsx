@@ -102,11 +102,12 @@ export function BrandStudioConsole({ initialSettings, canManageWorkspace = false
 
   // Unsaved-changes guard: while dirty, every leave path confirms first —
   // beforeunload (reload/close/external), in-app link clicks, browser
-  // history back/forward, and programmatic router navigation (which Next
-  // performs through history.pushState/replaceState). Cancelling any of
-  // them leaves the local draft intact. See lib/brand-studio-nav-guard.ts
-  // for the mechanism and its one residual (unmounts that bypass links,
-  // history, and the history API would need an app-wide router guard).
+  // history back/forward, and programmatic router navigation (guarded
+  // pre-dispatch via lib/navigation-guard.ts, #1736 — history
+  // interception cannot cancel a Next router transition). Cancelling
+  // any of them leaves the local draft intact. See
+  // lib/brand-studio-nav-guard.ts for the mechanism and its residual
+  // (a programmatic caller that never asks the guard).
   useEffect(() => {
     if (!dirty) return;
     const guard = createBrandStudioNavGuard({

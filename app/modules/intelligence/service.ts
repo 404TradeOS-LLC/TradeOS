@@ -344,8 +344,13 @@ export class ActivityTimelineService {
 
   async record(input: CreateActivityEventInput): Promise<ActivityEventDTO> {
     // Audit finding 17: prove the polymorphic subject belongs to this org
-    // before writing (no FK can enforce entityType/entityId).
-    await assertEntityOwnedByOrg(input.orgId, input, this.db);
+    // before writing (no FK can enforce entityType/entityId). Deletion
+    // events for a subject the caller already loaded org-scoped and then
+    // hard-deleted pass ownershipPrevalidated instead (#1728): the row
+    // is gone, so re-proving ownership here would 404 and roll back.
+    if (!input.ownershipPrevalidated) {
+      await assertEntityOwnedByOrg(input.orgId, input, this.db);
+    }
     const row = await this.db.activityEvent.create({
       data: {
         orgId: input.orgId,
