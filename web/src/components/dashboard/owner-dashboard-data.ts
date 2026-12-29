@@ -152,7 +152,7 @@ export const ownerQuickActions: OwnerQuickAction[] = [
   {
     id: "customers",
     label: "Customers",
-    href: "/customers",
+    href: "/crm#customers",
     helper: "Find or add a customer",
     icon: Users,
   },

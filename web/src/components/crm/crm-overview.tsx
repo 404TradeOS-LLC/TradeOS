@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { Clock3, Users } from "lucide-react";
+import { Clock3 } from "lucide-react";
 import { StatusBadge } from "@/components/shared/status-badge";
 import { Badge } from "@/components/ui/badge";
 import { buttonVariants } from "@/components/ui/button";
@@ -94,19 +94,15 @@ export function CrmOverview({
     .filter((task) => task.status !== "completed" && !task.completedAt)
     .sort(followUpSort);
 
-  const recentCustomers = [...customers]
-    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
-    .slice(0, 5);
-
   return (
     <div className="grid gap-5">
       {sourceErrors.length > 0 ? (
         <div className="rounded-xl border border-warning/40 bg-warning/10 px-4 py-3 text-sm text-warning" role="status">
-          CRM is showing the sources that loaded successfully. {sourceErrors.join(" ")}
+          This page is showing the sources that loaded successfully. {sourceErrors.join(" ")}
         </div>
       ) : null}
 
-      <nav aria-label="CRM sections" className="flex gap-2 overflow-x-auto pb-1">
+      <nav aria-label="Customer sections" className="flex gap-2 overflow-x-auto pb-1">
         <Link href="/crm" aria-current="page" className="min-h-10 shrink-0 rounded-full border border-primary/40 bg-primary/10 px-4 py-2 text-sm font-semibold text-primary">
           Overview
         </Link>
@@ -121,7 +117,7 @@ export function CrmOverview({
         </Link>
       </nav>
 
-      <section id="follow-ups" className="grid gap-4 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,0.85fr)]">
+      <section id="follow-ups">
         <div className="rounded-2xl border border-border/70 bg-card p-4 sm:p-5">
           <div className="flex items-end justify-between gap-3">
             <div>
@@ -158,31 +154,6 @@ export function CrmOverview({
           </div>
         </div>
 
-        <div id="customers" className="rounded-2xl border border-border/70 bg-card p-4 sm:p-5">
-          <div className="flex items-end justify-between gap-3">
-            <div>
-              <p className="text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">Customers</p>
-              <h2 className="mt-1 font-heading text-xl font-semibold">Relationship records</h2>
-            </div>
-            <Link href="/customers" className="text-sm font-medium text-primary hover:underline">View all</Link>
-          </div>
-
-          <div className="mt-4 grid gap-2">
-            {recentCustomers.length === 0 ? (
-              <EmptyState icon={Users} title="No customers yet" description="Customer records stay canonical in CRM; projects and documents link back to them." />
-            ) : (
-              recentCustomers.map((customer) => (
-                <Link key={customer.id} href={`/customers/${customer.id}`} className="flex min-h-14 items-center justify-between gap-3 rounded-xl border border-border/70 bg-background/70 px-3 py-2 outline-none hover:bg-muted/40 focus-visible:ring-3 focus-visible:ring-ring/50">
-                  <div className="min-w-0">
-                    <p className="truncate text-sm font-medium">{customer.name}</p>
-                    <p className="mt-0.5 truncate text-xs text-muted-foreground">{customer.email ?? customer.phone ?? "No contact detail"}</p>
-                  </div>
-                  <span aria-hidden="true" className="text-muted-foreground">›</span>
-                </Link>
-              ))
-            )}
-          </div>
-        </div>
       </section>
 
       <section id="pipeline" className="rounded-2xl border border-border/70 bg-card p-4 sm:p-5" aria-labelledby="pipeline-heading">

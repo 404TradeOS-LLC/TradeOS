@@ -260,6 +260,26 @@ Crew modes; Projects search + status filter with count and render cap,
 Add gated on `crm.write`, picker mode surfaced, and distinct
 signed-out/error/empty/filtered-empty states. **Not merged, not
 deployed** — serving is paused; staging pixel-accept owed at restore.
+## Customers/CRM nav merge + edit-form fixes — implemented in draft PR #1686, not merged (2026-12-27)
+
+Branch `cleanup/customers-nav-edit-dec27` (draft PR #1686,
+`status:do-not-merge`) carries cleanup lane 4 from the Dec 27 pages audit:
+one primary nav entry, "Customers", on the CRM landing (`/crm`), which now
+embeds the searchable customer directory under `#customers`; `/customers`
+redirects to `/crm#customers` while customer detail (`/customers/[id]`) and
+create (`/customers/new`) URLs are unchanged, and the nav entry stays lit on
+`/customers/*`. The duplicate recent-customers card and the directory stat
+tiles are removed; the "Contacted" filter is renamed "Has contact" with
+counts on the filter pills. Customer edit gains the address field alongside
+billing address, blanking phone/address/billing address now clears the saved
+value, saving returns to the customer instead of the list, create gains
+address and notes fields, and removing a service address takes a confirm
+step. Clearing a saved email is not yet possible (the API schema rejects a
+blank email) and returns an explicit error instead of silently keeping it;
+the edit-form notes field and delete-customer confirmation are deferred to
+sequencing with Lane A / route cleanup. This is draft-only: not merged, not
+deployed, and not live in any environment — serving is paused, and it needs
+Billy's pixel call plus merge-train sequencing before it can land.
 
 ## Athena Q4 actuals learning — first slice on branch, dark, not enabled (2026-12-24)
 

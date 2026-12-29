@@ -50,7 +50,10 @@ interface NavLink {
 
 const PRIMARY_NAV_LINKS: NavLink[] = [
   { href: "/dashboard", label: "Today", shortLabel: "Today", icon: LayoutGrid },
-  { href: "/crm", label: "CRM", shortLabel: "CRM", icon: Users },
+  // One entry for the customer job (Dec 27 pages audit §8): the CRM landing
+  // now embeds the customer directory, so there is no second "Customers"
+  // secondary entry with the same icon. /customers redirects to /crm.
+  { href: "/crm", label: "Customers", shortLabel: "Customers", icon: Users },
   { href: "/dispatch", label: "Schedule", shortLabel: "Schedule", icon: CalendarDays },
   { href: "/projects", label: "Projects", shortLabel: "Projects", icon: BriefcaseBusiness },
   { href: "/estimates", label: "Estimates", shortLabel: "Estimates", icon: FileText },
@@ -58,7 +61,6 @@ const PRIMARY_NAV_LINKS: NavLink[] = [
 
 const SECONDARY_NAV_LINKS: NavLink[] = [
   { href: "/dashboard/needs-you", label: "Needs You", shortLabel: "Needs You", icon: CircleAlert },
-  { href: "/customers", label: "Customers", shortLabel: "Customers", icon: Users },
   { href: "/costbook", label: "Costbook", shortLabel: "Costbook", icon: BookOpen },
   { href: "/brand-studio", label: "Brand Studio", shortLabel: "Brand", icon: Palette },
   { href: "/settings", label: "Settings", shortLabel: "Settings", icon: Settings },
@@ -125,7 +127,11 @@ const DOCK_RIGHT_LINK: NavLink = { href: "/projects", label: "Work", shortLabel:
 const ATHENA_CAPABILITY_RETRY_TIMEOUT_MS = 5000;
 
 function isActive(pathname: string, href: string) {
-  return href === "/dashboard" ? pathname === href : pathname.startsWith(href);
+  if (href === "/dashboard") return pathname === href;
+  // Customer detail/create still live under /customers/*; keep the merged
+  // Customers entry lit there instead of showing no active nav.
+  if (href === "/crm") return pathname.startsWith("/crm") || pathname.startsWith("/customers");
+  return pathname.startsWith(href);
 }
 
 function formatBadgeCount(count: number) {
