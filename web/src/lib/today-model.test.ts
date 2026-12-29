@@ -236,8 +236,9 @@ test("real upcoming schedule remains separate from today's work and excludes ter
   assert.equal(data.stats.find((stat) => stat.id === "people")?.value, 0);
   const upcomingRead = fixture.calls.find((call) => call.method === "listJobsForDispatch" && (call.args[1] as { scheduledFrom: string }).scheduledFrom === "2026-10-27T04:00:00Z");
   assert.equal((upcomingRead?.args[1] as { scheduledTo: string }).scheduledTo, "2026-11-02T04:59:59.999Z");
-  assert.ok(data.sources.some((source) => source.id === "site-visits" && source.state === "restricted"));
-  assert.ok(data.sources.some((source) => source.id === "crew-groups" && source.state === "restricted"));
+  // Simplified Today: no permanently-fake restricted sources.
+  assert.ok(!data.sources.some((source) => source.id === "site-visits"));
+  assert.ok(!data.sources.some((source) => source.id === "crew-groups"));
 });
 
 

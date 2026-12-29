@@ -4,17 +4,17 @@ import { readFile } from "node:fs/promises";
 
 const source = (path: string) => readFile(new URL(path, import.meta.url), "utf8");
 
-test("Today exposes the compact existing Athena workspace first and no stale directional copy", async () => {
+test("Today exposes the compact Athena workspace below Needs You, no stale directional copy", async () => {
   const today = await source("../dashboard/today-experience.tsx");
-  // Canonical frames 1245:2446/1245:2492: Athena first below 1024px,
-  // hero/nav above Athena at desktop. The keyed blocks are emitted in
-  // DOM order matching the active breakpoint so keyboard focus follows
-  // the visual order at both widths; CSS pins the visual positions.
+  // Simplified Today (Dec 27): status strip, Needs You first on mobile,
+  // Athena directly below it. DOM order is visual/focus order at every
+  // width; no breakpoint reordering.
   const workspacePosition = today.indexOf("<AthenaWorkspace");
-  const metricsPosition = today.indexOf('aria-label="Operational indicators"');
-  assert.ok(workspacePosition >= 0 && workspacePosition < metricsPosition, "composer card comes before the stats");
-  assert.match(today, /window\.matchMedia\("\(min-width: 1024px\)"\)/);
-  assert.match(today, /!desktopOverview \? \[athenaBlock, heroBlock, navBlock\] : \[heroBlock, navBlock, athenaBlock\]/);
+  const needsYouPosition = today.indexOf("const needsYouPanel");
+  const stripPosition = today.indexOf('className="today-status-strip"');
+  assert.ok(stripPosition >= 0 && needsYouPosition > stripPosition, "status strip before Needs You");
+  assert.ok(workspacePosition > needsYouPosition, "composer card sits below Needs You");
+  assert.doesNotMatch(today, /matchMedia|desktopOverview/);
   assert.equal(today.split("<AthenaWorkspace").length - 1, 1);
   assert.doesNotMatch(today, /athenaOpen|today-athena-toggle|Operations partner/);
   assert.match(today, /selectedScope=\{\{ page: "\/dashboard" \}\} scopeOptions=\{buildAthenaScopeOptions\(data\)\} compact/);

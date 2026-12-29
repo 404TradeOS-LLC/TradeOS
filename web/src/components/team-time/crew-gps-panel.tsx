@@ -1,5 +1,9 @@
 "use client";
 
+// Crew GPS lives in Team & Time (moved off Today in the Dec 27
+// simplification): crew location is crew management, not a Today block.
+// Rendered for supervisors only, behind the team-time flag.
+
 import { useEffect, useMemo, useRef, useState } from "react";
 import "leaflet/dist/leaflet.css";
 import { Button } from "@/components/ui/button";
@@ -166,11 +170,11 @@ export function CrewGpsPanel({ orgId, timeZone }: { orgId: string; timeZone: str
   }, [displayAt, locations, map, showMap, timeZone]);
 
   return (
-    <section aria-label="Crew GPS" className="space-y-2 border-t border-border p-4">
+    <section aria-label="Crew GPS" className="space-y-2 rounded-xl border bg-card p-4">
       <h3 className="text-sm font-semibold">Crew GPS</h3>
       <p className="text-xs text-muted-foreground">Last received device positions from people sharing during an open shift.</p>
       {status === "loading" ? <p role="status" className="text-xs">Loading crew locations…</p> : null}
-      {status === "unavailable" ? <p role="status" className="text-xs">Crew GPS is unavailable. Scheduled jobsite details are above.</p> : null}
+      {status === "unavailable" ? <p role="status" className="text-xs">Crew GPS is unavailable right now.</p> : null}
       {status === "ready" && !locations.length ? <p className="text-xs">No recent locations are being shared.</p> : null}
       {status === "ready" && truncated && locations.length > 0 ? <p className="text-xs">The crew location list was truncated.</p> : null}
       {locations.length > 0 ? (
@@ -195,7 +199,7 @@ export function CrewGpsPanel({ orgId, timeZone }: { orgId: string; timeZone: str
           </ul>
         </>
       ) : null}
-      {showMap ? <div hidden={!locations.length}><div ref={container} className="today-day-map" role="region" aria-label="Map of last reported crew locations" /></div> : null}
+      {showMap ? <div hidden={!locations.length}><div ref={container} className="relative z-0 h-[220px] overflow-hidden rounded-lg border border-border bg-muted [&_.leaflet-container]:h-full [&_.leaflet-container]:w-full" role="region" aria-label="Map of last reported crew locations" /></div> : null}
       {showMap && mapError ? <p role="status" className="text-xs">The map is unavailable. Crew details are listed above.</p> : null}
     </section>
   );

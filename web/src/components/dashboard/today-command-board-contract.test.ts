@@ -24,12 +24,15 @@ test("day timeline shows a real map for scheduled work, never a hardcoded unavai
   assert.match(ui, /DayMap/);
   assert.match(ui, /buildDayMapPins\(work\)/);
 });
-test("Today streams the jobsite forecast into the timeline on the dashboard overview only", async () => {
+test("Today streams the jobsite forecast into the schedule panel on the dashboard overview only", async () => {
   const dashboard = await read("../../app/(app)/dashboard/page.tsx");
   const timeline = await read("./today-experience.tsx");
   const card = await read("./jobsite-weather.tsx");
   assert.match(dashboard, /<Suspense fallback=\{null\}><JobsiteWeather work=\{data.work\}/);
-  assert.match(timeline, /<Timeline [^>]+weather=\{weather\}/);
+  // Simplified Today: weather is one line inside the schedule panel,
+  // above the list/map/timeline toggle.
+  assert.match(timeline, /const schedulePanel =/);
+  assert.match(timeline, /\{weather\}/);
   assert.match(card, /getWeatherForCoordinates\(job.latitude, job.longitude\)/);
   assert.match(card, /Forecast unavailable for this jobsite/);
   for (const subpage of ["needs-you", "work"]) {
@@ -68,19 +71,18 @@ test("real Athena component carries page scope and remains capability gated", as
   assert.match(ui, /data.athenaEnabled \?/);
   assert.match(ui, /<AthenaWorkspace key=\{data\.viewer\.estimateHandoffIdentity \?\? "no-estimate-handoff"\} selectedScope=\{\{ page:/);
   assert.doesNotMatch(ui, /approve.*onClick|Action completed successfully|Math.random/);
-  // Canonical frames 1245:2446/1245:2492 (approved 2026-12-23): Athena
-  // first below 1024px, hero/nav above Athena at desktop. CSS pins the
-  // visual positions; the keyed blocks are emitted in DOM order matching
-  // the active breakpoint so focus order follows visual order at both
-  // widths (PR #1563 review). Scope comes from already-loaded Today
-  // records (no fetch), offered as an explicit picker in the workspace.
-  assert.match(ui, /window\.matchMedia\("\(min-width: 1024px\)"\)/);
-  assert.match(ui, /!desktopOverview \? \[athenaBlock, heroBlock, navBlock\] : \[heroBlock, navBlock, athenaBlock\]/);
-  assert.match(ui, /key="today-athena"/);
-  assert.match(ui, /key="today-hero"/);
-  assert.match(ui, /key="today-view-nav"/);
+  // Simplified Today (Dec 27, audit candidate 2): Needs You is the
+  // first content block on mobile and Athena sits directly below it;
+  // DOM order is visual/focus order at every width, so there is no
+  // breakpoint reordering machinery left to preserve focus across.
+  assert.doesNotMatch(ui, /matchMedia|desktopOverview|focusRestore/);
+  assert.ok(ui.indexOf("const needsYouPanel") < ui.indexOf("const athenaPanel"),
+    "Needs You is defined/rendered before Athena");
   assert.match(ui, /scopeOptions=\{buildAthenaScopeOptions\(data\)\}/);
   assert.doesNotMatch(ui, /today-athena-toggle|athenaOpen/);
+  // Start-here chips repeated the top attention actions; the queue
+  // renders once, in Needs You.
+  assert.doesNotMatch(ui, /startHere=/);
 });
 test("Needs You queue filters carry per-source counts from the loaded queue", async () => {
   const ui = await read("./today-experience.tsx");
@@ -118,38 +120,33 @@ test("Needs You subtitle states the passive-activity exclusion (frame 48:2, DESI
   // consequence-ranked exceptions enter data.attention.
   assert.match(ui, /Passive activity stays out of this queue/);
 });
-test("Today composer uses the canonical frame copy (1245:2446/1245:2492)", async () => {
+test("Today composer uses the canonical frame copy inside the six-block layout", async () => {
   const ui = await read("./today-experience.tsx");
   const workspace = await read("../athena/athena-workspace.tsx");
   const css = await read("./today-experience.css");
-  // Approved 2026-12-23: canonical placeholder, operations-partner header,
-  // Start here from real loaded attention (never invented), starter chips.
   assert.match(ui, /composerPlaceholder="Ask Athena about your business or describe work to estimate…"/);
-  assert.match(ui, /startHere=\{data\.attention\.slice\(0, 3\)\.map\(item => item\.action\)\}/);
   assert.match(workspace, /Athena · Operations partner/);
   assert.match(workspace, /Each submission is independent in this build/);
-  // Plain text hero (no image card) and canonical visual order.
+  // Plain text hero (no image card) inside the one status strip.
   assert.doesNotMatch(ui, /today-hero-image|today-hero-caption/);
-  assert.match(css, /\.today-overview>\.today-athena\{order:2/);
-  assert.match(css, /grid-template-areas:"toolbar toolbar" "notice notice" "hero hero" "nav nav" "athena stats" "athena main"/);
+  assert.match(ui, /className="today-status-strip" aria-label="Today status"/);
+  assert.match(css, /\.today-overview-grid\{display:grid/);
+  assert.match(css, /\.today-status-strip\{/);
 });
 test("simultaneous service notices stack in one container instead of sharing a grid cell", async () => {
   const ui = await read("./today-experience.tsx");
   const css = await read("./today-experience.css");
   // Saved-task confirmation, offline/stale warning, and the
   // unavailable-source details can all render at once. At >=1024px the
-  // overview grid must assign their shared container to the "notice"
-  // area — assigning each notice individually put them all in the same
-  // cell, painting over one another (PR #1563 review).
+  // notices must stack in one container instead of painting over one
+  // another (PR #1563 review).
   const containerStart = ui.indexOf('className="today-service-notices"');
   assert.ok(containerStart > 0, "notices render inside the stacking container");
-  const container = ui.slice(containerStart, ui.indexOf('!desktopOverview ? [athenaBlock'));
+  const container = ui.slice(containerStart, ui.indexOf('{statusStrip}'));
   assert.equal(container.match(/className="today-service-notice"/g)?.length, 4,
     "all notice variants (feedback, offline, stale, unavailable) live in the container");
   assert.match(css, /\.today-service-notices\{display:flex;flex-direction:column\}/);
-  assert.match(css, /\.today-overview>\.today-service-notices\{order:1\}/);
-  assert.match(css, /\.today-overview>\.today-service-notices\{grid-area:notice\}/);
-  assert.doesNotMatch(css, /\.today-overview>\.today-service-notice\{/);
+  assert.doesNotMatch(css, /grid-area:notice/);
 });
 test("overview keeps the founder-directed rhythm: Needs You before Today's Work", async () => {
   const ui = await read("./today-experience.tsx");
@@ -222,20 +219,33 @@ test("assigned-only scope qualifier stays visible on mobile", async () => {
     "scope helper override follows the mobile hide rule so it wins");
 });
 
-test("breakpoint reorder preserves focus inside the moved blocks", async () => {
+test("simplified Today is six blocks with cuts and one rendering per record", async () => {
   const ui = await read("./today-experience.tsx");
-  // PR #1563 review: crossing 1024px reorders the keyed hero/nav/Athena
-  // blocks, and moving a DOM node drops focus from its subtree (the
-  // Athena composer textarea upward, hero/nav links downward). The
-  // breakpoint sync captures the focused element before the state
-  // update; an effect keyed on the breakpoint restores it after the
-  // reorder commits, only if still connected and focus was lost.
-  const capturePosition = ui.indexOf("focusRestoreRef.current = active instanceof HTMLElement");
-  const updatePosition = ui.indexOf("setDesktopOverview(query.matches)");
-  assert.ok(capturePosition >= 0 && updatePosition > capturePosition,
-    "focused element is captured before the breakpoint state update");
-  assert.match(ui, /active !== document\.body/);
-  assert.match(ui, /element\?\.isConnected && document\.activeElement !== element/);
-  assert.match(ui, /element\.focus\(\{ preventScroll: true \}\)/);
-  assert.match(ui, /\}, \[desktopOverview\]\);/);
+  const css = await read("./today-experience.css");
+  // Block order: status strip, Needs You, Athena, schedule, Coming up,
+  // Continue working.
+  const order = [
+    'className="today-status-strip"',
+    "const needsYouPanel",
+    "const athenaPanel",
+    "const schedulePanel",
+    "const comingPanel",
+    "const progressPanel",
+  ].map((marker) => ui.indexOf(marker));
+  assert.ok(order.every((position) => position > 0), "all six blocks exist");
+  assert.deepEqual(order, [...order].sort((a, b) => a - b), "blocks render in simplified order");
+  // Cuts: quick-create (shell Create), access diagnostics (Settings),
+  // crew GPS map (Team & Time), hero next-action duplication.
+  assert.doesNotMatch(ui, /today-quick-create|Quick create|Workspace capabilities and access|crewGps|CrewGpsPanel|TodayHeroAction/);
+  assert.doesNotMatch(css, /today-quick-create|today-create-link/);
+  // Schedule list/map/timeline are one toggle over one de-duplicated set.
+  assert.match(ui, /aria-label="Schedule view"/);
+  assert.match(ui, /\[\["list", "List"\], \["map", "Map"\], \["timeline", "Timeline"\]\]/);
+  assert.match(ui, /selectTodayOverviewSections\(data\)/);
+  assert.match(ui, /scheduleMode === "map"/);
+  assert.match(ui, /scheduleMode === "timeline"/);
+  // Attention count renders once (Needs You heading): no nav badge and
+  // no attention stat duplicated in the status strip.
+  assert.doesNotMatch(ui, /Needs You <span>\{attentionBadge\}/);
+  assert.match(ui, /data\.stats\.filter\(stat => stat\.id !== "attention"\)/);
 });

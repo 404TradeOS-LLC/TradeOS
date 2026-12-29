@@ -12,8 +12,10 @@ interface TodayHeroProps {
   eyebrow: string;
   dateLine: string;
   greetingLine: ReactNode;
-  /** Primary next-action control, shared by every style. */
-  action: ReactNode;
+  /** Optional primary control, shared by every style. The simplified
+   *  Today status strip passes none: the next action already renders
+   *  once as the top Needs You row. */
+  action?: ReactNode;
   photo?: TodayHeroPhoto | null;
   status: TodayHeroStatus;
   formatCurrency: (value: number) => string;
