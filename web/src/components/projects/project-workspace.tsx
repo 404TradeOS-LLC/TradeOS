@@ -253,7 +253,6 @@ export async function ProjectWorkspace({
             project={project}
             siteVisits={siteVisits}
             jobs={jobs}
-            currentRole={currentRole}
             timeZone={timeZone}
           />
           <div className="grid gap-6" id="project-activity">
@@ -734,13 +733,11 @@ function SiteVisitsSection({
   project,
   siteVisits,
   jobs,
-  currentRole,
   timeZone,
 }: {
   project: Project;
   siteVisits: SiteVisit[];
   jobs: JobSummary[];
-  currentRole: string;
   timeZone: string;
 }) {
   return (
