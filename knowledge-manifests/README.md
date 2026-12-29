@@ -46,3 +46,27 @@ SmartSide, James Hardie, Owens Corning, ROCKWOOL (8 manifests split by
 publisher origin); 8 held-undated + 1 held-gap stay held. No guide
 text reproduced — written manufacturer permission required for text
 ingestion. Recheck by 2027-03-23.
+
+## Freshness / sync — honest state (Dec 25, 2026)
+
+Measured offline from these committed manifests
+(`node scripts/knowledge-freshness-report.mjs`, dark dispatch-only
+workflow `knowledge-freshness.yml`, no schedule): **38 manifests,
+1,372 documents, 9,222 passages** — DOE 316/8,080, Indiana+OSHA
+799/885, archive 230/230, manufacturer link registry 27/27. Pins in
+each `digests.json` match measured counts. This is corpus-as-committed;
+per-environment publishing state is proven only by knowledge-import
+acceptance runs, and live counts come from the Settings Knowledge
+Engine panel. Held material (25 scenarios, editorial, 2 safety-critical
+Field Methods, manufacturer full text, calculations) is not in these
+manifests and not counted.
+
+**Recheck clock warning:** the runtime window for regulation/amendment/
+ordinance is 30 days from `sourceCheckedAt` (documentSearch.ts §4), so
+the 788 Indiana/OSHA code documents checked 2026-12-03 go
+stale-labelled **2027-01-02** — earlier than the 2027-06-01 dates
+noted per batch above, which reflect the 180-day guidance window.
+Stale means labelled "Stale — last verified …", not hidden or wrong;
+but a reviewer re-check manifest is owed before Jan 2 to keep code
+citations fresh. The freshness report cannot advance the clock; only
+a reviewer-approved re-check published via `knowledge-import.yml` can.
