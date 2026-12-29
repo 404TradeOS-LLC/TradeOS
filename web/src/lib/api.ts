@@ -646,6 +646,12 @@ export interface SiteVisit {
     safetyNotes?: string[];
     punchList?: string[];
     voiceNoteStatus?: "not_recorded" | "captured_later";
+    /** Schedule prep notes preserved when capture completes the visit. */
+    prepNotes?: string;
+    /** ProjectFile ids uploaded during this visit's capture. */
+    photoFileIds?: string[];
+    /** Client idempotency key for one capture submission. */
+    captureRequestKey?: string;
   } | null;
   measurementsJson: Record<string, unknown> | null;
   aiQuestionsJson: string[] | null;

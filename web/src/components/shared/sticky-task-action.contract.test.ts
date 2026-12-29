@@ -49,10 +49,10 @@ test("Site Visit form uses the shared StickyTaskAction instead of its own sticky
   const form = await readSource("../projects/site-visit-form.tsx");
 
   assert.match(form, /<StickyTaskAction/);
-  assert.match(form, /label=\{isPending \? "Saving visit…" : "Finish Visit"\}/);
+  assert.match(form, /label=\{isPending \? "Saving visit…" : editingVisit \? "Save visit changes" : "Finish Visit"\}/);
   assert.match(form, /type="submit"/);
   assert.match(form, /disabled=\{isPending\}/);
-  assert.match(form, /Finish Visit creates the Site Visit record/);
+  assert.match(form, /Finish Visit saves this capture/);
   assert.doesNotMatch(form, /sticky bottom-/);
 });
 

@@ -197,7 +197,7 @@ export default async function CostbookAssemblyDetailPage({
           <Card className="border-primary/25">
             <CardHeader>
               <div className="flex items-center gap-2">
-                <Calculator className="size-4 text-primary" aria-hidden="true" />
+                <Calculator className="size-4 text-accent-foreground" aria-hidden="true" />
                 <CardTitle className="text-base">Current cost</CardTitle>
               </div>
             </CardHeader>

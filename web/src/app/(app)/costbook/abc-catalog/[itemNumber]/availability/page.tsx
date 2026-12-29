@@ -47,7 +47,7 @@ export default async function AbcItemAvailabilityPage({
         backLabel="Product details"
       />
       <section className="flex gap-3 rounded-xl border border-border/70 bg-card p-4">
-        <ShieldCheck className="mt-0.5 size-5 shrink-0 text-primary" aria-hidden="true" />
+        <ShieldCheck className="mt-0.5 size-5 shrink-0 text-accent-foreground" aria-hidden="true" />
         <p className="text-sm leading-6 text-muted-foreground">
           ABC lists branches where an item may be available for ordering and the lengths carried.
           This does not represent on-hand inventory quantities, a purchase commitment, your

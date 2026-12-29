@@ -908,7 +908,7 @@ function EstimateStageFlow({
                   disabled={(scopeSavePending || clarificationBusy) && activeStage === "scope" && stage.id !== "scope"}
                   className={cn(
                     "min-h-11 w-full border-b-2 border-transparent px-1 text-xs font-semibold transition-colors lg:text-left lg:text-sm focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring",
-                    activeStage === stage.id ? "text-primary" : "text-muted-foreground"
+                    activeStage === stage.id ? "text-accent-foreground" : "text-muted-foreground"
                   )}
                 >
                   <span className="mr-1 text-[10px] tabular-nums" aria-hidden="true">{index + 1}</span>
@@ -1128,7 +1128,7 @@ function EstimateStageFlow({
               </div>
               <div className="mt-3 flex items-center justify-between gap-4">
                 <span className="font-medium">Estimate total</span>
-                <span className="text-2xl font-semibold tabular-nums text-primary">{formatCurrency(runningTotals.totalPrice)}</span>
+                <span className="text-2xl font-semibold tabular-nums text-accent-foreground">{formatCurrency(runningTotals.totalPrice)}</span>
               </div>
               <p className="mt-2 text-sm text-muted-foreground">{formatPercent(runningTotals.marginPct)} gross margin · {runningTotals.lineItemCount} line items</p>
               {estimate.manualStatedTotal != null ? (
@@ -1188,7 +1188,7 @@ function EstimateStageFlow({
           className={cn("dark min-w-0 space-y-5 bg-background p-6 text-foreground lg:sticky lg:top-20", activeStage !== "scope" && "hidden lg:block")}
         >
           <div className="space-y-3 border-b border-primary/40 pb-5">
-            <p className="text-xs font-semibold uppercase tracking-[0.16em] text-primary">Athena / Estimate context</p>
+            <p className="text-xs font-semibold uppercase tracking-[0.16em] text-accent-foreground">Athena / Estimate context</p>
             <p className="text-sm text-muted-foreground">{estimate.pricingBasis === "stated-total" ? "Contractor-stated total" : "Saved estimate total"}</p>
             <p className="font-mono text-3xl tabular-nums">{formatCurrency(runningTotals.totalPrice)}</p>
             {estimate.pricingBasis === "stated-total" && estimate.statedTotal != null ? (
@@ -3417,7 +3417,7 @@ function ResultGroup({
               aria-selected={isActive}
               type="button"
               className={cn(
-                "flex w-full items-start justify-between gap-3 rounded-xl border px-3 py-2 text-left outline-none transition focus-visible:ring-3 focus-visible:ring-ring/50",
+                "flex w-full items-start justify-between gap-3 rounded-xl border px-3 py-2 text-left outline-none transition focus-visible:ring-3 focus-visible:ring-ring",
                 isActive ? "border-primary bg-primary/5 shadow-(--elev-1)" : "border-border/70 bg-background hover:border-primary/40 hover:bg-muted/50"
               )}
               onClick={() => onSelect(result, index)}

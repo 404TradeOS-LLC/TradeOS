@@ -50,7 +50,7 @@ function EstimateRow({ estimate }: { estimate: EstimateQueueItem }) {
       className="group grid gap-3 border-b border-border/60 px-4 py-4 transition-colors last:border-b-0 hover:bg-muted/30 md:grid-cols-[minmax(0,1fr)_auto_auto] md:items-center"
     >
       <div className="min-w-0">
-        <p className="truncate font-medium text-foreground group-hover:text-copper">{estimate.projectName}</p>
+        <p className="truncate font-medium text-foreground group-hover:text-accent-foreground">{estimate.projectName}</p>
         <p className="mt-1 truncate text-sm text-muted-foreground">{estimate.customerName ?? "No customer linked"} · Updated {new Date(estimate.updatedAt).toLocaleDateString()}</p>
       </div>
       <StatusBadge status={estimate.status} />
@@ -112,7 +112,7 @@ export default async function EstimatesPage({
             aria-current={tab === entry.id ? "page" : undefined}
             title={entry.helper}
             className={cn(
-              "inline-flex min-h-11 items-center rounded-lg border px-3 py-2 text-sm font-medium outline-none transition-colors focus-visible:ring-3 focus-visible:ring-ring/50",
+              "inline-flex min-h-11 items-center rounded-lg border px-3 py-2 text-sm font-medium outline-none transition-colors focus-visible:ring-3 focus-visible:ring-ring",
               tab === entry.id
                 ? "border-primary/40 bg-primary/10 text-foreground"
                 : "border-border/70 text-muted-foreground hover:border-border hover:text-foreground",
@@ -124,7 +124,7 @@ export default async function EstimatesPage({
       </nav>
 
       {loadError ? (
-        <div role="alert" className="border border-warning/40 bg-warning/10 px-4 py-3 text-sm text-warning-foreground">{loadError}</div>
+        <div role="alert" className="border border-warning/40 bg-warning/10 px-4 py-3 text-sm text-warning">{loadError}</div>
       ) : estimates.length === 0 ? (
         <EmptyState
           icon={FileText}
@@ -160,7 +160,7 @@ export default async function EstimatesPage({
           {estimates.map((estimate) => <EstimateRow key={estimate.id} estimate={estimate} />)}
           {nextCursor ? (
             <div className="border-t border-border/70 px-4 py-3 text-right">
-              <Link href={listHref(tab, nextCursor)} className="text-sm font-medium text-copper hover:underline">
+              <Link href={listHref(tab, nextCursor)} className="text-sm font-medium text-accent-foreground hover:underline">
                 Load older estimates →
               </Link>
             </div>

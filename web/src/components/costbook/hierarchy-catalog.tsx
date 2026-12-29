@@ -304,7 +304,7 @@ export function HierarchyCatalog({
                     <button
                       type="button"
                       onClick={() => toggleDivision(division.id)}
-                      className="flex flex-1 items-center gap-3 text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+                      className="flex flex-1 items-center gap-3 text-left outline-none focus-visible:ring-3 focus-visible:ring-ring"
                       aria-expanded={isExpanded}
                     >
                       {isExpanded ? <ChevronDown className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" /> : <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />}
@@ -383,7 +383,7 @@ export function HierarchyCatalog({
                                   <button
                                     type="button"
                                     onClick={() => toggleCategory(category.id)}
-                                    className="flex flex-1 items-center gap-3 text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+                                    className="flex flex-1 items-center gap-3 text-left outline-none focus-visible:ring-3 focus-visible:ring-ring"
                                     aria-expanded={categoryExpanded}
                                   >
                                     {categoryExpanded ? <ChevronDown className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" /> : <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />}

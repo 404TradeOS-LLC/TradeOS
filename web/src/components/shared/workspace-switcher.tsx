@@ -52,7 +52,7 @@ export function WorkspaceSwitcher({
         value={current.orgId}
         disabled={pending}
         onChange={(event) => void handleChange(event.target.value)}
-        className="w-full max-w-[14rem] truncate rounded-md border border-border/70 bg-background px-2 py-1 text-xs font-medium text-foreground outline-none focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-60"
+        className="min-h-11 w-full max-w-[14rem] truncate rounded-md border border-border/70 bg-background px-2 py-1 text-sm font-medium text-foreground outline-none focus-visible:ring-3 focus-visible:ring-ring disabled:opacity-60"
       >
         {memberships.map((membership) => (
           <option key={membership.orgId} value={membership.orgId}>

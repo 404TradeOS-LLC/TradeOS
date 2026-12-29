@@ -417,7 +417,7 @@ export default async function InvoiceDetailPage({ params }: { params: Promise<{ 
             <Card className="border-primary/25">
               <CardHeader>
                 <div className="flex items-center gap-2">
-                  <CircleDollarSign className="size-4 text-primary" aria-hidden="true" />
+                  <CircleDollarSign className="size-4 text-accent-foreground" aria-hidden="true" />
                   <CardTitle className="text-base">Next action</CardTitle>
                 </div>
               </CardHeader>

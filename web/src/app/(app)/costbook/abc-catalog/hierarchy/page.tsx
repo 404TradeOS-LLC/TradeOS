@@ -42,7 +42,7 @@ export default async function AbcHierarchyPage({
         backLabel="ABC catalog"
       />
       <section className="flex gap-3 rounded-xl border border-border/70 bg-card p-4">
-        <ShieldCheck className="mt-0.5 size-5 shrink-0 text-primary" aria-hidden="true" />
+        <ShieldCheck className="mt-0.5 size-5 shrink-0 text-accent-foreground" aria-hidden="true" />
         <p className="text-sm leading-6 text-muted-foreground">
           These categories come from ABC&apos;s hierarchy, not inferred TradeOS classifications.
           Browsing these labels does not add Materials or grant price or stock availability.

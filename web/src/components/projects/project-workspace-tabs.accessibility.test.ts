@@ -9,5 +9,5 @@ test("Project section navigation labels its region, current tab and keyboard foc
   assert.ok(source.includes('aria-label="Project sections"'));
   assert.ok(source.includes('aria-current={activeTab === tab ? "page" : undefined}'));
   assert.ok(source.includes("focus-visible:ring-3"));
-  assert.ok(source.includes("focus-visible:ring-ring/50"));
+  assert.ok(source.includes("focus-visible:ring-ring"));
 });

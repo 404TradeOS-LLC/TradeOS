@@ -413,6 +413,71 @@ staging or production, no merge/deploy while serving is paused.
 ## Manual discount / stated total — Lane A (2026-12-26, local/unpushed, dark)
 
 Contractor-entered discount or stated pre-tax total in the estimate builder Price stage (Crowell pattern: 27h × $30 = $810 → Discount −$10.00 → $800.00), distinct from the Athena stated-total parser whose variance≠0 refusal (§12) is untouched. Fixed dollars off the pre-tax sell price in `recalculate()`; proposal/portal (whole-dollar)/PDF summary/send snapshot/invoice `Discount` line all foot. Guards refuse over-discount, negative, NaN/Infinity, and past-`Decimal(14,2)` values in controller + service. Additive migration `20261226210000_add_estimate_manual_discount`; entry dark behind `ESTIMATE_MANUAL_DISCOUNT_ENABLED` (default OFF), stored discount always foots, clearing always works. Built local/unpushed on `local/lane-a-stated-total-dec26`; not merged, not deployed, production entry still blocked by the serving pause.
+## Simplified Site Visit capture — implemented in draft PR #1670, not merged (2026-12-27)
+
+Branch `prep/site-visit-simple-dec27` (draft PR #1670, `status:do-not-merge`,
+stacked on `prep/lane6-athena-enable-dec26` / #1631) simplifies project
+intake per Billy's approved Dec 27, 2026 mockup: header
+(project/customer/address/time) with Start capture/Reschedule, one Capture
+card (photos plus exactly two note boxes — Scope notes and
+Punch/materials), a Last visit strip, photos linked to the visit, and
+Finish Visit → Build estimate. Cut from the page: summary tiles,
+readiness/summary/measurements cards, the Athena material-intake panel
+mount, GPS, arrival/departure, measurements inputs/readout, and the
+transcript/customer/safety/materials note boxes; the workspace Site Visits
+tab becomes a read-only list linking to intake. Stored
+`detailsJson`/`measurementsJson` stay readable there because capture now
+merges server-side instead of replacing. The latest visit can be edited in
+place via `?edit=latest` (pending scheduled visit takes precedence);
+Finish Visit semantics (`complete: true`) and `?job=` continuity (S067)
+are unchanged. Three audit traps are fixed: capture gating mirrors the
+backend exactly (`canCaptureSiteVisit` — `crm.write` roles
+owner/admin/dispatcher/estimator capture; technician/viewer see a
+read-only notice, no ungated 403); completing a scheduled visit preserves
+schedule prep notes into `detailsJson.prepNotes` instead of overwriting
+them, with `photoFileIds` unioned across retries/edits; and a
+photo-failure retry reuses the saved visit (`savedSiteVisitId` plus a
+per-submission `captureRequestKey` idempotency check) instead of creating
+a duplicate. Photos link via `detailsJson.photoFileIds` — no migration, no
+`siteVisitId` column; legacy unlinked photos fall back to a "Project
+photos" panel. Not merged, not deployed, nothing enabled: Billy's pixel
+pass and, at serving restore, #1631 landing (or retarget/rebase) plus
+staging signed-in proof (capture → linked photos → Finish Visit → Build
+estimate; technician read-only view; prep notes preserved) remain the
+gates. Stacked on #1670, branch `audit/site-visit-photo-dec27` fixes the
+whole-app audit's P0 photo arithmetic (Dec 27 night, finding 1): the old
+single request promised 4 photos × 6MB into the 4.25MB server-action body
+limit, so normal iPhone batches were rejected before validation. The visit
+now saves first (notes only, `saveSiteVisitAction`), then each photo is
+downscaled/re-encoded on the device (longest side 1600px JPEG, HEIC
+converted where the browser can decode it) and uploaded one bounded
+request at a time (`uploadSiteVisitPhotoAction`, ≤4MB after resizing, up
+to 12 photos per save, preview + remove, per-photo results, partial
+success kept, retry uploads only the failures). The photo action proves
+project visibility, `crm.write`, and visit ownership before the privileged
+Storage upload. Draft `status:do-not-merge` only — not merged, not
+deployed; staging proof with real camera photos remains owed at restore.
+## Athena operator cleanup — on branch, dark, not deployed (2026-12-27)
+
+Branch `prep/cleanup-athena-operator-dec27` (PR #1687, stacked on
+`prep/lane6-athena-enable-dec26`) collapses the seven Athena operator
+tabs to four — Operations, Approvals, Traces, and Models & Cost
+(`web/src/lib/athena-operator-nav.ts`). Overview, Events & DLQ, and Tool
+health become views inside Operations (`?view=overview|events|tools`,
+beside the default Recovery view; only the selected view loads its
+data), and the legacy `/athena/ops`, `/athena/events`, and
+`/athena/tools` routes redirect to the matching view with the window
+preserved. Same backends and the same owner/admin
+`getAthenaOperatorContext()` gate; no new permissions. The approvals
+queue is review/audit only: the manual "submit approval request" form
+and its server action are removed (the kernel submits approvals; the
+backend submission route is unchanged). On `/athena`, starter prompts
+only fill the composer (tapping never sends) and the workspace states
+whether a record is attached to requests or Athena is answering from
+the whole business. This is a dark draft only — not merged, not
+deployed, and no behavior changes in any running environment until it
+lands through the normal merge/deploy path. See `docs/athena/README.md`
+and `docs/modules/settings-and-operations.md`.
 
 ## Athena Q4 actuals learning — first slice on branch, dark, not enabled (2026-12-24)
 

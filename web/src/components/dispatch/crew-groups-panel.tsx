@@ -7,7 +7,7 @@ import type { CrewGroup, DispatchJob, OrganizationSiteVisit } from "@/lib/api";
 import { clientFetch } from "@/lib/clientApi";
 
 const fieldClass =
-  "w-full rounded-md border border-border bg-background px-2.5 py-1.5 text-sm text-foreground outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/40";
+  "w-full rounded-md border border-border bg-background px-2.5 py-1.5 text-sm text-foreground outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring";
 const buttonClass =
   "rounded-md border border-border px-3 py-1.5 text-sm font-medium transition-colors hover:bg-muted/40 disabled:cursor-not-allowed disabled:opacity-50";
 

@@ -79,7 +79,7 @@ export function AthenaConfirmationCard(props: AthenaConfirmationCardProps) {
         {props.canReviewApprovals ? (
           <Link
             href="/athena/approvals"
-            className="mt-3 inline-flex min-h-10 items-center text-sm font-semibold text-copper underline-offset-4 hover:underline"
+            className="mt-3 inline-flex min-h-10 items-center text-sm font-semibold text-accent-foreground underline-offset-4 hover:underline"
           >
             Open the approvals queue
           </Link>

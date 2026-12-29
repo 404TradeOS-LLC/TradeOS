@@ -474,7 +474,7 @@ export function AbcSupplierPanel({
         href="https://github.com/404TradeOS-LLC/TradeOS/actions/workflows/seed-costbook-supplier-prices-47802.yml"
         target="_blank"
         rel="noopener noreferrer"
-        className="inline-flex items-center gap-1 text-sm font-medium text-primary underline-offset-4 hover:underline"
+        className="inline-flex items-center gap-1 text-sm font-medium text-accent-foreground underline-offset-4 hover:underline"
       >
         Open supplier import workflow <ArrowUpRight className="size-4" aria-hidden="true" />
       </a>

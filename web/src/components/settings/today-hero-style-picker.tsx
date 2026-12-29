@@ -39,7 +39,7 @@ export function TodayHeroStylePicker({ userScope }: { userScope?: string | null 
             <label
               key={style.id}
               className={cn(
-                "flex min-h-11 cursor-pointer items-start gap-3 rounded-lg border p-3 text-left transition-colors has-[:focus-visible]:outline-none has-[:focus-visible]:ring-3 has-[:focus-visible]:ring-ring/50",
+                "flex min-h-11 cursor-pointer items-start gap-3 rounded-lg border p-3 text-left transition-colors has-[:focus-visible]:outline-none has-[:focus-visible]:ring-3 has-[:focus-visible]:ring-ring",
                 selected
                   ? "border-primary bg-accent text-accent-foreground"
                   : "border-border bg-background hover:bg-muted",

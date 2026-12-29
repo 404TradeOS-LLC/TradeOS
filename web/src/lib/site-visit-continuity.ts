@@ -1,3 +1,5 @@
+import { hasPermission } from "../../../app/domain/contracts.ts";
+
 export interface SiteVisitJobCandidate {
   id: string;
   archivedAt: string | null;
@@ -17,8 +19,14 @@ export function resolveSiteVisitJob<T extends SiteVisitJobCandidate>(
   return jobs.find((job) => job.id === jobId && !job.archivedAt) ?? null;
 }
 
+/**
+ * Capture/schedule/reschedule gate mirroring the backend exactly: every
+ * site-visit write requires `crm.write` (projects.controller). That includes
+ * the legacy estimator role and excludes technician/viewer, so the form is
+ * never rendered for a role that would only learn on submit via 403.
+ */
 export function canCaptureSiteVisit(role: string): boolean {
-  return role === "owner" || role === "admin" || role === "dispatcher";
+  return hasPermission(role, "crm.write");
 }
 
 export function buildSiteVisitCaptureHref(projectId: string, jobId: string): string {

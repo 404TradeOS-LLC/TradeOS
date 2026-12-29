@@ -44,8 +44,7 @@ import {
   closeoutStatusLabel,
 } from "@/lib/closeout-status-labels";
 import { buildSiteVisitCaptureHref, canCaptureSiteVisit } from "@/lib/site-visit-continuity";
-import { isCapturedSiteVisit, latestCapturedSiteVisit, nextScheduledSiteVisit } from "@/lib/site-visit-scheduling";
-import { RescheduleSiteVisitForm, ScheduleSiteVisitCard } from "@/components/projects/site-visit-form";
+import { isCapturedSiteVisit, latestCapturedSiteVisit } from "@/lib/site-visit-scheduling";
 import { formatScheduleInZone } from "@/lib/document-workflow";
 
 type DetailedChangeOrder = ChangeOrder & { lineItems: ChangeOrderLineItem[] };
@@ -109,7 +108,6 @@ export async function ProjectWorkspace({
   const activity = buildProjectActivity({ ...project, customer, estimates, siteVisits, projectFiles, proposals, invoices, contracts, changeOrders, tasks });
   const notifications = buildProjectNotifications({ ...project, proposals, contracts, invoices });
   const latestVisit = latestCapturedSiteVisit(siteVisits);
-  const scheduledVisit = nextScheduledSiteVisit(siteVisits);
   const photoCount = projectFiles.filter((file) => file.fileType === "photo").length;
   const nonPhotoFiles = projectFiles.filter((file) => file.fileType !== "photo");
   const openTasks = tasks.filter((task) => task.status !== "completed");
@@ -161,7 +159,7 @@ export async function ProjectWorkspace({
                     aria-label="Lifecycle status"
                     name="status"
                     defaultValue={project.status}
-                    className="h-10 rounded-md border border-input bg-background px-3 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
+                    className="h-10 rounded-md border border-input bg-background px-3 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring"
                   >
                     {/* Only offer transitions the backend accepts (current
                         status plus valid next states). Offering every status
@@ -255,9 +253,7 @@ export async function ProjectWorkspace({
             project={project}
             siteVisits={siteVisits}
             jobs={jobs}
-            currentRole={currentRole}
             timeZone={timeZone}
-            scheduledVisit={scheduledVisit}
           />
           <div className="grid gap-6" id="project-activity">
             <NotificationCenter title="Operational activity" items={notifications} />
@@ -737,16 +733,12 @@ function SiteVisitsSection({
   project,
   siteVisits,
   jobs,
-  currentRole,
   timeZone,
-  scheduledVisit,
 }: {
   project: Project;
   siteVisits: SiteVisit[];
   jobs: JobSummary[];
-  currentRole: string;
   timeZone: string;
-  scheduledVisit: SiteVisit | null;
 }) {
   return (
     <section className="grid gap-6" id="project-site-visits" aria-label="Site visits">
@@ -757,22 +749,19 @@ function SiteVisitsSection({
             <CardTitle>Site visit module</CardTitle>
           </CardHeader>
           <CardContent className="flex flex-wrap items-center justify-between gap-4">
-            <div className="text-sm text-muted-foreground">Schedule the visit, reschedule it if plans change, then capture arrival, departure, measurements, customer notes, punch items, and photos from the field.</div>
+            <div className="text-sm text-muted-foreground">Read-only history. Scheduling, rescheduling, and capture happen on the Site Visit page — photos, scope notes, and punch/materials.</div>
             <Link href={`/projects/${project.id}/intake`} className={buttonVariants()}>
-              Open intake workspace
+              Open Site Visit
             </Link>
           </CardContent>
         </Card>
-        {hasPermission(currentRole, "crm.write") && !scheduledVisit ? (
-          <ScheduleSiteVisitCard projectId={project.id} timeZone={timeZone} />
-        ) : null}
         {siteVisits.length === 0 ? (
           <EmptyState
             title="No site visits saved yet"
-            description="Schedule the first visit, then capture intake so measurements, photos, and field notes are available before the estimate is finalized."
+            description="Schedule and capture the first visit on the Site Visit page so photos and scope notes are available before the estimate is finalized."
             action={
               <Link href={`/projects/${project.id}/intake`} className={buttonVariants()}>
-                Open intake workspace
+                Open Site Visit
               </Link>
             }
           />
@@ -788,9 +777,14 @@ function SiteVisitsSection({
                   </CardTitle>
                 </CardHeader>
                 <CardContent className="grid gap-4">
-                  {visit.scheduledAt && !isCapturedSiteVisit(visit) && hasPermission(currentRole, "crm.write") ? (
-                    <RescheduleSiteVisitForm projectId={project.id} visit={visit} timeZone={timeZone} />
-                  ) : null}
+                  <div>
+                    <Link
+                      href={visit.jobId ? buildSiteVisitCaptureHref(project.id, visit.jobId) : `/projects/${project.id}/intake`}
+                      className={buttonVariants({ variant: "outline", size: "sm" })}
+                    >
+                      {visit.scheduledAt && !isCapturedSiteVisit(visit) ? "Capture or reschedule on Site Visit" : "Open Site Visit"}
+                    </Link>
+                  </div>
                   <div className="grid gap-4 lg:grid-cols-2">
                   <InfoPairs
                     pairs={[
@@ -810,6 +804,9 @@ function SiteVisitsSection({
                   />
                   <InfoPairs
                     pairs={[
+                      { label: "Scope notes", value: visit.notes ?? "No scope notes" },
+                      { label: "Prep notes", value: visit.detailsJson?.prepNotes ?? "No prep notes" },
+                      { label: "Transcript", value: visit.transcript ?? "No transcript" },
                       { label: "Customer notes", value: visit.detailsJson?.customerNotes ?? "No customer notes" },
                       { label: "Materials needed", value: joinList(visit.detailsJson?.materialsNeeded) },
                       { label: "Safety notes", value: joinList(visit.detailsJson?.safetyNotes) },
@@ -854,7 +851,7 @@ function ProjectNotesSection({
                   name="simpleScope"
                   defaultValue={project.simpleScope ?? ""}
                   rows={5}
-                  className="rounded-md border border-input bg-background px-3 py-2 text-sm font-normal shadow-xs outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
+                  className="rounded-md border border-input bg-background px-3 py-2 text-sm font-normal shadow-xs outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring"
                   placeholder="Job summary, scope notes, and anything the crew should know."
                 />
               </label>

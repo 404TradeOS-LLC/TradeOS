@@ -28,7 +28,7 @@ type CreatedJob = {
 };
 
 const fieldClass =
-  "h-10 w-full rounded-md border border-input bg-background px-3 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50";
+  "h-10 w-full rounded-md border border-input bg-background px-3 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring";
 
 export function JobCreateForm({
   projectId,
@@ -235,7 +235,7 @@ export function JobCreateForm({
     
           <label className="grid gap-1.5 text-sm font-medium">
             Description
-            <textarea name="description" rows={4} className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50" placeholder="Field scope, access notes, or completion expectations" />
+            <textarea name="description" rows={4} className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring" placeholder="Field scope, access notes, or completion expectations" />
           </label>
         </>
       )}
@@ -247,7 +247,7 @@ export function JobCreateForm({
             <div className="text-xs text-muted-foreground">Every field job is tied to a customer service address.</div>
           </div>
           {addresses.length > 0 && !addressLoadFailed ? (
-            <button type="button" className="rounded-sm text-sm font-medium underline outline-none focus-visible:ring-3 focus-visible:ring-ring/50" onClick={() => setShowAddressForm((value) => !value)}>
+            <button type="button" className="rounded-sm text-sm font-medium underline outline-none focus-visible:ring-3 focus-visible:ring-ring" onClick={() => setShowAddressForm((value) => !value)}>
               {showAddressForm ? "Use saved address" : "Add another address"}
             </button>
           ) : null}
@@ -258,7 +258,7 @@ export function JobCreateForm({
         {!loadingAddresses && addressLoadFailed ? (
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-destructive/30 bg-destructive/5 p-3">
             <p className="text-sm text-destructive">Service addresses could not be loaded. Retry before creating a job.</p>
-            <button type="button" className="rounded-sm text-sm font-medium underline outline-none focus-visible:ring-3 focus-visible:ring-ring/50" onClick={retryAddressLoad}>
+            <button type="button" className="rounded-sm text-sm font-medium underline outline-none focus-visible:ring-3 focus-visible:ring-ring" onClick={retryAddressLoad}>
               Retry address load
             </button>
           </div>
@@ -290,7 +290,7 @@ export function JobCreateForm({
       {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
 
       <div className="flex justify-end">
-        <button type="submit" disabled={busy || loadingAddresses || addressLoadFailed} className="rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground outline-none transition-colors hover:bg-primary/80 focus-visible:ring-3 focus-visible:ring-ring/50 disabled:opacity-50">
+        <button type="submit" disabled={busy || loadingAddresses || addressLoadFailed} className="rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground outline-none transition-colors hover:bg-primary/80 focus-visible:ring-3 focus-visible:ring-ring disabled:opacity-50">
           {busy ? "Creating job…" : sourceProposalId ? "Create from accepted proposal" : "Create job and open Dispatch"}
         </button>
       </div>

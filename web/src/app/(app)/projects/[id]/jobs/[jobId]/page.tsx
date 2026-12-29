@@ -49,7 +49,7 @@ export default async function JobApprovalHandoffPage({
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 className="font-heading text-lg font-semibold">Accepted proposal baseline</h2>
           {approved ? (
-            <Link className="text-sm font-semibold text-copper underline-offset-4 hover:underline"
+            <Link className="text-sm font-semibold text-accent-foreground underline-offset-4 hover:underline"
               href={`/projects/${projectId}/proposals/${approved.proposalId}`}>
               Open original approved proposal
             </Link>
@@ -107,10 +107,10 @@ export default async function JobApprovalHandoffPage({
         )}
       </section>
       <div className="flex flex-wrap gap-4 text-sm">
-        <Link href={`/projects/${projectId}`} className="font-medium text-copper underline">Project workspace</Link>
-        <Link href={`/dispatch?view=all&q=${encodeURIComponent(job.jobNumber)}`} className="font-medium text-copper underline">Open Dispatch</Link>
+        <Link href={`/projects/${projectId}`} className="font-medium text-accent-foreground underline">Project workspace</Link>
+        <Link href={`/dispatch?view=all&q=${encodeURIComponent(job.jobNumber)}`} className="font-medium text-accent-foreground underline">Open Dispatch</Link>
         {athenaEnabled ? (
-          <Link href={`/projects/${projectId}/jobs/${jobId}/athena`} className="font-medium text-copper underline">Ask Athena</Link>
+          <Link href={`/projects/${projectId}/jobs/${jobId}/athena`} className="font-medium text-accent-foreground underline">Ask Athena</Link>
         ) : null}
       </div>
     </div>

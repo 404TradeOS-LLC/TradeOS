@@ -143,7 +143,7 @@ function ViewTab({
       href={viewHref(view)}
       aria-current={active ? "page" : undefined}
       className={cn(
-        "flex min-w-fit items-center gap-2 border-b-2 px-3 py-3 text-sm font-medium outline-none transition focus-visible:ring-3 focus-visible:ring-ring/50",
+        "flex min-w-fit items-center gap-2 border-b-2 px-3 py-3 text-sm font-medium outline-none transition focus-visible:ring-3 focus-visible:ring-ring",
         active ? "border-primary text-foreground" : "border-transparent text-muted-foreground hover:text-foreground"
       )}
     >
@@ -230,7 +230,7 @@ async function QueueView({
               name="q"
               defaultValue={q}
               placeholder="Search item, product, or canonical key…"
-              className="h-11 w-full rounded-xl border border-input bg-background pl-10 pr-3 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
+              className="h-11 w-full rounded-xl border border-input bg-background pl-10 pr-3 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring"
             />
           </label>
           <button type="submit" className={cn(buttonVariants(), "h-11")}>
@@ -265,7 +265,7 @@ async function QueueView({
               <Link
                 key={row.id}
                 href={row.href}
-                className="grid gap-3 p-4 outline-none transition hover:bg-muted/30 focus-visible:ring-3 focus-visible:ring-inset focus-visible:ring-ring/50 md:grid-cols-[minmax(0,1fr)_180px_150px]"
+                className="grid gap-3 p-4 outline-none transition hover:bg-muted/30 focus-visible:ring-3 focus-visible:ring-inset focus-visible:ring-ring md:grid-cols-[minmax(0,1fr)_180px_150px]"
               >
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
@@ -383,7 +383,7 @@ async function SourcesView({
               defaultValue={q}
               maxLength={500}
               placeholder="e.g. 210.52, scaffold fall protection, sign permit"
-              className="h-11 w-full rounded-xl border border-input bg-background pl-10 pr-3 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
+              className="h-11 w-full rounded-xl border border-input bg-background pl-10 pr-3 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring"
             />
           </label>
           <button type="submit" className={cn(buttonVariants(), "h-11")}>

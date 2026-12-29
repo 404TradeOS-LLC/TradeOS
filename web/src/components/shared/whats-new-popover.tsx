@@ -40,13 +40,13 @@ export function WhatsNewPopover() {
   const [isOpen, setIsOpen] = useState(false);
   const lastSeen = useSyncExternalStore(subscribe, getLastSeen, getServerSnapshot);
   const hasUnseen = lastSeen !== LATEST_CHANGELOG_ID;
-  const panelRef = useRef<HTMLDivElement>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!isOpen) return;
     markSeen();
     const onClickOutside = (event: MouseEvent) => {
-      if (panelRef.current && !panelRef.current.contains(event.target as Node)) setIsOpen(false);
+      if (containerRef.current && !containerRef.current.contains(event.target as Node)) setIsOpen(false);
     };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") setIsOpen(false);
@@ -60,13 +60,15 @@ export function WhatsNewPopover() {
   }, [isOpen]);
 
   return (
-    <div className="relative">
+    <div ref={containerRef} className="relative">
       <button
         type="button"
         aria-label={hasUnseen ? "What's new (unread updates)" : "What's new"}
         aria-expanded={isOpen}
+        aria-haspopup="dialog"
+        aria-controls="whats-new-panel"
         onClick={() => setIsOpen((value) => !value)}
-        className="relative flex size-8 items-center justify-center rounded-lg text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
+        className="relative flex size-11 items-center justify-center rounded-lg text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring"
       >
         <Sparkles className="size-4" aria-hidden="true" />
         {hasUnseen ? (
@@ -76,7 +78,7 @@ export function WhatsNewPopover() {
 
       {isOpen ? (
         <div
-          ref={panelRef}
+          id="whats-new-panel"
           role="dialog"
           aria-label="What's new"
           className="absolute top-full right-0 z-50 mt-2 w-80 overflow-hidden rounded-2xl border border-border bg-card p-4 shadow-(--elev-4) animate-in fade-in-0 zoom-in-95 duration-(--dur-2) ease-(--ease-emphasized)"

@@ -24,6 +24,9 @@ test("site visit capture write controls preserve the existing crm.write role bou
   assert.equal(canCaptureSiteVisit("owner"), true);
   assert.equal(canCaptureSiteVisit("admin"), true);
   assert.equal(canCaptureSiteVisit("dispatcher"), true);
+  // Legacy estimator holds crm.write in the backend role map, so the form
+  // gate must include it (previously narrower than the backend).
+  assert.equal(canCaptureSiteVisit("estimator"), true);
   assert.equal(canCaptureSiteVisit("technician"), false);
   assert.equal(canCaptureSiteVisit("viewer"), false);
 });

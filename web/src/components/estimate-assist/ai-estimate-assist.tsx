@@ -506,7 +506,7 @@ export function AIEstimateAssist({
             <div className="grid gap-3 md:grid-cols-2">
               <div className="rounded-2xl border border-border/70 bg-background/80 p-4">
                 <div className="flex items-center gap-2 text-sm font-medium text-foreground">
-                  <Mic className="size-4 text-primary" />
+                  <Mic className="size-4 text-accent-foreground" />
                   Voice note workflow
                 </div>
                 <p className="mt-2 text-sm text-muted-foreground">
@@ -515,7 +515,7 @@ export function AIEstimateAssist({
               </div>
               <div className="rounded-2xl border border-dashed border-border/70 bg-background/80 p-4">
                 <div className="flex items-center gap-2 text-sm font-medium text-foreground">
-                  <Paperclip className="size-4 text-primary" />
+                  <Paperclip className="size-4 text-accent-foreground" />
                   Photo context
                 </div>
                 <p className="mt-2 text-sm text-muted-foreground">
@@ -574,7 +574,7 @@ export function AIEstimateAssist({
               <div className="space-y-2 rounded-lg border border-border p-4">
                 <p className="text-xs font-semibold uppercase tracking-[0.16em] text-accent-foreground">Athena understood</p>
                 <ScopeClarificationSummary clarification={interpretationDraft.clarification} />
-                <Link href={`/projects/${projectId}/estimates/${estimateId}`} className="inline-flex min-h-11 items-center text-sm text-primary underline underline-offset-4">Review clarification in Scope</Link>
+                <Link href={`/projects/${projectId}/estimates/${estimateId}`} className="inline-flex min-h-11 items-center text-sm text-accent-foreground underline underline-offset-4">Review clarification in Scope</Link>
               </div>
             ) : null}
             {structuredDraft ? (
@@ -732,7 +732,7 @@ export function AIEstimateAssist({
             )}
             <div className="rounded-xl border border-border/70 bg-background/80 p-4">
               <div className="flex items-center gap-2 text-sm font-medium text-foreground">
-                <Layers3 className="size-4 text-primary" />
+                <Layers3 className="size-4 text-accent-foreground" />
                 Read-only bridge
               </div>
               <p className="mt-2 text-sm text-muted-foreground">

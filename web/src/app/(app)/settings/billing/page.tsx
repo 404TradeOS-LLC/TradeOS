@@ -146,7 +146,7 @@ export default async function BillingPage({
                 <div className="grid gap-2 text-sm">
                   {plan.features.map((feature) => (
                     <div key={feature} className="flex items-start gap-2">
-                      <Check className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden="true" />
+                      <Check className="mt-0.5 size-4 shrink-0 text-accent-foreground" aria-hidden="true" />
                       <span>{feature}</span>
                     </div>
                   ))}

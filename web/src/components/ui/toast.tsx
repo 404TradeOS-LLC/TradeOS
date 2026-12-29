@@ -43,7 +43,7 @@ function ToastList() {
         <ToastPrimitive.Title data-slot="toast-title" className="text-sm font-medium text-foreground" />
         <ToastPrimitive.Description data-slot="toast-description" className="text-sm text-muted-foreground" />
       </div>
-      <ToastPrimitive.Close aria-label="Dismiss notification" className="inline-flex size-11 shrink-0 items-center justify-center rounded-lg text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50">
+      <ToastPrimitive.Close aria-label="Dismiss notification" className="inline-flex size-11 shrink-0 items-center justify-center rounded-lg text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring">
         <X className="size-4" aria-hidden="true" />
       </ToastPrimitive.Close>
     </ToastPrimitive.Root>

@@ -43,7 +43,7 @@ export default async function AthenaApprovalsPage({ searchParams }: { searchPara
 
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader title="Athena Approvals" description="Submit, review, and audit medium- and high-risk Athena action approvals." />
+      <PageHeader title="Athena Approvals" description="Review and audit medium- and high-risk Athena actions the kernel submits for approval." />
       <AthenaSectionTabs active="approvals" />
       {loadState ? <AthenaStatePanel state={loadState} /> : <AthenaApprovalsWorkspace approvals={approvals} selectedApproval={selectedApproval} />}
     </div>

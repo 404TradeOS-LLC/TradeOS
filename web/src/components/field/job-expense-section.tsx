@@ -46,7 +46,7 @@ export function JobExpenseSection({
       </div>
 
       {loadError ? (
-        <p className="rounded-xl border border-warning/30 bg-warning/10 px-3 py-3 text-sm text-warning-foreground" role="status">
+        <p className="rounded-xl border border-warning/30 bg-warning/10 px-3 py-3 text-sm text-warning" role="status">
           {loadError} Costs you add below will still save.
         </p>
       ) : null}
@@ -99,7 +99,7 @@ export function JobExpenseSection({
               {expense.description ? <p className="mt-2 whitespace-pre-wrap break-words text-sm">{expense.description}</p> : null}
               {expense.receiptNote ? <p className="mt-2 whitespace-pre-wrap break-words text-sm text-muted-foreground">{expense.receiptNote}</p> : null}
               {expense.receiptStoragePath && expense.receiptFileName ? (
-                <a className="mt-2 inline-block text-sm font-medium text-copper underline"
+                <a className="mt-2 inline-block text-sm font-medium text-accent-foreground underline"
                   href={`/api/job-expense-receipts/${encodeURIComponent(expense.jobId)}/${encodeURIComponent(expense.id)}`}>
                   Download receipt: {expense.receiptFileName}
                 </a>
