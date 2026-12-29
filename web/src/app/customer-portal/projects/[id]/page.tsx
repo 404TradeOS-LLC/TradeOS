@@ -22,6 +22,11 @@ import {
   getProposalDisplayStatus,
 } from "@/lib/document-workflow";
 import { cn } from "@/lib/utils";
+import {
+  closeoutArtifactStateLabel,
+  closeoutStatusLabel,
+} from "@/lib/closeout-status-labels";
+import { resolveProposalInvestment, resolveProposalSnapshotText } from "@/lib/proposal-investment";
 
 function customerGreeting(name: string | null | undefined) {
   const first = name?.trim().split(/\s+/)[0];
@@ -32,17 +37,6 @@ function contractNeedsSignature(status: string) {
   return status !== "signed" && status !== "voided";
 }
 
-const PORTAL_CLOSEOUT_STATUS_LABELS: Record<string, string> = {
-  draft: "Draft",
-  ready: "Ready",
-  handed_off: "Handed off",
-};
-
-const PORTAL_ARTIFACT_STATE_LABELS: Record<string, string> = {
-  present: "Present",
-  missing: "Missing",
-  not_applicable: "Not applicable",
-};
 
 function DocumentRow({
   icon,
@@ -94,6 +88,16 @@ export default async function CustomerPortalProjectPage({ params }: { params: Pr
   }
   if (accessUnavailable || !project) return <main className="mx-auto flex min-h-screen max-w-xl flex-col justify-center gap-4 px-6"><h1 className="text-2xl font-semibold">Portal access required</h1><p className="text-muted-foreground">Open the customer portal invitation from your contractor to continue.</p></main>;
   const proposal = project.proposals[0] ?? null;
+  // Frozen send snapshot wins over live amounts/text (pages audit §5.3):
+  // a post-send staff edit must not change what the customer sees here
+  // while the proposal page and PDF still show the sent record.
+  const proposalInvestment = proposal ? resolveProposalInvestment(proposal) : null;
+  const proposalAmountSummary =
+    proposalInvestment?.kind === "final"
+      ? formatCurrency(proposalInvestment.amount)
+      : proposalInvestment?.kind === "range"
+        ? `${formatCurrency(proposalInvestment.low)} - ${formatCurrency(proposalInvestment.high)}`
+        : formatCurrency(null);
   const contract = project.contracts[0] ?? null;
   const needsSignature = contract ? contractNeedsSignature(contract.status) : false;
 
@@ -173,8 +177,8 @@ export default async function CustomerPortalProjectPage({ params }: { params: Pr
                   label="Proposal"
                   status={<StatusBadge status={getProposalDisplayStatus(proposal)} />}
                   summary={[
-                    formatCurrency(proposal.finalPrice ?? proposal.priceHigh ?? proposal.priceLow),
-                    proposal.timeline,
+                    proposalAmountSummary,
+                    proposal ? resolveProposalSnapshotText(proposal, "timeline", proposal.timeline) : null,
                   ]
                     .filter(Boolean)
                     .join(" · ")}
@@ -289,7 +293,7 @@ export default async function CustomerPortalProjectPage({ params }: { params: Pr
             <div className="mt-4 grid gap-4">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-sm font-medium text-foreground">Closeout status</span>
-                <StatusBadge status={PORTAL_CLOSEOUT_STATUS_LABELS[project.closeout.status] ?? project.closeout.status} />
+                <StatusBadge status={closeoutStatusLabel(project.closeout.status)} />
               </div>
 
               <div>
@@ -297,8 +301,11 @@ export default async function CustomerPortalProjectPage({ params }: { params: Pr
                 <div className="mt-2 grid gap-2">
                   {buildCloseoutChecklistArtifacts(project.closeout.checklist).map((artifact) => (
                     <div key={artifact.key} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/60 bg-muted/20 p-3">
-                      <span className="text-sm font-medium text-foreground">{artifact.label}</span>
-                      <StatusBadge status={PORTAL_ARTIFACT_STATE_LABELS[artifact.state] ?? artifact.state} />
+                      <span className="text-sm font-medium text-foreground">
+                        {artifact.label}
+                        {artifact.detail ? <span className="block text-xs font-normal text-muted-foreground">{artifact.detail}</span> : null}
+                      </span>
+                      <StatusBadge status={closeoutArtifactStateLabel(artifact.state)} />
                     </div>
                   ))}
                 </div>

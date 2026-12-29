@@ -2,7 +2,7 @@
 
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
-import { apiFetch, listCustomers, type Customer } from "@/lib/api";
+import { apiFetch, getCustomer, listCustomers, type Customer } from "@/lib/api";
 import { actionErrorMessage } from "@/lib/action-errors";
 import { getSessionToken } from "@/lib/session";
 import { parseServiceAddressForm } from "@/lib/service-address-form";
@@ -107,11 +107,27 @@ export async function updateCustomerAction(_prev: FormActionState, formData: For
   redirect("/customers");
 }
 
-export async function deleteCustomerAction(formData: FormData): Promise<void> {
+export async function deleteCustomerAction(_prev: FormActionState, formData: FormData): Promise<FormActionState> {
   const token = await getSessionToken();
   const id = String(formData.get("customerId") ?? "");
+  const confirmName = String(formData.get("confirmName") ?? "").trim();
 
-  await apiFetch(`/api/v1/customers/${id}`, { method: "DELETE", token: token ?? undefined });
+  if (!id || !confirmName) {
+    return { error: "Type the customer's name to confirm removal." };
+  }
+
+  try {
+    // Verify the typed confirmation against the stored record, not a
+    // value round-tripped through the form.
+    const customer = await getCustomer(token ?? "", id);
+    const normalize = (value: string) => value.trim().replace(/\s+/g, " ").toLowerCase();
+    if (normalize(confirmName) !== normalize(customer.name)) {
+      return { error: "The typed name does not match this customer. Nothing was removed." };
+    }
+    await apiFetch(`/api/v1/customers/${id}`, { method: "DELETE", token: token ?? undefined });
+  } catch (err) {
+    return { error: actionErrorMessage(err, { action: "deleteCustomerAction", customerId: id }, { fallbackMessage: "Could not remove customer." }) };
+  }
 
   revalidatePath("/customers");
   redirect("/customers");

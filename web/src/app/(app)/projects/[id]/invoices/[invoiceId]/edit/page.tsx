@@ -2,7 +2,8 @@ import Link from "next/link";
 import { PageHeader } from "@/components/shared/page-header";
 import { buttonVariants } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import { getInvoice, getOrganizationSettings, getProject } from "@/lib/api";
+import { getInvoice, getProject } from "@/lib/api";
+import { getCachedOrganizationSettings } from "@/lib/cached-org-reads";
 import { getSessionToken } from "@/lib/session";
 import { EditInvoiceForm } from "./form";
 
@@ -12,7 +13,7 @@ export default async function EditInvoicePage({ params }: { params: Promise<{ id
   const [project, invoice, settings] = await Promise.all([
     getProject(token ?? "", projectId),
     getInvoice(token ?? "", invoiceId),
-    getOrganizationSettings(token ?? ""),
+    getCachedOrganizationSettings(token ?? ""),
   ]);
 
   // Keep this list in exact lockstep with the backend billing.write role grant

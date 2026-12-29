@@ -12,13 +12,14 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import type { Estimate, PaymentTerms, ProposalDraftPreview } from "@/lib/api";
-import { resolveInitialProposalEstimateId } from "@/lib/proposal-form-defaults";
+import { resolveInitialProposalEstimateId, resolveProposalTextDefaults } from "@/lib/proposal-form-defaults";
 import { buildStatusCheckUrl, getIdempotencyKeyStorage, readProposalIdempotencyKey, resolveProposalIdempotencyKey } from "@/lib/proposal-status-check";
 
 export function NewProposalForm({
   initialIdempotencyKey,
   projectId,
   estimates,
+  projectScope = null,
   draft,
   defaultTerms = null,
   initialEstimateId,
@@ -27,6 +28,8 @@ export function NewProposalForm({
   initialIdempotencyKey: string;
   projectId: string;
   estimates: Estimate[];
+  /** Project scope the builder's Scope stage wrote; estimate-backed creates inherit it. */
+  projectScope?: string | null;
   draft: ProposalDraftPreview;
   defaultTerms?: PaymentTerms | null;
   initialEstimateId?: string;
@@ -63,6 +66,14 @@ export function NewProposalForm({
   // not submittable, so it counts as intake). Every identity-bound
   // behavior below uses this, not the raw select state.
   const effectiveEstimateId = selectedEstimate?.id ?? "";
+  // Estimate-backed: inherit the project scope the estimate was built
+  // from; intake-only: the intake draft prefills. The text fields below
+  // remount on selection change (key) so the defaults follow the source.
+  const textDefaults = resolveProposalTextDefaults({
+    estimateSelected: Boolean(selectedEstimate),
+    projectScope,
+    draft,
+  });
   // DES-10 status check: the recovery controls belong to the submitted
   // attempt. Snapshot the estimate the failed submission was for; if the
   // contractor picks a different estimate afterwards, the stale controls
@@ -165,19 +176,11 @@ export function NewProposalForm({
             <Label htmlFor="companyName">Company name</Label>
             <Input id="companyName" name="companyName" defaultValue={draft.companyName} placeholder="Your Company Name" />
           </div>
-          <div className="grid gap-5 md:grid-cols-2">
-            <div className="flex flex-col gap-2">
-              <Label htmlFor="timeline">Estimated timeline</Label>
-              <Input id="timeline" name="timeline" defaultValue={draft.timeline} placeholder="2 to 5 working days after scheduling" />
-            </div>
-            <div className="flex flex-col gap-2">
-              <Label htmlFor="scopeHint">Proposal approach</Label>
-              <Input id="scopeHint" value={hasEstimates ? "AI can draft from intake or estimate context." : "AI will draft from the saved project intake."} readOnly />
-            </div>
+          <div className="flex flex-col gap-2">
+            <Label htmlFor="timeline">Estimated timeline</Label>
+            <Input key={`timeline-${effectiveEstimateId}`} id="timeline" name="timeline" defaultValue={textDefaults.timeline} placeholder="2 to 5 working days after scheduling" />
           </div>
-          <div className="grid gap-5 md:grid-cols-3">
-            <SummaryMetricCard label="Job type" value={draft.normalizedJobType ?? "Needs confirmation"} />
-            <SummaryMetricCard label="AI confidence" value={draft.confidenceScore !== null ? `${draft.confidenceScore}%` : "Not scored"} />
+          <div>
             <div role="status" aria-live="polite" aria-atomic="true">
               <SummaryMetricCard
                 label={selectedEstimate ? "Proposal price" : "Intake range"}
@@ -190,7 +193,7 @@ export function NewProposalForm({
               ? `Uses finalized ESTIMATE #${selectedEstimate.version}'s saved total. The proposal draft is created at this fixed price; nothing is sent to the customer.`
               : "Uses the saved project intake range. This form does not set a fixed proposal price; review pricing in the created draft before sending."}
           </p>
-          {(draft.missingInfo.length > 0 || draft.aiQuestions.length > 0) && (
+          {!selectedEstimate && (draft.missingInfo.length > 0 || draft.aiQuestions.length > 0) && (
             <div className="grid gap-5 md:grid-cols-2">
               <EmptyState
                 title="Missing info to close"
@@ -223,17 +226,17 @@ export function NewProposalForm({
             </div>
           )}
           <div className="flex flex-col gap-2">
-            <Label htmlFor="scopeOfWork">Scope of work override</Label>
-            <Textarea id="scopeOfWork" name="scopeOfWork" rows={8} defaultValue={draft.scopeOfWork} />
+            <Label htmlFor="scopeOfWork">Scope of work</Label>
+            <Textarea key={`scope-${effectiveEstimateId}`} id="scopeOfWork" name="scopeOfWork" rows={8} defaultValue={textDefaults.scopeOfWork} placeholder={selectedEstimate ? "Scope from the project record appears here; edit before creating." : undefined} />
           </div>
           <div className="grid gap-5 md:grid-cols-2">
             <div className="flex flex-col gap-2">
-              <Label htmlFor="assumptions">Assumptions override</Label>
-              <Textarea id="assumptions" name="assumptions" rows={6} defaultValue={draft.assumptions} />
+              <Label htmlFor="assumptions">Assumptions</Label>
+              <Textarea key={`assumptions-${effectiveEstimateId}`} id="assumptions" name="assumptions" rows={6} defaultValue={textDefaults.assumptions} />
             </div>
             <div className="flex flex-col gap-2">
-              <Label htmlFor="exclusions">Exclusions override</Label>
-              <Textarea id="exclusions" name="exclusions" rows={6} defaultValue={draft.exclusions} />
+              <Label htmlFor="exclusions">Exclusions</Label>
+              <Textarea key={`exclusions-${effectiveEstimateId}`} id="exclusions" name="exclusions" rows={6} defaultValue={textDefaults.exclusions} />
             </div>
           </div>
           <PaymentScheduleFields schedule={draft.paymentSchedule} terms={defaultTerms} />

@@ -7,25 +7,23 @@ import {
   Mail,
   Phone,
 } from "lucide-react";
-import { deleteCustomerAction } from "@/app/actions/customers";
 import { getStaleProposalCutoffIso } from "@/components/dashboard/needs-attention-model";
 import { ListRowLink } from "@/components/shared/list-row-link";
 import { PageHeader } from "@/components/shared/page-header";
 import { StatusBadge } from "@/components/shared/status-badge";
 import { Badge } from "@/components/ui/badge";
-import { Button, buttonVariants } from "@/components/ui/button";
+import { buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { FeedbackState } from "@/components/ui/feedback-state";
 import {
   getCustomer,
-  getDispatchSummary,
-  getOrganizationSettings,
   getProject,
   listJobsForDispatch,
   toInclusiveEndBoundary,
   type DispatchJob,
 } from "@/lib/api";
+import { getCachedDispatchSummary, getCachedOrganizationSettings } from "@/lib/cached-org-reads";
 import { isCapturedSiteVisit } from "@/lib/site-visit-scheduling";
 import {
   formatCurrency,
@@ -35,6 +33,7 @@ import {
 import { getSessionToken } from "@/lib/session";
 import { CustomerPortalLink } from "./customer-portal-link";
 import { EditCustomerForm } from "./edit-form";
+import { RemoveCustomerForm } from "./remove-customer-form";
 import { ServiceAddresses } from "./service-addresses";
 
 const CUSTOMER_PROJECT_DETAIL_LIMIT = 8;
@@ -200,7 +199,7 @@ async function loadCustomerProjects(token: string, customer: Awaited<ReturnType<
 
 async function loadCustomerSchedule(token: string, customerId: string) {
   try {
-    const summary = await getDispatchSummary(token);
+    const summary = await getCachedDispatchSummary(token);
     const response = await listJobsForDispatch(token, {
       customerId,
       scheduledFrom: new Date().toISOString(),
@@ -232,7 +231,7 @@ export default async function CustomerDetailPage({ params }: { params: Promise<{
   const token = await getSessionToken();
   const [customer, settings] = await Promise.all([
     getCustomer(token ?? "", id),
-    getOrganizationSettings(token ?? ""),
+    getCachedOrganizationSettings(token ?? ""),
   ]);
 
   const [projectLoad, schedule] = await Promise.all([
@@ -624,12 +623,9 @@ export default async function CustomerDetailPage({ params }: { params: Promise<{
           {canWrite ? (
             <details className="rounded-xl border border-border/70 bg-card p-4">
               <summary className="cursor-pointer text-sm font-medium text-foreground">Customer administration</summary>
-              <form action={deleteCustomerAction} className="mt-4">
-                <input type="hidden" name="customerId" value={customer.id} />
-                <Button type="submit" variant="destructive">
-                  Remove customer
-                </Button>
-              </form>
+              <div className="mt-4">
+                <RemoveCustomerForm customerId={customer.id} customerName={customer.name} />
+              </div>
             </details>
           ) : null}
 

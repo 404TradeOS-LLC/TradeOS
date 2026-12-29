@@ -87,3 +87,29 @@ export function proposalInvestmentLabels(display: ProposalInvestmentDisplay): st
   if (display.totalLabel) labels.push(display.totalLabel);
   return [...new Set(labels)];
 }
+
+export type ProposalSnapshotTextField =
+  | "companyName"
+  | "scopeOfWork"
+  | "assumptions"
+  | "exclusions"
+  | "timeline"
+  | "termsAndConditions";
+
+/**
+ * Customer-visible proposal text: the frozen send-snapshot value when
+ * the snapshot carries the field (including a frozen null — a post-send
+ * staff edit stays invisible until a re-gated resend), otherwise the
+ * live value (draft, or a legacy snapshot frozen before text capture).
+ * Mirrors the backend `frozenSnapshotText` rule so portal, PDF, and
+ * staff views tell the customer one story.
+ */
+export function resolveProposalSnapshotText(
+  source: { sendSnapshot?: ProposalSendSnapshot | null },
+  field: ProposalSnapshotTextField,
+  live: string | null | undefined,
+): string | null {
+  const snapshot = source.sendSnapshot ?? null;
+  if (snapshot && field in snapshot) return snapshot[field] ?? null;
+  return live ?? null;
+}

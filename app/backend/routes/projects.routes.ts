@@ -1,13 +1,8 @@
 import { NextFunction, Request, Response, Router } from "express";
 import { z } from "zod";
-import { customersController, projectFilesController, projectsController, siteVisitsController } from "../controllers/projects.controller";
+import { projectFilesController, projectsController, siteVisitsController } from "../controllers/projects.controller";
 import { projectTasksController } from "../controllers/projectTasks.controller";
 import { asyncHandler } from "../middleware/asyncHandler";
-
-// Deprecated compatibility surface only.
-// The mounted customer CRM API lives in crm.routes.ts and is the canonical
-// backend surface for /api/v1/customers. Keep this router unmounted until the
-// legacy controller code is removed in a dedicated cleanup sprint.
 
 // Same UUID path-param gate as jobs/expenses/crew-groups/invoices/proposals
 // routes (#1427): a malformed ID (e.g. /undefined) is a client error —
@@ -21,14 +16,6 @@ const uuidPathParam = (_req: Request, _res: Response, next: NextFunction, value:
     next(error);
   }
 };
-
-export const customersRouter = Router();
-customersRouter.param("id", uuidPathParam);
-customersRouter.get("/", asyncHandler(customersController.list));
-customersRouter.post("/", asyncHandler(customersController.create));
-customersRouter.get("/:id", asyncHandler(customersController.getById));
-customersRouter.patch("/:id", asyncHandler(customersController.update));
-customersRouter.delete("/:id", asyncHandler(customersController.remove));
 
 export const projectsRouter = Router();
 projectsRouter.param("id", uuidPathParam);

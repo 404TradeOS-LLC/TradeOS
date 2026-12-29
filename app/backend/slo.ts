@@ -1,4 +1,4 @@
-import { logInfo } from "./logging";
+import { logInfo, logWarn } from "./logging";
 
 // S076 — Product SLO and error-budget instrumentation.
 //
@@ -239,6 +239,7 @@ export function emitJourneySignal(input: {
     if (!matched) return undefined;
     const signal = buildJourneySignal({ journey: matched, ...input });
     logInfo("slo.journey_completed", { ...signal });
+    recordJourneySignal(signal);
     return signal;
   } catch {
     return undefined;
@@ -348,6 +349,132 @@ export function evaluateJourney(
     status,
     thresholdAction: journeyDef.thresholdAction,
   };
+}
+
+// ---------------------------------------------------------------------------
+// In-process aggregation (2026-12-27 observability audit).
+//
+// Before this, slo.journey_completed signals were emitted to structured
+// logs and nothing ever aggregated them: evaluateJourney had no production
+// caller, so an error-budget burn was invisible until someone grepped raw
+// logs, and there was no Fluid CPU warning of any kind. This is the
+// free-tier prep: a bounded in-memory ring buffer of the same allowlisted
+// signals, evaluated on demand by the readiness payload (health.ts) and
+// summarized to the log (throttled) when a journey crosses into
+// warning/exhausted. No external vendor, no signup, no spend, no timers
+// (a periodic timer would itself burn Fluid CPU).
+//
+// Honest scope: per-instance only. Serverless instances are ephemeral and
+// concurrent, so counts reset on cold start and undercount fleet-wide
+// traffic; the summary says so in its `scope` field rather than implying
+// a fleet SLO verdict. It answers "is this instance seeing failures or
+// burning CPU right now", which is the signal that was missing. A durable
+// fleet aggregate still needs a log drain / vendor decision (founder-gated
+// spend), and process CPU is not the Fluid billing meter — it is a
+// same-instance proxy that warns before the platform pause, not a bill.
+
+/** Bounded so aggregation itself can never grow memory or CPU unbounded. */
+export const SLO_AGGREGATION_BUFFER_LIMIT = 1_000;
+/** At most one warning log per journey per interval. */
+const SLO_AGGREGATION_WARN_THROTTLE_MS = 5 * 60 * 1000;
+/** CPU-seconds per wall-second above which the instance warns. */
+export const SLO_CPU_RATIO_WARNING = 0.8;
+
+const aggregationBuffer: SloJourneySignal[] = [];
+const lastAggregationWarnAt = new Map<string, number>();
+
+function recordJourneySignal(signal: SloJourneySignal): void {
+  aggregationBuffer.push(signal);
+  if (aggregationBuffer.length > SLO_AGGREGATION_BUFFER_LIMIT) {
+    aggregationBuffer.splice(0, aggregationBuffer.length - SLO_AGGREGATION_BUFFER_LIMIT);
+  }
+  // Warn only on signals that can move the verdict (server error or
+  // latency breach); evaluating on every success would tax the hot path
+  // this instrumentation promises not to burden.
+  if (signal.outcome !== "server_error" && !signal.latencyBreached) return;
+  const nowMs = Date.parse(signal.timestamp);
+  const lastWarn = lastAggregationWarnAt.get(signal.journey) ?? 0;
+  if (Number.isFinite(nowMs) && nowMs - lastWarn < SLO_AGGREGATION_WARN_THROTTLE_MS) return;
+  const journeyDef = SLO_JOURNEYS.find((candidate) => candidate.id === signal.journey);
+  if (!journeyDef) return;
+  const evaluation = evaluateJourney(journeyDef, aggregationBuffer, new Date(signal.timestamp));
+  if (evaluation.status !== "warning" && evaluation.status !== "exhausted") return;
+  if (Number.isFinite(nowMs)) lastAggregationWarnAt.set(signal.journey, nowMs);
+  logWarn("slo.aggregation_warning", {
+    journey: evaluation.journey,
+    status: evaluation.status,
+    samples: evaluation.samples,
+    serverErrors: evaluation.serverErrors,
+    errorBudgetConsumed: evaluation.errorBudgetConsumed,
+    latencyP95Ms: evaluation.latencyP95Ms,
+    latencyP95BudgetMs: evaluation.latencyP95BudgetMs,
+    scope: "instance",
+  });
+}
+
+export interface SloAggregationSummary {
+  /** Per-instance, resets on cold start; never a fleet-wide verdict. */
+  scope: "instance";
+  bufferedSignals: number;
+  bufferLimit: number;
+  /** Worst journey status, or no_data when nothing has been measured. */
+  status: SloEvaluation["status"];
+  journeys: SloEvaluation[];
+  cpu: {
+    /** Cumulative process CPU seconds (user+system) since start. */
+    cpuSeconds: number;
+    uptimeSeconds: number;
+    /** CPU-seconds per wall-second; >1 means multi-core saturation. */
+    cpuRatio: number;
+    warningThreshold: number;
+    /** Same-instance proxy warning, not the Fluid billing meter. */
+    warning: boolean;
+  };
+}
+
+/**
+ * Evaluate every journey over the buffered signals plus the process CPU
+ * proxy. Pure read of the buffer (plus process counters); safe to call
+ * from the readiness payload.
+ */
+export function sloAggregationSummary(now: Date = new Date()): SloAggregationSummary {
+  const journeys = SLO_JOURNEYS.map((journeyDef) =>
+    evaluateJourney(journeyDef, aggregationBuffer, now),
+  );
+  const rank: Record<SloEvaluation["status"], number> = {
+    no_data: 0,
+    ok: 1,
+    warning: 2,
+    exhausted: 3,
+  };
+  const status = journeys.reduce<SloEvaluation["status"]>(
+    (worst, evaluation) => (rank[evaluation.status] > rank[worst] ? evaluation.status : worst),
+    "no_data",
+  );
+  const usage = process.cpuUsage();
+  const cpuSeconds = Number(((usage.user + usage.system) / 1_000_000).toFixed(3));
+  const uptimeSeconds = Number(process.uptime().toFixed(3));
+  const cpuRatio = uptimeSeconds > 0 ? Number((cpuSeconds / uptimeSeconds).toFixed(4)) : 0;
+  return {
+    scope: "instance",
+    bufferedSignals: aggregationBuffer.length,
+    bufferLimit: SLO_AGGREGATION_BUFFER_LIMIT,
+    status,
+    journeys,
+    cpu: {
+      cpuSeconds,
+      uptimeSeconds,
+      cpuRatio,
+      warningThreshold: SLO_CPU_RATIO_WARNING,
+      warning: cpuRatio >= SLO_CPU_RATIO_WARNING,
+    },
+  };
+}
+
+/** Test-only reset so suites do not leak buffered signals into each other. */
+export function resetSloAggregationForTests(): void {
+  aggregationBuffer.length = 0;
+  lastAggregationWarnAt.clear();
 }
 
 // S094 — Critical workflow performance budgets.

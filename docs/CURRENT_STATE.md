@@ -161,6 +161,53 @@ spend-reservation design remains a follow-up after the #1631 enable
 stack. Per-instance memory store, same accepted limitation as the
 other limiters. Not enabled in any environment; enablement is a
 separate founder word.
+## CSP nonce policy — implemented on branch, dark, not enabled (2026-12-25)
+
+Branch `csp/nonce-report-only-dec25` (stacked on the sec-audit lane's
+baseline security headers) carries the deferred full Content-Security-Policy:
+per-request nonce + `strict-dynamic` script-src minted in `web/src/proxy.ts`,
+policy built in `web/src/lib/csp.ts`, theme-init script nonced in the root
+layout, violations posted to `/api/csp-report` (sanitized log line, no
+storage). Gated by server-only `TRADEOS_CSP_MODE` — unset/`off` is dark and
+the default everywhere; `report-only` and `enforce` are staging-proof steps,
+not enabled in any environment. Enabling a mode forces dynamic rendering and
+requires a redeploy (see `docs/architecture/CSP_NONCE_ROLLOUT.md`). Merging
+the dark slice enables nothing.
+## Dead route cleanup — implemented on branch, not merged (2026-12-27)
+
+Branch `route-cleanup-dec27` deletes the two verified-unmounted legacy
+routers: `customersRouter` in `app/backend/routes/projects.routes.ts`
+(the mounted `/api/v1/customers` surface is the CRM router in
+`crm.routes.ts`) and the `jobsRouter` notes pair in
+`app/backend/routes/crm.routes.ts` (mounted job notes live in
+`jobs.routes.ts`), plus their dead controllers/schemas and the two
+UUID-sweep test mounts/cases that covered only the dead routers. No
+mounted route, contract, permission, or runtime behavior changes.
+Draft PR with `status:do-not-merge`; not merged or deployed while
+serving is paused.
+## Backend deletions — held draft PR #1708 (2026-12-27)
+
+Branch `audit/backend-deletions-dec27` (draft, `status:do-not-merge`)
+deletes 65 caller-less endpoints — 44 duplicate database CRUD endpoints
+(legacy labor-rates/materials/suppliers/equipment stacks, cost-database
+CRUD, assemblies-alias duplicates) and 21 intelligence endpoints
+(notifications/attachments/comments/tags/tag-assignments/saved-views/
+feature-flags) — plus the orphan quickbooks and trainingless-estimate-demo
+modules. Zero callers verified across web, api, tests, and all 92 open
+draft PRs; every endpoint with a caller is kept. Not merged, not deployed:
+external-client risk is queued for Billy's batched confirmation, and the
+canonical `/api/v1/costbook/*` stack is unchanged.
+
+## Contract signing governance — held draft (2026-12-27)
+
+Audit finding 5 lane (draft PR #1695, `status:do-not-merge`, not merged or
+deployed while serving is paused): staff contract signing becomes governed
+in-person signing (customer-present attestation + typed name + required
+drawn signature, attestation in the audit event, staff IP/UA no longer
+recorded as the signer's), contract void requires a confirm step with a
+stated reason, and customer removal requires typing the customer's name
+(re-verified server-side). Portal contract signing is unchanged. Landing
+and staging proof are owed at restore with the merge train.
 
 ## Athena Q4 actuals learning — first slice on branch, dark, not enabled (2026-12-24)
 
@@ -957,6 +1004,9 @@ snapshots stay as recorded. See
 Field completion → punch/closeout documents → customer handoff → warranty record organization is now built (branch `feat/s069-closeout-warranty-workspace`, base main `efcaa8f2`). New models `PunchItem` (`punch_items`), `ProjectCloseout` (`project_closeouts`, one row per project), `WarrantyRecord` (`warranty_records`), migration `20261124120000_add_closeout_warranty_workspace`, all with forced RLS and direct `org_id`. `CloseoutService` (`app/modules/closeout/service.ts`) + controller/routes mounted at `/api/v1/closeout`: punch create/list/get/update/resolve/verify/reopen, closeout create/get/mark-ready/mark-handoff, warranty create/list/get/update/delete, and a closeout document endpoint. The readiness checklist is computed from real records — completed jobs, signed contract (`signedAt` set, the reliable signal), non-draft invoice, accepted proposal (`not_applicable` when the project has no proposal at all), open punch count — and `markReady` 409s with the missing list otherwise. No closeout operation mutates a Contract, Proposal, Invoice, or Estimate row; a live-PostgreSQL snapshot-stability test (`app/tests/s069.closeout.integration.ts`) proves contract `snapshot_json` and invoice/proposal state byte-identical after closeout. Every punch resolution, closeout transition, and handoff leaves an attributable `ActivityEvent` (`punch_item`, `project_closeout`, `warranty_record` registered as `IntelligenceEntityType`s). No permission change: staff routes reuse `crm.read`/`crm.write`; ready/verify/handoff are manager-only (owner/admin/dispatcher); punch resolve is manager-or-assigned-technician, enforced in the service (the shared permission keys cannot express "the assigned technician"). The RLS test caught a real defect before merge: the migration's write policies first used `current_app_can_write()`, but the deployed helper was widened in `20260706120000_add_beta_backend_foundation` to include dispatcher AND technician, so a technician INSERT succeeded at the live boundary — all 12 S069 policy predicates now spell out `current_app_role() IN ('owner', 'admin', 'estimator', 'dispatcher')` explicitly, and the S069 tables are immune. The widened global helper is a pre-existing system-wide condition left as-is; other tables are not immune — an owner decision, not fixed here. Warranty records organize only warranties the contractor actually gave: `coverageText` is staff-supplied and must quote the source document, no default or invented coverage exists, and no warranty given means no record (the workspace says so explicitly). The customer portal handoff is read-only: `CustomerPortalService.getProject` now carries `closeout` (status, checklist, resolved/open punch counts, warranties, document link), scoped through the existing portal session, plus a portal document route; no portal writes exist. The closeout document is served as `text/html` (rendered closeout frame + warranty frames) — the pipeline has no HTML→PDF converter (pdfkit is bespoke per-document drawing for proposals), so no PDF is served. The web project workspace gains a Closeout tab (checklist, punch lifecycle, warranty records, ready/handoff actions) and the portal project page a read-only handoff section. S073 matrix extended with the three tables (validator green). Live-PostgreSQL RLS integration coverage (`app/tests/rls.integration.ts`, same-org allowed / cross-org denied / assigned-technician carve-out) and focused service/controller tests are included; browser evidence tooling mirrors S068 (capture script + contract + workflow, dispatch-only) and is pending dispatch from `main` after merge; S069 stays `IN_REVIEW` until a full exact-SHA non-production run passes. Known limitations: a project with no contract at all can never reach `ready` (signed contract + final invoice are required artifacts) — its closeout stays draft with the missing items listed; the document is HTML, not PDF; no downstream roll-up of closeout into estimates/invoices/contracts exists. Review repair (2026-11-24, PR #1073 CodeRabbit findings): the write policies now also require each referenced parent (project, and job/contract/invoice where present) to belong to the caller's organization (the job check goes through a narrow SECURITY DEFINER probe, `app_job_belongs_to_caller_org()`: a plain EXISTS on jobs would deny service-authorized writes because jobs are assignment-scoped for non-admins — verified live when the flat check broke the technician resolve and dispatcher writes), the punch-item assignee update carve-out is technician-only, punch-item edits write conditionally on the row still being unverified, handoff rechecks the readiness checklist, warranty edits record a `warranty_record.updated` event with the changed fields, and a null warranty `startsAt` renders as Not recorded rather than the record's creation date. Review repair round 2 (2026-11-24, PR #1073, 5 new findings): handoff now writes conditionally in a single statement (still `ready` AND no `open`/`in_progress` punch item) so a punch reopen/create between the recheck and the write cannot land a handoff with an open punch item — a lost race re-reads and 409s, and a double-handoff race test proves exactly one attempt succeeds; each closeout table gained a restrictive `*_customer_portal_scope_policy` so a portal session reads only its own customer's projects (same-organization/different-customer live RLS coverage added); the portal checklist's completed-job evidence comes from the narrow read-only `app_completed_job_ids_for_project()` probe (SECURITY DEFINER, same shape as the job probe — verified live that it answers under a portal session while a direct jobs read returns zero rows), used only on the portal path — jobs RLS untouched, staff paths keep the plain jobs read; the recorded warranty `endsAt` now renders as "Expires" in the warranty frame and "Coverage ends …" in the portal handoff section, "Not recorded" when absent, never an invented date. Follow-up noted, not done: `markReady` still uses the recheck-then-write shape — making its write conditional the same way as handoff is a separate change.
 
 Evidence-failure repair (2026-11-25, run 45553851005): the first browser-evidence run failed B2/C1b/D1/E1 and all 8 viewport captures on one product defect — the Closeout tab rendered no "Closeout and warranty" heading (only the separate warranty tab carried that title), so the contract marker was absent. `CloseoutTab` now renders the heading as its own section title (18px Space Grotesk, matching the design contract's Section scale), with a failing-first source test in `closeout-workspace.test.ts`. The same run exposed three script weaknesses, fixed in the capture script without changing the contract: C3's UI-verify wait keyed on the counts line, which is already true after resolve — it now waits for the Verify control to disappear or a form error to appear, and surfaces the form's error text; E2's document 500 arrived with no body — `staffProxyRaw` now attaches the truncated redacted response body to status-mismatch asserts; and every screenshot sat after its marker assert, so the failed run produced zero PNGs — captures are now best-effort before the assert in the B2 draft, ready/handed-off viewport, and portal loops, and portal-viewport failures record a page snippet to distinguish the "Portal access required" shell from a render miss. C3/E2/F1 mechanisms remain unproven until the re-dispatched evidence run: the verify service wiring, document brand helpers, and portal handoff probe are all null-safe/correct on static inspection, so the re-run is the live repro.
+
+
+Contract-less small-job closeout (audit finding 4, Dec 27, 2026; draft held PR #1701, branch `fix/closeout-contract-less-small-jobs-dec27`, not landed): the S069 known limitation above — a project with no contract could never reach `ready` — is fixed on that branch. The checklist names an agreement basis (signed contract, accepted proposal, approved estimate, or the completed job itself), requires a non-draft/non-voided final invoice, and reports any unpaid balance as an explicit warning: ready/handoff proceed only with an acknowledgement recorded as `unpaidBalanceOverride` on the activity event (warn-and-record, not a hard block). Handoff advances the project status to `completed` (archived/completed projects untouched). No schema or permission change. Until #1701 merges, main still requires the signed contract.
 
 ## Change-order approve/reject audit events — S068, implementation branch, 2026-11-24
 
@@ -3311,6 +3361,14 @@ As of 2026-12-27, the following draft PRs were `status:do-not-merge` — not mer
 Note (2026-12-28, S094 Today bootstrap aggregate, #1613): PR #1613 adds `GET /api/v1/today/bootstrap` as prep (pending until this PR merges) — one authenticated request in one request-scoped RLS transaction returning every Today queue section with payloads verbatim from the individual endpoints and role gating mirroring `loadTodayData` (never wider than the raw endpoints). This is the conditional S094 pair with #1665; S094 remains not DONE — retained `s094` evidence at the exact promoted SHA is still owed, and no serving/promotion claim follows from the merge.
 
 Note (2026-12-28, auth signup fixes, #1628): signup success slot, 44px auth touch targets, and login-verify Card rendering fixes land with PR #1628; no auth contract, route, or permission change.
+Proposal cleanup lane 1 (Dec 27 2026, draft stacked on Lane B traps
+#1676): send snapshot freezes customer-visible text with the amounts
+(portal/PDF/staff read the frozen record), proposal update optimistic
+concurrency (`expectedUpdatedAt`), estimate-backed create inherits
+project scope, new-form defaults follow the selected source, detail
+page leads with lifecycle actions and a status-aware editor. No
+schema/route/permission change; nothing sent, merged, or deployed.
+
 Lane B traps (Dec 27 2026, draft stacked on #1627): `partially_paid`
 invoices keep staff Record Payment + mark-paid (backend and UI), staff
 payment history is listed cent-exact, Send/Void/Mark-paid are
@@ -3327,3 +3385,74 @@ Note (2026-12-28, #1614): Today Day timeline time label no longer hard-clips in 
 S102 deposit + payment-schedule terms: design approved by Billy 2026-12-21 (D1–D9), implemented in PR #1604 (relational terms, frozen billing plan at acceptance, milestone billing, org defaults, due visibility; no payment collection — S103 owns portal self-pay, livemode fence untouched). Acceptance freezes the terms package actually shown to the customer; milestone amounts are frozen against invoice edits/sends, net of succeeded refunds, and change-order adjustments reconcile with the Option A billing ledger. The additive migration `20261224120000_add_payment_terms_billing_milestones` applies after merge (manifest 116, alongside the two other 20261224120000 migrations); staging live-RLS/browser evidence and Billy's same-day production-migration click follow merge. S102 is not DONE until that evidence lands.
 
 Note (2026-12-27, audit finding 14, dark): tool `confirmationPolicy` declarations (contextual/always on the mutating tools) were registry-validated but consulted by no text-channel gate, and every registered tool is risk `low`, so approval could never trigger. The declaration is now wired through `athena-permissions/policy.ts`, `athena-action-engine/engine.ts`, and `athena-tool-registry/{policy,dispatcher}.ts` behind `ATHENA_CONFIRMATION_POLICY_ENABLED` (default OFF). Off/absent preserves the armed no-approval behavior exactly (founder decision 2026-12-04); only explicit enablement makes contextual/always tools require a verified bound approval, failing closed on a missing/invalid declaration. Tool risk/confirmation declarations were not reclassified (voice channel already consults them). Nothing is enabled in any environment.
+## Auth/portal limiter keying — audit finding 6 (2026-12-27, draft held)
+
+Auth/TOTP and customer-portal rate limiters no longer key the tight
+budget (20/15min, unchanged) on client IP: it is per
+account/token/credential/session (SHA-256 hash only), so shared Vercel
+egress with `TRUST_PROXY` unset cannot lock all users out together. A
+coarse per-IP ceiling (default 200/15min,
+`AUTH_RATE_LIMIT_IP_MAX`/`CUSTOMER_PORTAL_RATE_LIMIT_IP_MAX`) still
+bounds guessing across distinct identities. `parseTrustProxy` fails
+closed: `"true"`, /0 CIDRs, hop counts over 10, and malformed values
+are rejected to `false` with a `trust_proxy.config_rejected` warning.
+Billy's remaining env click (not done by this lane, no production env
+change): set `TRUST_PROXY="1"` in Vercel Production + Preview for the
+backend project so the IP ceilings and IP logging use the real client
+IP. Draft + `status:do-not-merge`; no merge/deploy/enablement.
+Note (2026-12-28, #1632): S096 nightly regression timeouts, retained run-scoped logs, and flaky rules.
+
+Note (2026-12-28, settings push/pricing, #1618): pending until this PR merges — the Settings push toggle renders disabled and honest (no service-worker/web-push/VAPID delivery path exists; stored value untouched, email/digest unaffected) per Billy 2026-12-25 approval to keep push off, and the pricing-policy empty state clarifies the legacy suggestion is markup-only at 0% overhead with new estimates still starting at 0% (2026-12-11 decision); pricing policy stays empty, no values invented, and markup-mode policy % becomes estimate profit % on apply.
+<!-- ci-fix-dec27-draft-train -->
+## Pending draft changes affecting this document (2026-12-27)
+
+As of 2026-12-27, the following draft PRs were `status:do-not-merge` — not merged, deployed, or enabled — and would affect the subject of this document if they later pass review/CI and merge. Until then, implementation status on `main` is unchanged; each merging PR must update this document to record its shipped behavior.
+
+| Draft PR | Title |
+| --- | --- |
+| #1613 | perf(s094): Today bootstrap aggregate endpoint, prep |
+| #1614 | fix(today): stop Day timeline time label hard-clipping in narrow blocks (#1479) |
+| #1618 | docs(settings): record Billy 2026-12-25 approvals — pricing policy leave empty, push keep off |
+| #1620 | feat(settings): live read-only Knowledge Engine counts panel |
+| #1623 | feat(athena): standalone review-notes screen matching draft frames 1263:2449/2480 |
+| #1625 | feat(a11y): static accessibility guard pinning S095 baseline |
+| #1628 | fix(auth): signup success slot, 44px auth touch targets, login-verify Card |
+| #1630 | fix(estimate): stack materials panel on phones so text is not squeezed |
+| #1632 | ci(s096): nightly regression timeouts, retained run-scoped logs, flaky rules |
+| #1633 | fix(web): accessibility audit — focus, contrast, labels, touch targets |
+| #1634 | fix(sec,perf): owner/admin money gates, brand URL schemes, list caps (lane5 quality) |
+| #1638 | feat(518): catalog price-freshness surfacing + estimate-line recipe snapshots |
+| #1640 | fix(518): CSI 04 Masonry division + render reviewedOn/regionalBasis provenance |
+| #1642 | feat(518): D1 near-match ordering/label, D2 unit datalist, D4 TARGET kept |
+| #1643 | feat(documents): dark Copperline field renderers — scope, work order, site visit, handover |
+| #1645 | feat(documents): dark Copperline money renderers — payment receipt, account statement |
+| #1647 | feat(ui): Dialog, Sheet, Tabs, Toast primitives + toast/sheet/tab fixes |
+| #1648 | feat(abc-catalog): delta sync leg for #735 acceptance item 5 |
+| #1659 | feat(needs-you): dark field-issue list, deterministic, D2 verbatim, link-only |
+| #1660 | feat(abc): fail-closed production environment gate, sandbox default (#719) |
+| #1661 | feat(field): dark offline note outbox + clientMutationId dedupe, migration staged |
+| #1662 | feat(s103): dispute card/banner, Stripe link-out, portal-silent, gated re-request (dark, sandbox only) |
+
+Note (2026-12-28, #1625): static accessibility guard (`scripts/a11y-static-check.mjs`, `a11y:check`/`a11y:test`) pins the S095 baseline — img alt, no bare div/span onClick without role or backdrop opt-out, anchor href, root html lang — clean on the current web tree; manual keyboard/screen-reader S095 evidence remains serving-gated and nothing is enabled. Closeout status labels now have a single source (`web/src/lib/closeout-status-labels.ts`) shared by workspace and customer portal, and the preview drift detector treats 402 DEPLOYMENT_DISABLED as paused, not drift (#1610).
+## Restore merge-train sequencing + nav contract — 2026-12-27 (draft, held)
+
+Audit finding 22: the Dec 27 draft queue collides on app-nav (#1672/#1682/#1686), Settings (#1674/#1675/#1687/#1690), project workspace (#1671/#1683/#1691), and proxy (#1681/#1682); #1668 links Settings to `/dashboard/knowledge-coverage`, which #1673 deletes (404 if #1668 lands first); #1675 sits behind #1674 with #1677/#1689 as siblings on it; #1689 stacks on #1675 rather than #1684 and rewrites supplier-evidence, risking the D1/D2 stale badge. Sequencing for #1678–#1693+ and the collision groups is recorded in `docs/operations/RESTORE_MERGE_TRAIN_DEC27.md`. Guardrail: `web/src/components/shared/app-nav-contract.test.ts` (5 tests) asserts nav/audited-surface hrefs resolve to page routes, label consistency per href, proxy matcher resolution, Costbook evidence deep-link survival (no redirect fix needed — #1689 retains deep links, no `redirects()` config exists), and stale-badge presence once #1678 lands; negative-proofed against the #1668+#1673 combination. Draft + `status:do-not-merge`; nothing merged, deployed, or enabled while serving is paused.
+## Observability / a11y / CI Node 24 — 2026-12-27 (draft, held)
+
+Audit lane 15/17 fixes, draft held PR only (no merge/deploy/spend): every
+workflow `node-version` pin is now 24, matching `engines: 24.x` and the new
+`.nvmrc` (42 pins were Node 20); verification scope detection moved to the
+unit-tested, fail-closed `scripts/ci-scope.mjs` (unclassified paths and
+diff failures run every suite; a new Root script tests job runs `pr:test`
+for `scripts/`/`forge-*` changes instead of both aggregates passing
+vacuously; aggregates fail on a missing scope verdict). `--input` diverges
+from Figma inputs-only to `#857a6a` (3.87:1 on background vs 1.33:1;
+`--border` unchanged), field-page links meet 44px, and an axe WCAG 2.1 AA
+component gate covers the real form primitives. SLO journey signals now
+aggregate in-process (bounded ring buffer, per-instance scope labeled in
+the `/ready` payload, throttled `slo.aggregation_warning` log, process-CPU
+proxy warning) — no external vendor or signup; a durable fleet aggregate
+still needs a founder-gated log-drain decision. Coverage thresholds remain
+un-set pending a measured baseline (an unmeasured threshold would be
+another vacuous gate).
+Audit finding 17 — data integrity + schema drift (2026-12-27, held draft PR #1707, `status:do-not-merge`, not merged/deployed): polymorphic Comment/Attachment/Notification/Activity/TagAssignment writes resolve the `entityType`/`entityId` subject against its owning table with the caller's org in the predicate before inserting (`app/modules/intelligence/entityOwnership.ts`; foreign subject, parent comment, or activity-event link = 404, nothing written), and attachment storage references must be generated objects under `organizations/<orgId>/` (or the subject project's generated prefix) with matching Supabase object URLs (400 otherwise, mirroring finding 9). Schema drift is frozen in `app/prisma/schema-drift-baseline.json` (14 migration tables with no Prisma model; 14 partial unique indexes incl. `uq_portal_payment_attempts_one_active_per_invoice`; measured migrate-diff drops: 13 tables, 45 indexes, 1 column (49 at measurement; 4 tenant indexes modelled on main since, baseline shrunk in integration batch 2)) and `app/scripts/schema-drift-guard.cjs` fails migration-safety CI on any new drop, statically and against a real migrated PostgreSQL 16. No schema change, no migration staged or applied. Follow-up: model the 14 tables, shrinking the baseline each time.

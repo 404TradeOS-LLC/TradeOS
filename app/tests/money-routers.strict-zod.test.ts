@@ -205,7 +205,7 @@ describe("change orders", () => {
 describe("contracts and portal money surfaces", () => {
   it("accepts valid payloads", () => {
     expect(contractCreateSchema.parse({ proposalId: guid }).proposalId).toBe(guid);
-    expect(contractSignSchema.parse({ signerName: "John" }).signerName).toBe("John");
+    expect(contractSignSchema.parse({ signerName: "John", signatureDataUrl: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUg==", customerPresentAttested: true }).signerName).toBe("John");
     expect(portalDeclineProposalSchema.parse({ reason: "Too high" }).reason).toBe("Too high");
     expect(portalContractSignSchema.parse({ signerName: "John" }).signerName).toBe("John");
   });

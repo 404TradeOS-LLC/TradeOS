@@ -97,11 +97,31 @@ export interface SendProposalAmountsInput {
   allowances: Array<{ id: string; description: string; amount: number }>;
 }
 
+/**
+ * Customer-visible proposal text frozen alongside the amounts at the
+ * gated transition (pages audit §5.3): the portal and PDF rendered the
+ * frozen Investment but live scope/timeline, so one post-send staff edit
+ * produced two different customer truths until resend. Every field the
+ * customer can read is frozen here; a post-send edit reaches the
+ * customer only through a re-gated resend.
+ */
+export interface SendProposalTextInput {
+  companyName: string | null;
+  showLineItemDetail: boolean;
+  scopeOfWork: string | null;
+  assumptions: string | null;
+  exclusions: string | null;
+  timeline: string | null;
+  termsAndConditions: string | null;
+}
+
 export interface BuildSendClaimsInput {
   proposalId: string;
   estimate: SendEstimateInput | null;
   lines: SendEstimateLineInput[];
   proposalAmounts: SendProposalAmountsInput;
+  /** Frozen into the snapshot verbatim; omitted by older callers/tests. */
+  proposalText?: SendProposalTextInput;
   orgId: string;
   now?: Date;
   /**
@@ -154,6 +174,20 @@ export interface SendSnapshot {
   priceHigh: number | null;
   rangeLabels: { low: string | null; high: string | null };
   allowances: Array<{ id: string; description: string; amount: number; label: string | null }>;
+  /**
+   * Customer-visible text frozen at the same transition (see
+   * SendProposalTextInput). Optional because snapshots frozen before
+   * this field existed carry no text: readers distinguish an absent
+   * field (legacy snapshot → live fallback) from a frozen null (the
+   * customer was sent no text, so a later edit stays invisible).
+   */
+  companyName?: string | null;
+  showLineItemDetail?: boolean;
+  scopeOfWork?: string | null;
+  assumptions?: string | null;
+  exclusions?: string | null;
+  timeline?: string | null;
+  termsAndConditions?: string | null;
 }
 
 export interface SendGateBuild {
@@ -205,7 +239,62 @@ export function parseVerifiedSnapshot(metadata: unknown): SendSnapshot | null {
   if (candidate.version !== 1 || typeof candidate.proposalId !== "string" || !Array.isArray(candidate.lines)) {
     return null;
   }
-  return snapshot as SendSnapshot;
+  // Normalize the frozen text fields: a present-but-malformed value must
+  // not reach the portal/PDF as a non-string. Absent stays absent (the
+  // legacy-snapshot live fallback); present null stays frozen null.
+  const parsed = { ...(snapshot as SendSnapshot) };
+  for (const field of ["companyName", "scopeOfWork", "assumptions", "exclusions", "timeline", "termsAndConditions"] as const) {
+    if (field in candidate && candidate[field] !== null && typeof candidate[field] !== "string") {
+      parsed[field] = null;
+    }
+  }
+  if ("showLineItemDetail" in candidate && typeof candidate.showLineItemDetail !== "boolean") {
+    delete parsed.showLineItemDetail;
+  }
+  return parsed;
+}
+
+export type SendSnapshotTextField =
+  | "companyName"
+  | "scopeOfWork"
+  | "assumptions"
+  | "exclusions"
+  | "timeline"
+  | "termsAndConditions";
+
+/**
+ * Customer-visible text for one field: the frozen snapshot value when
+ * the snapshot carries the field (including a frozen null — the
+ * customer was sent no text, so a post-send edit stays invisible until
+ * resend), otherwise the live value (no snapshot, or a legacy snapshot
+ * frozen before text was captured).
+ */
+export function frozenSnapshotText(
+  snapshot: SendSnapshot | null | undefined,
+  field: SendSnapshotTextField,
+  live: string | null | undefined,
+): string | null {
+  if (snapshot && field in snapshot) return snapshot[field] ?? null;
+  return live ?? null;
+}
+
+/**
+ * Tri-state variant for renderers with default text: a frozen field
+ * returns its exact value — including `""` and `null`, which suppress
+ * the renderer's default/branding fallback — while an absent field
+ * (no snapshot, or a legacy snapshot frozen before text capture)
+ * returns the live value, or `undefined` when live is also unset so
+ * the renderer's existing default still applies. Collapsing frozen
+ * null/blank into `undefined` would resurrect mutable branding and
+ * default terms the customer was never sent.
+ */
+export function frozenSnapshotTextState(
+  snapshot: SendSnapshot | null | undefined,
+  field: SendSnapshotTextField,
+  live: string | null | undefined,
+): string | null | undefined {
+  if (snapshot && field in snapshot) return snapshot[field] ?? null;
+  return live ?? undefined;
 }
 
 /** Latest frozen snapshot across a proposal's deliveries (newest first). */
@@ -742,6 +831,20 @@ function finishBuild(
     priceHigh: proposalAmounts.priceHigh,
     rangeLabels,
     allowances: allowanceLabels,
+    // Freeze the customer-visible text with the amounts (see
+    // SendProposalTextInput). Spread only when supplied so a caller
+    // that does not pass text keeps the legacy absent-field shape.
+    ...(input.proposalText
+      ? {
+          companyName: input.proposalText.companyName,
+          showLineItemDetail: input.proposalText.showLineItemDetail,
+          scopeOfWork: input.proposalText.scopeOfWork,
+          assumptions: input.proposalText.assumptions,
+          exclusions: input.proposalText.exclusions,
+          timeline: input.proposalText.timeline,
+          termsAndConditions: input.proposalText.termsAndConditions,
+        }
+      : {}),
   };
 
   return {

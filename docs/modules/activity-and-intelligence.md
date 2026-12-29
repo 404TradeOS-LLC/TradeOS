@@ -36,7 +36,7 @@ Provide the shared activity, notification, recent-item, feature-flag, search, an
 
 ## Routes
 
-- `/api/v1/intelligence/*`
+- `/api/v1/intelligence/*` — narrowed in the Dec 27, 2026 backend-deletions audit (held draft PR #1708) to the six caller-backed endpoints: `financial-summary`, `search`, `activity` (GET/POST), and `recent-items` (GET/POST). The caller-less notifications/attachments/comments/tags/tag-assignments/saved-views/feature-flags endpoints (21, including the feature-flags write) were removed; the service classes remain for internal callers.
 - `GET /api/v1/intelligence/financial-summary` requires `billing.read` and returns source-aware organization-wide cash, receivables, unsigned opportunity, and projected accepted-estimate margin. Actual job costs remain explicitly unavailable until a verified job-cost ledger exists.
 - `GET /api/v1/intelligence/activity` returns org-scoped activity rows ordered by `occurredAt`/`createdAt`, capped server-side, and now requires `crm.read` whenever the request can include task events (explicit `entityType=task` or omitted `entityType`).
 
@@ -125,3 +125,15 @@ This reduces unrelated catalog suggestions in advisory retrieval.
 Malformed-ID handling (2026-12-14, UUID-gate sweep following #1427): UUID path parameters on these routes are rejected with the central Zod `400 Validation failed` before the controller runs, instead of reaching Prisma's UUID columns and returning a generic `500`. Well-formed UUIDs, authorization, and tenant scoping are unchanged.
 
 - 2026-12-21 (PR #1516): AI estimate-assist gains ask-first scope questions and visible waste math (see `modules/ai-estimate-assist.md`); noted here only because this doc shares the same `DOC_OWNERSHIP.yml` grouping — it did not change activity events, notifications, or anything in `app/modules/intelligence/*`
+
+<!-- ci-fix-dec27-draft-train -->
+## Pending draft changes affecting this document (2026-12-27)
+
+As of 2026-12-27, the following draft PRs were `status:do-not-merge` — not merged, deployed, or enabled — and would affect the subject of this document if they later pass review/CI and merge. Until then, implementation status on `main` is unchanged; each merging PR must update this document to record its shipped behavior.
+
+| Draft PR | Title |
+| --- | --- |
+| #1620 | feat(settings): live read-only Knowledge Engine counts panel |
+## Polymorphic write integrity (audit finding 17, 2026-12-27)
+
+Comment, Attachment, Notification, ActivityEvent, and TagAssignment reference their subject polymorphically (`entityType`/`entityId`), so no foreign key proves org ownership. Every write through the intelligence services first resolves the subject via `assertEntityOwnedByOrg` (`app/modules/intelligence/entityOwnership.ts`): direct-`orgId` entities, project-parented entities (invoice/contract/change order/task/document/photo/calendar event), global catalog rows (vendor/material with null org), settings, and the global `ai_knowledge` corpus each have an explicit resolution rule; anything else fails closed with 404. Parent-comment and activity-event links must belong to the same org (and entity, for parents). Attachment creates require a generated storage object under the org prefix with the matching Supabase object URL. Held draft PR #1707; see `docs/API_REFERENCE.md` for the HTTP contract.

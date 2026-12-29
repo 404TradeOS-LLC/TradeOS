@@ -246,4 +246,64 @@ describe("customer PDFs carry the document company name (beta item #3)", () => {
     expect(text).toContain("Brand Studio Co.");
     expect(text).not.toContain(DOCUMENT_COMPANY);
   });
+
+  it("an explicitly frozen blank company name suppresses live branding on both proposal PDF paths", async () => {
+    const frozenBlank = {
+      version: 1 as const,
+      proposalId: "prop-1",
+      estimateId: "est-1",
+      checkedAt: "2026-12-28T12:00:00.000Z",
+      lines: [],
+      total: 604,
+      totalLabel: null,
+      finalPrice: 604,
+      priceLow: null,
+      priceHigh: null,
+      rangeLabels: { low: null, high: null },
+      allowances: [],
+      companyName: "",
+    };
+    mockPrisma.proposal.findFirst.mockResolvedValue({
+      id: "prop-1",
+      companyName: DOCUMENT_COMPANY,
+      scopeOfWork: "Condo turnover scope",
+      assumptions: null,
+      exclusions: null,
+      timeline: null,
+      priceLow: null,
+      priceHigh: null,
+      finalPrice: 604,
+      paymentScheduleJson: null,
+      termsAndConditions: null,
+      createdAt: new Date("2026-12-01T12:00:00Z"),
+      signerName: null,
+      signerEmail: null,
+      signatureDataUrl: null,
+      signedAt: null,
+      project,
+    });
+    const projectDoc = await new ProposalGeneratorService().generateProjectProposal({
+      proposalId: "prop-1",
+      orgId: ORG_ID,
+      verifiedSnapshot: frozenBlank,
+    });
+    expect(extractPdfText(projectDoc.buffer)).not.toContain(ORG_NAME);
+    expect(extractPdfText(projectDoc.buffer)).not.toContain(DOCUMENT_COMPANY);
+
+    mockPrisma.estimate.findFirst.mockResolvedValue({
+      version: 1,
+      totalPrice: 604,
+      createdAt: new Date("2026-12-01T12:00:00Z"),
+      project,
+      lineItems: [{ description: "Condo turnover", quantity: 1, unitOfMeasure: "job", lineCost: 604 }],
+    });
+    const estimateDoc = await new ProposalGeneratorService().generateProposal({
+      estimateId: "est-1",
+      orgId: ORG_ID,
+      companyName: "",
+      finalPrice: 604,
+      verifiedSnapshot: frozenBlank,
+    });
+    expect(extractPdfText(estimateDoc.buffer)).not.toContain(ORG_NAME);
+  });
 });

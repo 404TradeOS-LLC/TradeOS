@@ -3078,6 +3078,8 @@ describe("live organization row-level security", () => {
         actorRole: "admin",
         signerName: "Jane Doe",
         signerEmail: "jane@example.com",
+        signatureDataUrl: "data:image/png;base64,iVBORw==",
+        customerPresentAttested: true,
       })
     );
     expect(signed.status).toBe("signed");

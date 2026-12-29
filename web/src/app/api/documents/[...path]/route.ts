@@ -1,5 +1,6 @@
 import { NextRequest } from "next/server";
 import { getSessionToken } from "@/lib/session";
+import { buildProxyPath } from "@/lib/proxy-path";
 
 const BACKEND_API_URL = process.env.BACKEND_API_URL ?? "http://localhost:4000";
 
@@ -12,7 +13,9 @@ export async function GET(request: NextRequest, { params }: { params: Promise<{ 
   const token = await getSessionToken();
   if (!token) return Response.json({ error: "Not authenticated" }, { status: 401 });
 
-  const url = `${BACKEND_API_URL}/api/v1/${path.join("/")}${request.nextUrl.search}`;
+  const upstreamPath = buildProxyPath(path);
+  if (upstreamPath === null) return Response.json({ error: "Invalid proxy path" }, { status: 400 });
+  const url = `${BACKEND_API_URL}/api/v1/${upstreamPath}${request.nextUrl.search}`;
   const upstream = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
 
   if (!upstream.ok) {

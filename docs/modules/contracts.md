@@ -90,9 +90,22 @@ Scope changes use the existing change-order path rather than mutating the
 executed proposal. This remains bounded in-app acceptance under ADR-007; it is
 not certificate-backed or certified e-signature.
 
-Signature records include the browser-reported network value and user-agent
-when the web action can provide them. The values are retained as reported
-metadata and do not constitute identity verification.
+Portal signature records include the browser-reported network value and
+user-agent when the web action can provide them. The values are retained as
+reported metadata and do not constitute identity verification.
+
+Staff signing is governed in-person signing (audit finding 5, Dec 27 2026):
+the customer must be present and sign on the staff device with a typed name
+plus a valid drawn signature (parity with staff proposal acceptance), and
+the staff actor must explicitly attest the customer was present
+(`customerPresentAttested: true`, enforced in the controller schema and the
+service). The `contract.signed` audit event records
+`source: "staff_recorded_in_person"`, the attestation, and the attesting
+user; staff IP/user-agent are never recorded as the signer's. Signing for an
+absent customer is refused — the portal route above is the remote path.
+Voiding requires a stated reason (3-500 characters), recorded as
+`voidReason` in the `contract.voided` audit event; the web UI confirms with
+the reason before submitting.
 
 The public customer route may sign only a pending contract whose project is
 owned by the redeemed portal session's customer. The backend re-derives the
@@ -141,3 +154,7 @@ Malformed-ID handling (2026-12-14, UUID-gate sweep following #1427): UUID path p
 PDFKit is loaded lazily via `app/modules/documents/pdfkit-loader.ts` (cached dynamic import) at render time, not at module import, so a broken pdfkit/fontkit upgrade fails only PDF endpoints instead of API cold start (#1440 follow-up; pdfkit pinned 0.20.2, Dependabot ignores `>0.20.2`).
 
 S102 (prep, local only, 2026-12-21): contract creation references the frozen billing plan (`billingPlanId` + cent-exact milestone snapshot) instead of keeping a second schedule copy to drift; the legacy `paymentSchedule` snapshot field remains for continuity. Contract lifecycle, signing, and immutability rules are unchanged. Lane B (2026-12-25, local/unpushed): the contract PDF now renders that frozen milestone snapshot as a whole-dollar Payment schedule section (plus the snapshot payment-terms note); legacy contracts without a snapshot render no schedule, and live billing-plan state is never read at PDF time.
+
+## Frozen accepted text — 2026-12-28
+
+Contract creation copies the customer-visible text frozen at the gated proposal send (company name, scope, assumptions, exclusions, timeline — frozen nulls included) into the contract snapshot, never unsent live edits. Terms follow the same frozen source, except a frozen null terms value falls back to the default contract terms (not the live edited terms), and an explicit `termsText` input takes precedence over both. Legacy snapshots without text fields fall back to the live proposal fields.

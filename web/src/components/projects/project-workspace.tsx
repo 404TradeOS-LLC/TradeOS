@@ -37,6 +37,10 @@ import {
 import { projectStatuses, getStatusLabel, canTransitionProjectStatus } from "@/domain";
 import { getProjectFieldJobHref } from "@/lib/field-workspace";
 import { buildProjectFileAccessUrl } from "@/lib/project-file-access";
+import {
+  closeoutArtifactStateLabel,
+  closeoutStatusLabel,
+} from "@/lib/closeout-status-labels";
 import { buildSiteVisitCaptureHref, canCaptureSiteVisit } from "@/lib/site-visit-continuity";
 import { isCapturedSiteVisit, latestCapturedSiteVisit, nextScheduledSiteVisit } from "@/lib/site-visit-scheduling";
 import { RescheduleSiteVisitForm, ScheduleSiteVisitCard } from "@/components/projects/site-visit-form";
@@ -793,17 +797,6 @@ export async function ProjectWorkspace({
   }
 }
 
-const CLOSEOUT_STATUS_LABELS: Record<string, string> = {
-  draft: "Draft",
-  ready: "Ready",
-  handed_off: "Handed off",
-};
-
-const ARTIFACT_STATE_LABELS: Record<string, string> = {
-  present: "Present",
-  missing: "Missing",
-  not_applicable: "Not applicable",
-};
 
 function CloseoutTab({
   project,
@@ -842,7 +835,8 @@ function CloseoutTab({
   const openPunchItems = punchItems.filter((item) => item.status === "open" || item.status === "in_progress");
   const resolvedPunchItems = punchItems.filter((item) => item.status === "resolved" || item.status === "verified");
   // The backend's readiness verdict, rendered verbatim: completed job,
-  // signed contract, final invoice, accepted proposal, open punch items.
+  // agreement basis (a signed contract is not required), final invoice,
+  // payment-balance warning, open punch items.
   const missingForReady = checklist?.missing ?? [];
   const checklistArtifacts = checklist ? buildCloseoutChecklistArtifacts(checklist) : [];
   const closeoutDocumentHref = `/api/documents/closeout/projects/${project.id}/closeout/document`;
@@ -864,7 +858,7 @@ function CloseoutTab({
                     : "Draft — work through the checklist and punch list below."}
               </p>
             </div>
-            <StatusBadge status={CLOSEOUT_STATUS_LABELS[closeout.status] ?? closeout.status} />
+            <StatusBadge status={closeoutStatusLabel(closeout.status)} />
           </CardHeader>
           <CardContent className="grid gap-4">
             <InfoPairs
@@ -882,8 +876,11 @@ function CloseoutTab({
                 ) : (
                   checklistArtifacts.map((artifact) => (
                     <div key={artifact.key} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/60 bg-muted/20 p-4">
-                      <span className="text-sm font-medium text-foreground">{artifact.label}</span>
-                      <StatusBadge status={ARTIFACT_STATE_LABELS[artifact.state] ?? artifact.state} />
+                      <span className="text-sm font-medium text-foreground">
+                        {artifact.label}
+                        {artifact.detail ? <span className="block text-xs font-normal text-muted-foreground">{artifact.detail}</span> : null}
+                      </span>
+                      <StatusBadge status={closeoutArtifactStateLabel(artifact.state)} />
                     </div>
                   ))
                 )}
@@ -902,12 +899,12 @@ function CloseoutTab({
                   </div>
                 ) : null}
                 <div>
-                  <MarkCloseoutReadyForm projectId={project.id} disabled={!checklist.ready} />
+                  <MarkCloseoutReadyForm projectId={project.id} disabled={!checklist.ready} unpaidBalance={checklist.finalInvoice.unpaidBalance ?? 0} />
                 </div>
               </div>
             ) : null}
             {closeout.status === "ready" ? (
-              <RecordCloseoutHandoffForm projectId={project.id} />
+              <RecordCloseoutHandoffForm projectId={project.id} unpaidBalance={checklist.finalInvoice.unpaidBalance ?? 0} />
             ) : null}
             <div>
               <a href={closeoutDocumentHref} target="_blank" rel="noreferrer" className={buttonVariants({ variant: "outline" })}>

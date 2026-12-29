@@ -29,6 +29,12 @@ jest.mock("../modules/knowledge-runtime/documentSearch", () => ({
   getDocumentPassageById: mockGetDocumentPassageById,
 }));
 
+const mockGetKnowledgeDocumentStats = jest.fn();
+
+jest.mock("../modules/knowledge-runtime/documentStats", () => ({
+  getKnowledgeDocumentStats: mockGetKnowledgeDocumentStats,
+}));
+
 import { knowledgeRuntimeController } from "../backend/controllers/knowledgeRuntime.controller";
 import { OSHA_SCAFFOLD_PASSAGE } from "../modules/knowledge-runtime/documentFixtures";
 
@@ -50,6 +56,7 @@ describe("AIE-011 document endpoints", () => {
     mockPermissionsAllowed = true;
     mockSearchDocuments.mockResolvedValue({ results: [], nextCursor: null, totalAdmitted: 0 });
     mockGetDocumentPassageById.mockResolvedValue(OSHA_SCAFFOLD_PASSAGE);
+    mockGetKnowledgeDocumentStats.mockResolvedValue({ readOnly: true, currentPassages: 9222 });
   });
 
   it("guards document search with costbook.read before calling the service", async () => {
@@ -145,6 +152,22 @@ describe("AIE-011 document endpoints", () => {
     );
     expect(res.status).toHaveBeenCalledWith(404);
     expect(res.json).toHaveBeenCalledWith({ error: "Document passage not found" });
+  });
+
+  it("guards document stats with costbook.read before reading live counts", async () => {
+    const res = response();
+    await knowledgeRuntimeController.documentStats(request({}), res as never);
+
+    expect(mockRequirePermissions).toHaveBeenCalledWith(expect.anything(), ["costbook.read"]);
+    expect(mockGetKnowledgeDocumentStats).toHaveBeenCalledTimes(1);
+    expect(res.json).toHaveBeenCalledWith({ readOnly: true, currentPassages: 9222 });
+
+    mockPermissionsAllowed = false;
+    jest.clearAllMocks();
+    await expect(
+      knowledgeRuntimeController.documentStats(request({}), response() as never)
+    ).rejects.toThrow("You do not have permission");
+    expect(mockGetKnowledgeDocumentStats).not.toHaveBeenCalled();
   });
 
   it("rejects a non-UUID passage id", async () => {

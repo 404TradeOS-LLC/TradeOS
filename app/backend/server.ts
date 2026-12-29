@@ -1,6 +1,6 @@
 import "dotenv/config";
 import { evaluateStagingAuth } from "../domain";
-import { logError } from "./logging";
+import { logError, logWarn } from "./logging";
 import cors from "cors";
 import express, { Request, Response } from "express";
 import { errorHandler, notFoundHandler } from "./middleware/errorHandler";
@@ -10,6 +10,7 @@ import {
   assignRequestId,
   buildCorsOriginHandler,
   parseTrustProxy,
+  trustProxyConfigRejected,
   requestLogger,
   securityHeaders,
 } from "./middleware/productionHardening";
@@ -20,11 +21,7 @@ import { athenaObservabilityAlertsCronRouter } from "./routes/athenaObservabilit
 import { emailOutboxCronRouter } from "./routes/emailOutboxCron.routes";
 import { paymentTermsCronRouter } from "./routes/paymentTermsCron.routes";
 import { costbookCodesIngestionRouter, costbookCostItemSearchRouter, costbookRouter, costbookStoredCatalogRouter } from "./routes/costbook.routes";
-import { costDatabaseRouter, costDatabaseSearchRouter } from "./routes/costDatabase.routes";
-import { laborDatabaseRouter } from "./routes/laborDatabase.routes";
-import { materialDatabaseRouter } from "./routes/materialDatabase.routes";
-import { supplierDatabaseRouter } from "./routes/supplierDatabase.routes";
-import { equipmentDatabaseRouter } from "./routes/equipmentDatabase.routes";
+import { costDatabaseSearchRouter } from "./routes/costDatabase.routes";
 import { assembliesDatabaseRouter } from "./routes/assembliesDatabase.routes";
 import { estimateEngineRouter } from "./routes/estimateEngine.routes";
 import { aiEstimateAssistRouter } from "./routes/aiEstimateAssist.routes";
@@ -70,6 +67,13 @@ export function createServer() {
   const bypass = evaluateStagingAuth(process.env, "api");
   if (bypass.blocked) logError("auth.bypass_blocked", { reasonCode: bypass.reason });
 
+  if (trustProxyConfigRejected(process.env.TRUST_PROXY)) {
+    // Fail-closed: an unbounded/malformed TRUST_PROXY (e.g. "true") is
+    // ignored rather than trusted. Name the fix, never the value.
+    logWarn("trust_proxy.config_rejected", {
+      hint: 'set TRUST_PROXY="1" for the Vercel single-hop topology, or leave it unset',
+    });
+  }
   app.set("trust proxy", parseTrustProxy(process.env.TRUST_PROXY));
   app.disable("x-powered-by");
   app.use(assignRequestId);
@@ -183,11 +187,6 @@ export function createServer() {
   app.use("/api/v1/account", accountRouter);
   app.use("/api/v1/billing", billingRouter);
   app.use("/api/v1/costbook", costbookRouter);
-  app.use("/api/v1/cost-database", costDatabaseRouter);
-  app.use("/api/v1/labor-rates", laborDatabaseRouter);
-  app.use("/api/v1/materials", materialDatabaseRouter);
-  app.use("/api/v1/suppliers", supplierDatabaseRouter);
-  app.use("/api/v1/equipment", equipmentDatabaseRouter);
   app.use("/api/v1/assemblies", assembliesDatabaseRouter);
   app.use("/api/v1/estimates", estimateEngineRouter);
   app.use("/api/v1/estimates", aiEstimateAssistRouter);

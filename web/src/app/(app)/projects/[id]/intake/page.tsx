@@ -11,7 +11,8 @@ import { AIProgressIndicator } from "@/components/intake/ai-progress-indicator";
 import { MeasurementsCard } from "@/components/intake/measurements-card";
 import { SiteVisitSummaryCard } from "@/components/intake/site-visit-summary-card";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { getOrganizationSettings, getProject } from "@/lib/api";
+import { getProject } from "@/lib/api";
+import { getCachedOrganizationSettings } from "@/lib/cached-org-reads";
 import { formatScheduleInZone } from "@/lib/document-workflow";
 import { getSessionToken } from "@/lib/session";
 import { firstSiteVisitSearchParam, resolveSiteVisitJob } from "@/lib/site-visit-continuity";
@@ -28,7 +29,7 @@ export default async function ProjectIntakePage({
   const token = await getSessionToken();
   const [project, settings] = await Promise.all([
     getProject(token ?? "", id),
-    getOrganizationSettings(token ?? ""),
+    getCachedOrganizationSettings(token ?? ""),
   ]);
   const requestedJobId = firstSiteVisitSearchParam(query.job);
   const linkedJob = resolveSiteVisitJob(project.jobs, query.job);

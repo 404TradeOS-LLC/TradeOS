@@ -16,7 +16,7 @@ import {
 } from "@/lib/athena-client";
 import type { AthenaScopeOption } from "@/lib/athena-scope-options";
 import { cn } from "@/lib/utils";
-import { ATHENA_ESTIMATE_DRAFT_KEY, makeAthenaEstimateDraft } from "@/lib/athena-estimate-handoff";
+import { ATHENA_REVIEW_NOTES_KEY, makeAthenaReviewNotes } from "@/lib/athena-estimate-handoff";
 import { AthenaConfirmationCard, type SaveJobNoteResult } from "./athena-confirmation-card";
 import { AthenaDictation } from "./athena-dictation";
 import { prepareAthenaPhoto } from "@/lib/athena-photo";
@@ -351,24 +351,10 @@ export function AthenaWorkspace({
 
   const prepareEstimate = () => {
     if (!canCreateEstimate || !estimateHandoffIdentity) return;
-    const payload = makeAthenaEstimateDraft(
-      contractorNotes.map((note) => note.text),
-      Date.now(),
-      estimateHandoffIdentity
-    );
-    if (!payload) {
-      setHandoffError("These notes exceed the 4,000-character limit or are empty. Edit or remove a note below before retrying.");
-      return;
-    }
-    try {
-      // One-tab and short-lived. The receiving form consumes and removes this
-      // data. No business record is saved by preparing the handoff.
-      window.sessionStorage.setItem(ATHENA_ESTIMATE_DRAFT_KEY, payload);
-      setHandoffError(null);
-      router.push("/projects/new?intent=estimate#simpleScope");
-    } catch {
-      setHandoffError("This browser blocked the transfer. Open Create → Estimate and paste your notes manually.");
-    }
+    const payload = makeAthenaReviewNotes(contractorNotes.map((note) => note.text), Date.now(), estimateHandoffIdentity);
+    if (!payload) { setHandoffError("Add a note before reviewing."); return; }
+    try { window.sessionStorage.setItem(ATHENA_REVIEW_NOTES_KEY, payload); setHandoffError(null); router.push("/athena/review-notes"); }
+    catch { setHandoffError("This browser blocked the transfer."); }
   };
 
   const editNote = (id: number, text: string) => {
@@ -514,7 +500,7 @@ export function AthenaWorkspace({
               </p>
             </div>
             <Button type="button" onClick={prepareEstimate} disabled={isSending}>
-              Review as estimate <ArrowRight className="ml-2 size-4" aria-hidden="true" />
+              Review notes <ArrowRight className="ml-2 size-4" aria-hidden="true" />
             </Button>
           </div>
           <div className="mt-4 grid gap-3">

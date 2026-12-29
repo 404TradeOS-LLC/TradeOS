@@ -6,6 +6,7 @@ import { ProposalAcceptanceCard } from "@/components/proposals/proposal-acceptan
 import { ProposalContextPanel } from "@/components/proposals/proposal-context-panel";
 import { ProposalLifecyclePanel } from "@/components/proposals/proposal-lifecycle-panel";
 import { ProposalReviewForm } from "@/components/proposals/proposal-review-form";
+import { ProposalRevisionProvider } from "@/components/proposals/proposal-revision";
 import { ProposalSelectionsAllowances } from "@/components/proposals/proposal-selections-allowances";
 import { PageHeader } from "@/components/shared/page-header";
 import { StatusBadge } from "@/components/shared/status-badge";
@@ -37,6 +38,21 @@ export default async function ProposalDetailPage({
   const paymentSchedule = Array.isArray(proposal.paymentScheduleJson) ? proposal.paymentScheduleJson : [];
   const timeline = buildProposalTimeline(proposal);
   const displayStatus = getProposalDisplayStatus(proposal);
+  // Status-aware layout (pages audit §8): draft/declined work in the
+  // editor; sent/viewed lead with what the customer has and keep the
+  // editor collapsed behind the resend warning; accepted is immutable,
+  // so no editor renders at all (the backend refuses those writes).
+  const editorOpen = proposal.status === "draft" || proposal.status === "declined";
+  const editorCollapsed = proposal.status === "sent" || proposal.status === "viewed";
+  // Staff snapshot shows the frozen amounts the customer sees, not live
+  // edits that have not been resent.
+  // Drafts (no snapshot yet) show the live fields as entered; once sent,
+  // the card shows the frozen record the customer has.
+  // Read each metric from its own frozen field: a single range
+  // endpoint displays as one amount but is not a final price.
+  const snapshotLow = proposal.sendSnapshot ? proposal.sendSnapshot.priceLow : proposal.priceLow;
+  const snapshotHigh = proposal.sendSnapshot ? proposal.sendSnapshot.priceHigh : proposal.priceHigh;
+  const snapshotFinal = proposal.sendSnapshot ? proposal.sendSnapshot.finalPrice : proposal.finalPrice;
   // DES-10 status check (S2): a replay must never look identical to a
   // fresh create. The redirect lands here with ?replayed=1 and the notice
   // says the draft already existed. Both landing markers also clear the
@@ -71,19 +87,52 @@ export default async function ProposalDetailPage({
         action={<StatusBadge status={displayStatus} />}
       />
 
+      {/* Send/resend/accept first: reachable in one phone scroll at
+          every status instead of eight cards down (pages audit §2.4). */}
+      <ProposalLifecyclePanel projectId={projectId} proposal={proposal} customer={project.customer} />
+
       <div className="grid gap-6 xl:grid-cols-[1.15fr_0.85fr]">
+        {/* One pinned revision token shared by the editor and the
+            selections/allowances forms; keyed by proposal so navigating
+            to another proposal remounts with its revision. */}
+        <ProposalRevisionProvider key={proposal.id} initialUpdatedAt={proposal.updatedAt}>
         <div className="grid gap-6">
-          <Card className="border-border/70">
-            <CardHeader>
-              <CardTitle>Draft editor</CardTitle>
-            </CardHeader>
-            <CardContent>
-              <ProposalReviewForm projectId={projectId} proposal={proposal} />
-            </CardContent>
-          </Card>
+          {editorOpen && (
+            <Card className="border-border/70">
+              <CardHeader>
+                <CardTitle>{proposal.status === "declined" ? "Revise proposal" : "Draft editor"}</CardTitle>
+              </CardHeader>
+              <CardContent>
+                <ProposalReviewForm projectId={projectId} proposal={proposal} />
+              </CardContent>
+            </Card>
+          )}
+          {editorCollapsed && (
+            <details className="rounded-xl border border-border/70 bg-card">
+              <summary className="min-h-11 cursor-pointer px-6 py-4 font-semibold">
+                Edit proposal — changes reach the customer only after you resend
+              </summary>
+              <div className="px-6 pb-6">
+                <ProposalReviewForm projectId={projectId} proposal={proposal} />
+              </div>
+            </details>
+          )}
+          {proposal.status === "accepted" && (
+            <Card className="border-border/70">
+              <CardHeader>
+                <CardTitle>Accepted proposal</CardTitle>
+              </CardHeader>
+              <CardContent>
+                <p className="text-sm text-muted-foreground">
+                  This proposal is accepted and can no longer be edited. Use a change order or duplicate it for a new revision.
+                </p>
+              </CardContent>
+            </Card>
+          )}
 
           <ProposalSelectionsAllowances projectId={projectId} proposal={proposal} />
         </div>
+        </ProposalRevisionProvider>
 
         <div className="grid gap-6">
           <Card className="border-border/70 bg-muted/10">
@@ -115,9 +164,9 @@ export default async function ProposalDetailPage({
                 </div>
               ) : null}
               <div className="grid gap-3 md:grid-cols-3 xl:grid-cols-1">
-                <SummaryMetricCard label="Low" value={formatInvoiceCurrency(proposal.priceLow)} />
-                <SummaryMetricCard label="High" value={formatInvoiceCurrency(proposal.priceHigh)} />
-                <SummaryMetricCard label="Final" value={formatInvoiceCurrency(proposal.finalPrice)} />
+                <SummaryMetricCard label="Low" value={formatInvoiceCurrency(snapshotLow)} />
+                <SummaryMetricCard label="High" value={formatInvoiceCurrency(snapshotHigh)} />
+                <SummaryMetricCard label={proposal.sendSnapshot ? "Final (as sent)" : "Final"} value={formatInvoiceCurrency(snapshotFinal)} />
               </div>
               <div className="flex flex-col gap-3">
                 <Link href={`/projects/${projectId}/proposals/${proposal.id}/preview`} className={buttonVariants()}>
@@ -135,16 +184,13 @@ export default async function ProposalDetailPage({
             </CardContent>
           </Card>
 
-          <ProposalLifecyclePanel projectId={projectId} proposal={proposal} customer={project.customer} />
           <ProposalAcceptanceCard proposal={proposal} />
 
           <ActivityTimeline title="Proposal activity" items={timeline} />
 
-          <Card className="border-border/70">
-            <CardHeader>
-              <CardTitle>Payment schedule</CardTitle>
-            </CardHeader>
-            <CardContent>
+          <details className="rounded-xl border border-border/70 bg-card">
+            <summary className="min-h-11 cursor-pointer px-6 py-4 font-semibold">Payment schedule</summary>
+            <div className="px-6 pb-6">
               {proposal.paymentTerms ? (
                 <ul className="space-y-3 text-sm">
                   {proposal.paymentTerms.rows.map((row) => (
@@ -188,10 +234,13 @@ export default async function ProposalDetailPage({
                   })}
                 </ul>
               )}
-            </CardContent>
-          </Card>
+            </div>
+          </details>
 
-          <ProposalContextPanel projectId={project.id} latestVisit={latestCapturedSiteVisit(project.siteVisits)} projectFiles={project.projectFiles} />
+          <details className="rounded-xl border border-border/70">
+            <summary className="min-h-11 cursor-pointer px-6 py-4 font-semibold">Intake context &amp; photos</summary>
+            <ProposalContextPanel projectId={project.id} latestVisit={latestCapturedSiteVisit(project.siteVisits)} projectFiles={project.projectFiles} />
+          </details>
         </div>
       </div>
     </div>

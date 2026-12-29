@@ -204,6 +204,7 @@ export function GlobalCommandPaletteProvider({ children }: { children: React.Rea
         <div
           className="fixed inset-0 z-50 flex items-start justify-center bg-background/70 px-4 pt-[12vh] backdrop-blur-sm animate-in fade-in-0 duration-(--dur-2)"
           onClick={closePalette}
+          data-a11y-backdrop
         >
           <div
             ref={panelRef}

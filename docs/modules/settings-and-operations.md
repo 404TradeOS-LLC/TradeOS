@@ -292,7 +292,7 @@ Own the organization settings control center, internal admin summaries, supplier
 
 - `/api/v1/settings/*`
 - `/api/v1/admin/*`
-- `/api/v1/suppliers/*`
+- `/api/v1/suppliers/*` — removed in the Dec 27, 2026 backend-deletions audit (held draft PR #1708, zero verified callers); supplier data is served through the canonical Costbook/supplier-integration surfaces
 - `/api/v1/supplier-integrations/*`
 
 ## Permissions and tenancy
@@ -539,3 +539,28 @@ technician and portal identities get no surface. The legacy
 `defaultMarkupPercent` field remains the fallback suggestion when no
 policy governs. Tax policy, tiers, floors/guardrails, Athena
 auto-pricing, and portal exposure are founder-review stops, not v1.
+
+## Founder approvals (2026-12-25): pricing policy empty, push off
+
+Billy approved both Forge recommendations on December 25, 2026 (packet:
+`~/workspace/prep-dec25/settings-decisions.md`; local branch
+`fix/settings-push-unavailable`, not pushed; serving paused until
+2027-01-23 unless upgraded, stay local / max parallel):
+
+- **Pricing policy: leave empty.** No policy version is created and no
+  values are invented or copied from the pricing defaults — the
+  defaults carry three percentages (markup/overhead/profit) and the
+  policy has two slots, so copying is a pricing-mapping decision that
+  stays Billy's, to be made against a real draft estimate after serving
+  returns (draft → preview → activate). Until then the legacy suggestion
+  governs (markup default only, overhead 0%) and new estimates still
+  start at 0% per the Dec 11 call (#1400). The panel's empty state
+  explains this mapping trap in-product.
+- **Push notifications: keep off.** There is no push delivery path (no
+  service worker, web-push, VAPID, or permission request), so the
+  toggle renders disabled as "Push (not available yet)" with honest
+  copy instead of recording a preference nothing can deliver. Stored
+  value untouched; email/digest unaffected. Revisit only when Billy
+  scopes a push build (trigger: outside beta / crew on phones); then
+  re-enabling is removing the disabled flag once delivery is
+  staging-proved.

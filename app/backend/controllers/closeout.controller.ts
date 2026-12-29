@@ -31,6 +31,13 @@ const createCloseoutSchema = z.object({
   notes: z.string().trim().optional(),
 });
 
+// Ready/handoff accept the explicit unpaid-balance acknowledgement: the
+// service 409s with the balance when it is missing, and records the
+// override on the activity event when it is present.
+const closeoutTransitionSchema = z.object({
+  acknowledgeUnpaidBalance: z.boolean().optional(),
+});
+
 const createWarrantySchema = z.object({
   jobId: z.guid().nullable().optional(),
   contractId: z.guid().nullable().optional(),
@@ -71,12 +78,22 @@ export const closeoutController = {
   async markReady(req: Request, res: Response) {
     const auth = requirePermissions(req, ["crm.write"]);
     requireRoles(req, [...MANAGER_ROLES]);
-    res.json(await service.markCloseoutReady(req.params.projectId, requireOrgId(req), auth.userId, auth.role));
+    const body = closeoutTransitionSchema.parse(req.body ?? {});
+    res.json(
+      await service.markCloseoutReady(req.params.projectId, requireOrgId(req), auth.userId, auth.role, {
+        acknowledgeUnpaidBalance: body.acknowledgeUnpaidBalance,
+      }),
+    );
   },
   async markHandedOff(req: Request, res: Response) {
     const auth = requirePermissions(req, ["crm.write"]);
     requireRoles(req, [...MANAGER_ROLES]);
-    res.json(await service.markCloseoutHandedOff(req.params.projectId, requireOrgId(req), auth.userId, auth.role));
+    const body = closeoutTransitionSchema.parse(req.body ?? {});
+    res.json(
+      await service.markCloseoutHandedOff(req.params.projectId, requireOrgId(req), auth.userId, auth.role, {
+        acknowledgeUnpaidBalance: body.acknowledgeUnpaidBalance,
+      }),
+    );
   },
   async getDocument(req: Request, res: Response) {
     requirePermissions(req, ["crm.read"]);

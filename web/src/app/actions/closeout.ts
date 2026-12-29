@@ -37,11 +37,13 @@ export async function createCloseoutAction(_prev: FormActionState, formData: For
 export async function markCloseoutReadyAction(_prev: FormActionState, formData: FormData): Promise<FormActionState> {
   const token = await getSessionToken();
   const projectId = String(formData.get("projectId") ?? "");
+  const acknowledgeUnpaidBalance = formData.get("acknowledgeUnpaidBalance") === "on";
 
   try {
     await apiFetch(`/api/v1/closeout/projects/${encodeURIComponent(projectId)}/closeout/ready`, {
       method: "POST",
       token: token ?? undefined,
+      body: JSON.stringify({ acknowledgeUnpaidBalance }),
     });
   } catch (err) {
     // A 409 surfaces the backend's own reason (checklist not ready, or the
@@ -55,11 +57,13 @@ export async function markCloseoutReadyAction(_prev: FormActionState, formData: 
 export async function recordCloseoutHandoffAction(_prev: FormActionState, formData: FormData): Promise<FormActionState> {
   const token = await getSessionToken();
   const projectId = String(formData.get("projectId") ?? "");
+  const acknowledgeUnpaidBalance = formData.get("acknowledgeUnpaidBalance") === "on";
 
   try {
     await apiFetch(`/api/v1/closeout/projects/${encodeURIComponent(projectId)}/closeout/handoff`, {
       method: "POST",
       token: token ?? undefined,
+      body: JSON.stringify({ acknowledgeUnpaidBalance }),
     });
   } catch (err) {
     return actionError(err, "recordCloseoutHandoffAction", projectId);

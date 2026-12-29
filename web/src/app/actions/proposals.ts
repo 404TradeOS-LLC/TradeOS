@@ -22,6 +22,16 @@ type CreateProposalActionState =
   | FormActionState
   | { error: string; statusCheck: true; outcome: "unknown" | "key-reuse" };
 
+/**
+ * State for proposal mutations that advance the proposal revision (the
+ * editor save and selection/allowance writes). On success the action
+ * returns `proposalUpdatedAt` — the exact revision its own guarded write
+ * produced — so the mounted editor can adopt that token without a
+ * remount (which would discard unsaved fields) and without adopting a
+ * refreshed prop revision (which could contain another writer's edit).
+ */
+export type ProposalActionState = { error?: string; proposalUpdatedAt?: string } | undefined;
+
 export async function createProposalAction(_prev: CreateProposalActionState, formData: FormData): Promise<CreateProposalActionState> {
   const token = await getSessionToken();
   const projectId = String(formData.get("projectId") ?? "");
@@ -159,7 +169,7 @@ export async function confirmProposalStatusCheckAction(
   redirect(`${buildEstimateReviewUrl(projectId, estimateId || null)}?confirmedNoMatch=1`);
 }
 
-export async function updateProposalAction(_prev: FormActionState, formData: FormData): Promise<FormActionState> {
+export async function updateProposalAction(_prev: ProposalActionState, formData: FormData): Promise<ProposalActionState> {
   const token = await getSessionToken();
   const projectId = String(formData.get("projectId") ?? "");
   const proposalId = String(formData.get("proposalId") ?? "");
@@ -172,14 +182,17 @@ export async function updateProposalAction(_prev: FormActionState, formData: For
   const priceLowRaw = String(formData.get("priceLow") ?? "").trim();
   const priceHighRaw = String(formData.get("priceHigh") ?? "").trim();
   const finalPriceRaw = String(formData.get("finalPrice") ?? "").trim();
+  const expectedUpdatedAt = String(formData.get("expectedUpdatedAt") ?? "").trim() || undefined;
+  const showLineItemDetail = formData.get("showLineItemDetail") === "on";
   const paymentSchedule = readPaymentTerms(formData);
 
   if ("error" in paymentSchedule) {
     return { error: paymentSchedule.error };
   }
 
+  let updated: Proposal;
   try {
-    await apiFetch(`/api/v1/proposals/${proposalId}`, {
+    updated = await apiFetch<Proposal>(`/api/v1/proposals/${proposalId}`, {
       method: "PATCH",
       token: token ?? undefined,
       body: JSON.stringify({
@@ -192,6 +205,8 @@ export async function updateProposalAction(_prev: FormActionState, formData: For
         priceLow: priceLowRaw ? Number(priceLowRaw) : null,
         priceHigh: priceHighRaw ? Number(priceHighRaw) : null,
         finalPrice: finalPriceRaw ? Number(finalPriceRaw) : null,
+        showLineItemDetail,
+        expectedUpdatedAt,
         paymentTerms: paymentSchedule.value,
       }),
     });
@@ -200,7 +215,15 @@ export async function updateProposalAction(_prev: FormActionState, formData: For
   }
 
   revalidatePath(`/projects/${projectId}/proposals/${proposalId}`);
-  redirect(`/projects/${projectId}/proposals/${proposalId}`);
+  // No same-URL redirect: it preserves the mounted editor (and its pinned
+  // pre-save revision), so a second save would be refused as stale.
+  // Returning the saved revision lets the editor adopt exactly the token
+  // its own guarded write produced. An older API that omits updatedAt
+  // keeps the previous redirect-and-remount behavior.
+  if (!updated.updatedAt) {
+    redirect(`/projects/${projectId}/proposals/${proposalId}`);
+  }
+  return { proposalUpdatedAt: updated.updatedAt };
 }
 
 // DES-10-F8: Copperline proposal sections 03 (selections) and 04
@@ -237,23 +260,28 @@ async function mutateProposalSelection(
   method: "POST" | "PATCH" | "DELETE",
   formData: FormData,
   body?: Record<string, unknown>
-): Promise<FormActionState> {
+): Promise<ProposalActionState> {
   const token = await getSessionToken();
   const projectId = String(formData.get("projectId") ?? "");
   const proposalId = String(formData.get("proposalId") ?? "");
   const selectionId = String(formData.get("selectionId") ?? "");
+  // The editor's pinned revision: the API refuses the child write if
+  // another writer advanced the proposal first, which is what makes the
+  // returned proposalUpdatedAt safe for the editor to adopt.
+  const expectedUpdatedAt = String(formData.get("expectedUpdatedAt") ?? "").trim() || undefined;
   if (!proposalId) return { error: "Proposal is missing." };
   if (method !== "POST" && !selectionId) return { error: "Selection is missing." };
 
+  let result: { proposalUpdatedAt?: string } | undefined;
   try {
-    await apiFetch(
+    result = await apiFetch<{ proposalUpdatedAt?: string }>(
       method === "POST"
         ? `/api/v1/proposals/${proposalId}/selections`
         : `/api/v1/proposals/${proposalId}/selections/${selectionId}`,
       {
         method,
         token: token ?? undefined,
-        ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+        body: JSON.stringify({ ...body, expectedUpdatedAt }),
       }
     );
   } catch (err) {
@@ -261,10 +289,10 @@ async function mutateProposalSelection(
   }
 
   revalidatePath(`/projects/${projectId}/proposals/${proposalId}`);
-  return undefined;
+  return { proposalUpdatedAt: result?.proposalUpdatedAt };
 }
 
-export async function createProposalSelectionAction(_prev: FormActionState, formData: FormData): Promise<FormActionState> {
+export async function createProposalSelectionAction(_prev: ProposalActionState, formData: FormData): Promise<ProposalActionState> {
   const parsed = readSelectionForm(formData);
   if ("error" in parsed) return { error: parsed.error };
   return mutateProposalSelection("POST", formData, {
@@ -275,7 +303,7 @@ export async function createProposalSelectionAction(_prev: FormActionState, form
   });
 }
 
-export async function updateProposalSelectionAction(_prev: FormActionState, formData: FormData): Promise<FormActionState> {
+export async function updateProposalSelectionAction(_prev: ProposalActionState, formData: FormData): Promise<ProposalActionState> {
   const parsed = readSelectionForm(formData);
   if ("error" in parsed) return { error: parsed.error };
   return mutateProposalSelection("PATCH", formData, {
@@ -286,7 +314,7 @@ export async function updateProposalSelectionAction(_prev: FormActionState, form
   });
 }
 
-export async function deleteProposalSelectionAction(_prev: FormActionState, formData: FormData): Promise<FormActionState> {
+export async function deleteProposalSelectionAction(_prev: ProposalActionState, formData: FormData): Promise<ProposalActionState> {
   return mutateProposalSelection("DELETE", formData);
 }
 
@@ -306,23 +334,25 @@ async function mutateProposalAllowance(
   method: "POST" | "PATCH" | "DELETE",
   formData: FormData,
   body?: Record<string, unknown>
-): Promise<FormActionState> {
+): Promise<ProposalActionState> {
   const token = await getSessionToken();
   const projectId = String(formData.get("projectId") ?? "");
   const proposalId = String(formData.get("proposalId") ?? "");
   const allowanceId = String(formData.get("allowanceId") ?? "");
+  const expectedUpdatedAt = String(formData.get("expectedUpdatedAt") ?? "").trim() || undefined;
   if (!proposalId) return { error: "Proposal is missing." };
   if (method !== "POST" && !allowanceId) return { error: "Allowance is missing." };
 
+  let result: { proposalUpdatedAt?: string } | undefined;
   try {
-    await apiFetch(
+    result = await apiFetch<{ proposalUpdatedAt?: string }>(
       method === "POST"
         ? `/api/v1/proposals/${proposalId}/allowances`
         : `/api/v1/proposals/${proposalId}/allowances/${allowanceId}`,
       {
         method,
         token: token ?? undefined,
-        ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+        body: JSON.stringify({ ...body, expectedUpdatedAt }),
       }
     );
   } catch (err) {
@@ -330,22 +360,22 @@ async function mutateProposalAllowance(
   }
 
   revalidatePath(`/projects/${projectId}/proposals/${proposalId}`);
-  return undefined;
+  return { proposalUpdatedAt: result?.proposalUpdatedAt };
 }
 
-export async function createProposalAllowanceAction(_prev: FormActionState, formData: FormData): Promise<FormActionState> {
+export async function createProposalAllowanceAction(_prev: ProposalActionState, formData: FormData): Promise<ProposalActionState> {
   const parsed = readAllowanceForm(formData);
   if ("error" in parsed) return { error: parsed.error };
   return mutateProposalAllowance("POST", formData, { description: parsed.description, amount: parsed.amount });
 }
 
-export async function updateProposalAllowanceAction(_prev: FormActionState, formData: FormData): Promise<FormActionState> {
+export async function updateProposalAllowanceAction(_prev: ProposalActionState, formData: FormData): Promise<ProposalActionState> {
   const parsed = readAllowanceForm(formData);
   if ("error" in parsed) return { error: parsed.error };
   return mutateProposalAllowance("PATCH", formData, { description: parsed.description, amount: parsed.amount });
 }
 
-export async function deleteProposalAllowanceAction(_prev: FormActionState, formData: FormData): Promise<FormActionState> {
+export async function deleteProposalAllowanceAction(_prev: ProposalActionState, formData: FormData): Promise<ProposalActionState> {
   return mutateProposalAllowance("DELETE", formData);
 }
 

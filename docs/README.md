@@ -345,7 +345,7 @@ is skipped when the diff has no `web/**` changes. Pushes to `main` still run
 all lanes. This keeps branch-protection semantics stable while avoiding
 unrelated installs/tests/builds on single-lane PRs.
 
-The expensive App and Web verification work is additionally split into independent child jobs so typecheck/lint, unit tests, Athena checks, dependency audit/build, and database integration can execute concurrently. Summary jobs preserve the exact required branch-protection check names. A `Costbook provenance audit` child job (2026-09-10) runs the root-level `npm run costbook:audit-provenance` deterministic validator against the canonical Knowledge Engine export whenever `app/**` or `packages/knowledge-engine/**` changes; it fails the `App lint, unit tests, and build` summary only on structural defects (duplicate IDs, missing identity fields, non-numeric costs, dangling assembly references), never on missing-provenance/source/confidence warnings. Supplemental sprint-governance, migration-safety, branch-currency, merge-readiness, browser-evidence, live-doc-reconciliation, nightly-regression, and workflow-health workflows shorten feedback and evidence loops without becoming new merge authority merely by existing; see `docs/CI_ACCELERATION.md`.
+The expensive App and Web verification work is additionally split into independent child jobs so typecheck/lint, unit tests, Athena checks, dependency audit/build, and database integration can execute concurrently. Summary jobs preserve the exact required branch-protection check names. A `Costbook provenance audit` child job (2026-09-10) runs the root-level `npm run costbook:audit-provenance` deterministic validator against the canonical Knowledge Engine export whenever `app/**` or `packages/knowledge-engine/**` changes; it fails the `App lint, unit tests, and build` summary only on structural defects (duplicate IDs, missing identity fields, non-numeric costs, dangling assembly references), never on missing-provenance/source/confidence warnings. The migration-safety workflow also runs the schema-drift guard (`app/scripts/schema-drift-guard.cjs`, audit finding 17): known Prisma/migration drift is frozen in `app/prisma/schema-drift-baseline.json` and CI fails if `prisma migrate diff` against a migrated database proposes dropping any table/index/column beyond that baseline. Supplemental sprint-governance, migration-safety, branch-currency, merge-readiness, browser-evidence, live-doc-reconciliation, nightly-regression, and workflow-health workflows shorten feedback and evidence loops without becoming new merge authority merely by existing; see `docs/CI_ACCELERATION.md`.
 
 `Docs consistency` also validates that the PR body contains every required default-template section and a real non-placeholder Summary before installing the docs checker dependencies. It then runs the focused PR-preflight tests, autonomy-reconciliation tests, and documentation ownership validation. This converts missing PR-template sections and missing owner docs into early, deterministic failures rather than late review churn.
 
@@ -670,3 +670,24 @@ and Supabase `session_id`-bound proof, org `mfa_policy` default
 `optional`. Enablement still requires staging migration + evidence,
 key placement, Billy-approved production migration, and Billy's own
 enrollment custody step.
+
+<!-- ci-fix-dec27-draft-train -->
+## Pending draft changes affecting this document (2026-12-27)
+
+As of 2026-12-27, the following draft PRs were `status:do-not-merge` — not merged, deployed, or enabled — and would affect the subject of this document if they later pass review/CI and merge. Until then, implementation status on `main` is unchanged; each merging PR must update this document to record its shipped behavior.
+
+| Draft PR | Title |
+| --- | --- |
+| #1625 | feat(a11y): static accessibility guard pinning S095 baseline |
+| #1631 | feat(athena): formula planner routing + consolidated enablement proof dispatch, dark (Lane 6) |
+| #1632 | ci(s096): nightly regression timeouts, retained run-scoped logs, flaky rules |
+| #1652 | feat(knowledge): corpus freshness report + dark dispatch workflow |
+CI runtime note (2026-12-27, draft held): all workflow `node-version` pins
+are Node 24, matching `engines: 24.x` in root/app/web `package.json` and
+`.nvmrc`; `scripts/__tests__/ci-scope.test.mjs` guards the pin so CI cannot
+drift back to Node 20 silently. Verify-repository scope detection is the
+fail-closed `scripts/ci-scope.mjs`: unclassified paths, empty diffs, and
+diff failures run app + web + root script suites, `scripts/`/`forge-*`
+changes run the Root script tests (`pr:test`) job, and the aggregate
+required checks fail when scope detection produces no verdict instead of
+passing vacuously.

@@ -1,14 +1,14 @@
 import Link from "next/link";
-import { voidContractAction } from "@/app/actions/contracts";
 import { ActivityTimeline } from "@/components/shared/activity-timeline";
 import { PageHeader } from "@/components/shared/page-header";
 import { StatusBadge } from "@/components/shared/status-badge";
-import { Button, buttonVariants } from "@/components/ui/button";
+import { buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { getContract, getProject } from "@/lib/api";
 import { buildContractTimeline, formatDateTime, formatInvoiceCurrency } from "@/lib/document-workflow";
 import { getSessionToken } from "@/lib/session";
 import { SignContractForm } from "./sign-form";
+import { VoidContractForm } from "./void-form";
 
 export default async function ContractDetailPage({ params }: { params: Promise<{ id: string; contractId: string }> }) {
   const { id: projectId, contractId } = await params;
@@ -114,13 +114,7 @@ export default async function ContractDetailPage({ params }: { params: Promise<{
           {contract.status !== "signed" && contract.status !== "voided" && (
             <>
               <SignContractForm contractId={contract.id} projectId={projectId} />
-              <form action={voidContractAction}>
-                <input type="hidden" name="contractId" value={contract.id} />
-                <input type="hidden" name="projectId" value={projectId} />
-                <Button type="submit" variant="destructive">
-                  Void contract
-                </Button>
-              </form>
+              <VoidContractForm contractId={contract.id} projectId={projectId} />
             </>
           )}
         </CardContent>

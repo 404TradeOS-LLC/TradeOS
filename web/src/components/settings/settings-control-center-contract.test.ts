@@ -236,13 +236,29 @@ test("the Athena settings panel derives draft status from the authenticated capa
   assert.match(source, /selectedSection\.id === "ai"[\s\S]*?<StatusGrid items=\{\[athenaDraftStatus\]\} \/>/);
 });
 
-test("Knowledge Engine shows unavailable controls without sample runtime statistics", async () => {
+test("Knowledge Engine shows live read-only counts without sample runtime statistics", async () => {
   const schema = await readSource("./settings-schema.tsx");
   const knowledge = schema.split('id: "knowledge-engine",')[1].split('id: "estimating",')[0];
+  const consoleSource = await readSource("./settings-console.tsx");
+  const panel = await readSource("./knowledge-engine-panel.tsx");
+  const statsClient = await readSource("../../lib/knowledge-engine-stats.ts");
 
   assert.doesNotMatch(knowledge, /sampleData: true|98\.7%|81%|Last sync 17 min ago|12,418 SKUs/);
   assert.doesNotMatch(knowledge, /key: "(embeddingsModel|cachePolicy)"/);
-  assert.match(knowledge, /label: "Knowledge diagnostics", value: "Unavailable"/);
+  // Embeddings/cache controls still do not exist; diagnostics are now
+  // the live panel, not an "Unavailable" scaffold.
+  assert.match(knowledge, /label: "Embeddings and cache controls", value: "Unavailable"/);
+  assert.doesNotMatch(knowledge, /label: "Knowledge diagnostics", value: "Unavailable"/);
+  assert.match(consoleSource, /selectedSection\.id === "knowledge-engine"[\s\S]*?<KnowledgeEnginePanel/);
+  assert.match(statsClient, /clientFetch<unknown>\("\/knowledge\/documents\/stats"\)/);
+  // Counts are measured, never hardcoded into the UI.
+  assert.doesNotMatch(panel, /9,?222|8,?080/);
+  assert.doesNotMatch(statsClient, /9,?222|8,?080/);
+  // A failed read is unavailable with a retry, never zeros; withdrawn
+  // material is stated as not visible rather than counted.
+  assert.match(panel, /Live counts are unavailable right now/);
+  assert.match(panel, /Withdrawn and unapproved material is not visible/);
+  assert.match(panel, /href="\/costbook\/references"/);
 });
 
 test("workspace administrators can reach existing Athena diagnostics and usage from Settings", async () => {
@@ -309,4 +325,27 @@ test("Settings shows no sample-data sections or invented records", async () => {
   assert.match(schema, /id: "api-policy"/);
   assert.match(schema, /id: "security-policies"/);
   assert.match(source, /selectedSection\.id === "costbook"/);
+});
+
+test("Push stays disabled and honest until a delivery path exists", async () => {
+  const schema = await readSource("./settings-schema.tsx");
+  const source = await readSource("./settings-console.tsx");
+  const push = schema.split('key: "pushNotifications",')[1].split("}),")[0];
+
+  // No service worker / web-push / VAPID path exists in web or app, so
+  // the toggle must not accept a preference nothing can deliver.
+  assert.match(push, /label: "Push \(not available yet\)"/);
+  assert.match(push, /No push delivery is connected yet, so this stays off/);
+  assert.match(push, /disabled: true/);
+  assert.doesNotMatch(schema, /Browser or future mobile push notifications/);
+  assert.match(source, /disabled=\{field\.disabled\}/);
+});
+
+test("Pricing policy empty state explains the legacy suggestion mapping", async () => {
+  const panel = await readSource("./pricing-policy-panel.tsx");
+
+  assert.match(panel, /new estimates still start\s+at 0% until you apply it/);
+  assert.match(panel, /legacy suggestion carries 0%\s+overhead/);
+  assert.match(panel, /its percentage becomes the\s+estimate&apos;s profit percentage/);
+  assert.match(panel, /confirm the\s+mapping before copying the pricing defaults/);
 });

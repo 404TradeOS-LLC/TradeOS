@@ -1,5 +1,5 @@
 const mockPrisma = {
-  project: { findFirst: jest.fn() },
+  project: { findFirst: jest.fn(), updateMany: jest.fn() },
   job: { findFirst: jest.fn(), findMany: jest.fn() },
   organizationMembership: { findFirst: jest.fn() },
   punchItem: { create: jest.fn(), findMany: jest.fn(), findFirst: jest.fn(), update: jest.fn(), updateMany: jest.fn(), count: jest.fn() },
@@ -7,6 +7,7 @@ const mockPrisma = {
   contract: { findFirst: jest.fn(), findMany: jest.fn() },
   invoice: { findFirst: jest.fn(), findMany: jest.fn() },
   proposal: { findMany: jest.fn() },
+  estimate: { findMany: jest.fn() },
   warrantyRecord: { create: jest.fn(), findMany: jest.fn(), findFirst: jest.fn(), update: jest.fn(), delete: jest.fn() },
   $queryRaw: jest.fn(),
 };
@@ -113,12 +114,28 @@ function warrantyRow(overrides: Record<string, unknown> = {}) {
   };
 }
 
-function checklistMocks({ completed = true, signed = true, invoiced = true, accepted = true, openPunch = 0 } = {}) {
+function checklistMocks({
+  completed = true,
+  signed = true,
+  invoiced = true,
+  accepted = true,
+  estimateApproved = false,
+  invoiceStatus = "paid",
+  invoiceAmount = 100,
+  invoicePayments = [{ amount: 100, refunds: [] }] as Array<Record<string, unknown>>,
+  openPunch = 0,
+} = {}) {
   mockPrisma.job.findMany.mockResolvedValue(completed ? [{ id: "job-1" }] : []);
   mockPrisma.contract.findMany.mockResolvedValue(signed ? [{ id: "contract-1" }] : []);
-  mockPrisma.invoice.findMany.mockResolvedValue(invoiced ? [{ id: "invoice-1" }] : []);
+  mockPrisma.invoice.findMany.mockResolvedValue(
+    invoiced ? [{ id: "invoice-1", invoiceNumber: 1, status: invoiceStatus, amount: invoiceAmount, payments: invoicePayments }] : [],
+  );
   mockPrisma.proposal.findMany.mockResolvedValue(accepted ? [{ id: "proposal-1", status: "accepted" }] : [{ id: "proposal-1", status: "sent" }]);
+  mockPrisma.estimate.findMany.mockResolvedValue(
+    estimateApproved ? [{ id: "estimate-1", status: "approved" }] : [{ id: "estimate-1", status: "draft" }],
+  );
   mockPrisma.punchItem.count.mockResolvedValue(openPunch);
+  mockPrisma.project.updateMany.mockResolvedValue({ count: 1 });
 }
 
 describe("CloseoutService punch items", () => {
@@ -371,14 +388,17 @@ describe("CloseoutService project closeout", () => {
     expect(mockPrisma.projectCloseout.create).not.toHaveBeenCalled();
   });
 
-  it("checklist reports every missing artifact and ready only when all are present", async () => {
+  it("checklist never blocks on a missing signed contract or unaccepted proposal when the job is completed", async () => {
     checklistMocks({ signed: false, invoiced: false, accepted: false, openPunch: 2 });
 
     const service = new CloseoutService();
     const checklist = await service.computeChecklist("project-1", "org-1");
 
     expect(checklist.ready).toBe(false);
-    expect(checklist.missing).toEqual(["signed contract", "final invoice", "accepted proposal", "open punch items (2)"]);
+    // Only the final invoice and the punch items block: the completed
+    // job is itself the agreement basis for a contract-less small job.
+    expect(checklist.missing).toEqual(["final invoice", "open punch items (2)"]);
+    expect(checklist.agreement).toEqual({ present: true, basis: "completed_job", sourceId: "job-1" });
     expect(checklist.acceptedProposal.status).toBe("missing");
 
     checklistMocks({ accepted: true, openPunch: 0 });
@@ -390,8 +410,11 @@ describe("CloseoutService project closeout", () => {
   it("checklist treats a project with no proposal at all as not_applicable, not missing", async () => {
     mockPrisma.job.findMany.mockResolvedValue([{ id: "job-1" }]);
     mockPrisma.contract.findMany.mockResolvedValue([{ id: "contract-1" }]);
-    mockPrisma.invoice.findMany.mockResolvedValue([{ id: "invoice-1" }]);
+    mockPrisma.invoice.findMany.mockResolvedValue([
+      { id: "invoice-1", invoiceNumber: 1, status: "paid", amount: 100, payments: [{ amount: 100, refunds: [] }] },
+    ]);
     mockPrisma.proposal.findMany.mockResolvedValue([]);
+    mockPrisma.estimate.findMany.mockResolvedValue([]);
     mockPrisma.punchItem.count.mockResolvedValue(0);
 
     const service = new CloseoutService();
@@ -452,7 +475,7 @@ describe("CloseoutService project closeout", () => {
     const service = new CloseoutService();
     await expect(service.markCloseoutReady("project-1", "org-1", "user-1", "owner")).rejects.toMatchObject({
       statusCode: 409,
-      message: expect.stringContaining("signed contract"),
+      message: expect.stringContaining("open punch items (1)"),
     });
     expect(mockPrisma.projectCloseout.update).not.toHaveBeenCalled();
     expect(mockActivityTimeline.record).not.toHaveBeenCalled();
@@ -491,8 +514,19 @@ describe("CloseoutService project closeout", () => {
         data: expect.objectContaining({ status: "handed_off" }),
       }),
     );
+    // Handoff advances the project itself to completed.
+    expect(mockPrisma.project.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ id: "project-1", orgId: "org-1" }),
+        data: { status: "completed" },
+      }),
+    );
     expect(mockActivityTimeline.record).toHaveBeenCalledWith(
-      expect.objectContaining({ eventType: "project_closeout.handed_off", actorUserId: "user-1" }),
+      expect.objectContaining({
+        eventType: "project_closeout.handed_off",
+        actorUserId: "user-1",
+        metadata: expect.objectContaining({ projectStatusAdvancedTo: "completed", unpaidBalanceOverride: null }),
+      }),
     );
   });
 
@@ -547,6 +581,135 @@ describe("CloseoutService project closeout", () => {
     const service = new CloseoutService();
     await expect(service.markCloseoutHandedOff("project-1", "org-1", "user-1", "owner")).rejects.toMatchObject({ statusCode: 409 });
     expect(mockPrisma.projectCloseout.updateMany).not.toHaveBeenCalled();
+  });
+});
+
+describe("CloseoutService contract-less small jobs (audit finding 4)", () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  it("an accepted proposal is a sufficient agreement basis with no signed contract", async () => {
+    checklistMocks({ signed: false, accepted: true });
+    const checklist = await new CloseoutService().computeChecklist("project-1", "org-1");
+    expect(checklist.ready).toBe(true);
+    expect(checklist.agreement).toEqual({ present: true, basis: "accepted_proposal", sourceId: "proposal-1" });
+    expect(checklist.signedContract.present).toBe(false);
+    expect(checklist.warnings).toEqual([]);
+  });
+
+  it("an approved estimate is a sufficient agreement basis with no contract or proposal acceptance", async () => {
+    checklistMocks({ signed: false, accepted: false, estimateApproved: true });
+    const checklist = await new CloseoutService().computeChecklist("project-1", "org-1");
+    expect(checklist.ready).toBe(true);
+    expect(checklist.agreement).toEqual({ present: true, basis: "approved_estimate", sourceId: "estimate-1" });
+    expect(checklist.acceptedEstimate).toEqual({ status: "present", estimateId: "estimate-1" });
+  });
+
+  it("job completion alone suffices, and an unpaid balance is a warning — not a readiness block", async () => {
+    checklistMocks({
+      signed: false,
+      accepted: false,
+      estimateApproved: false,
+      invoiceStatus: "partially_paid",
+      invoiceAmount: 500,
+      invoicePayments: [{ amount: 200, refunds: [] }],
+    });
+    const checklist = await new CloseoutService().computeChecklist("project-1", "org-1");
+    expect(checklist.ready).toBe(true);
+    expect(checklist.missing).toEqual([]);
+    expect(checklist.agreement.basis).toBe("completed_job");
+    expect(checklist.finalInvoice).toMatchObject({ present: true, status: "partially_paid", unpaidBalance: 300, unpaidInvoiceIds: ["invoice-1"] });
+    expect(checklist.warnings).toEqual([
+      expect.objectContaining({ code: "unpaid_balance", amount: 300, invoiceIds: ["invoice-1"] }),
+    ]);
+  });
+
+  it("draft and voided invoices do not count as the final invoice", async () => {
+    checklistMocks({ signed: false });
+    mockPrisma.invoice.findMany.mockResolvedValue([
+      { id: "invoice-draft", invoiceNumber: 1, status: "draft", amount: 500, payments: [] },
+      { id: "invoice-void", invoiceNumber: 2, status: "voided", amount: 500, payments: [] },
+    ]);
+    const checklist = await new CloseoutService().computeChecklist("project-1", "org-1");
+    expect(checklist.ready).toBe(false);
+    expect(checklist.missing).toContain("final invoice");
+    expect(checklist.finalInvoice.present).toBe(false);
+    expect(checklist.warnings).toEqual([]);
+  });
+
+  it("markReady refuses an unacknowledged unpaid balance, then records the explicit override", async () => {
+    mockPrisma.projectCloseout.findFirst.mockResolvedValue(closeoutRow({ status: "draft" }));
+    checklistMocks({
+      signed: false,
+      accepted: false,
+      invoiceStatus: "sent",
+      invoiceAmount: 500,
+      invoicePayments: [{ amount: 200, refunds: [] }],
+    });
+    const service = new CloseoutService();
+    await expect(service.markCloseoutReady("project-1", "org-1", "user-1", "owner")).rejects.toMatchObject({
+      statusCode: 409,
+      message: expect.stringContaining("unpaid balance of $300.00"),
+    });
+    expect(mockPrisma.projectCloseout.update).not.toHaveBeenCalled();
+    expect(mockActivityTimeline.record).not.toHaveBeenCalled();
+
+    mockPrisma.projectCloseout.update.mockResolvedValue(closeoutRow({ status: "ready", completedAt: now, completedById: "user-1" }));
+    const result = await service.markCloseoutReady("project-1", "org-1", "user-1", "owner", { acknowledgeUnpaidBalance: true });
+    expect(result.closeout.status).toBe("ready");
+    expect(mockActivityTimeline.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        eventType: "project_closeout.ready",
+        metadata: expect.objectContaining({
+          agreementBasis: "completed_job",
+          unpaidBalanceOverride: { amount: 300, invoiceIds: ["invoice-1"], acknowledgedBy: "user-1" },
+        }),
+      }),
+    );
+  });
+
+  it("handoff with an acknowledged unpaid balance advances the project and records the override", async () => {
+    // Two attempts: the unacknowledged one reads ready and 409s, the
+    // acknowledged one reads ready again, then the post-write re-read
+    // sees handed_off.
+    mockPrisma.projectCloseout.findFirst
+      .mockResolvedValueOnce(closeoutRow({ status: "ready" }))
+      .mockResolvedValueOnce(closeoutRow({ status: "ready" }))
+      .mockResolvedValue(closeoutRow({ status: "handed_off", handedOffAt: now, handedOffById: "user-1" }));
+    checklistMocks({
+      signed: false,
+      accepted: true,
+      invoiceStatus: "sent",
+      invoiceAmount: 800,
+      invoicePayments: [],
+    });
+    mockPrisma.projectCloseout.updateMany.mockResolvedValue({ count: 1 });
+
+    const service = new CloseoutService();
+    await expect(service.markCloseoutHandedOff("project-1", "org-1", "user-1", "owner")).rejects.toMatchObject({
+      statusCode: 409,
+      message: expect.stringContaining("unpaid balance of $800.00"),
+    });
+    expect(mockPrisma.project.updateMany).not.toHaveBeenCalled();
+
+    const handedOff = await service.markCloseoutHandedOff("project-1", "org-1", "user-1", "owner", {
+      acknowledgeUnpaidBalance: true,
+    });
+    expect(handedOff.status).toBe("handed_off");
+    expect(mockPrisma.project.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({ data: { status: "completed" } }),
+    );
+    expect(mockActivityTimeline.record).toHaveBeenCalledWith(
+      expect.objectContaining({
+        eventType: "project_closeout.handed_off",
+        metadata: expect.objectContaining({
+          agreementBasis: "accepted_proposal",
+          projectStatusAdvancedTo: "completed",
+          unpaidBalanceOverride: { amount: 800, invoiceIds: ["invoice-1"], acknowledgedBy: "user-1" },
+        }),
+      }),
+    );
   });
 });
 
@@ -666,11 +829,14 @@ describe("CloseoutService document data", () => {
     });
     mockPrisma.projectCloseout.findFirst.mockResolvedValue(closeoutRow());
     mockPrisma.job.findMany.mockResolvedValue([{ id: "job-1", title: "Install", completedAt: now }]);
-    mockPrisma.invoice.findMany.mockResolvedValue([{ id: "invoice-1", invoiceNumber: 1, status: "paid", amount: 100, dueDate: null, paidAt: now }]);
+    mockPrisma.invoice.findMany.mockResolvedValue([
+      { id: "invoice-1", invoiceNumber: 1, status: "paid", amount: 100, dueDate: null, paidAt: now, payments: [{ amount: 100, refunds: [] }] },
+    ]);
     mockPrisma.contract.findMany.mockResolvedValue([{ id: "contract-1", status: "signed", signedAt: now }]);
     mockPrisma.punchItem.findMany.mockResolvedValue([punchRow({ title: "Touch up paint" })]);
     mockPrisma.warrantyRecord.findMany.mockResolvedValue(warranties);
     mockPrisma.proposal.findMany.mockResolvedValue([{ id: "proposal-1", status: "accepted" }]);
+    mockPrisma.estimate.findMany.mockResolvedValue([]);
     mockPrisma.punchItem.count.mockResolvedValue(1);
   }
 

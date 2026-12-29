@@ -211,12 +211,39 @@ export function WarrantyCreateForm({
 // disabled with progress text until the action finishes. The success
 // redirect still happens outside the action's catch, in the action.
 
-export function MarkCloseoutReadyForm({ projectId, disabled }: { projectId: string; disabled: boolean }) {
+// Unpaid balance warns instead of blocking (small-job reality: handoff
+// sometimes precedes final payment), but proceeding takes an explicit
+// acknowledgement the backend records as an override. The checkbox is
+// required whenever the backend reports a balance, so the override is
+// never silent.
+function UnpaidBalanceAcknowledgement({ unpaidBalance }: { unpaidBalance: number }) {
+  if (!(unpaidBalance > 0)) return null;
+  return (
+    <label className="mb-3 flex items-start gap-2 rounded-xl border border-warning/40 bg-warning/10 p-3 text-sm text-foreground">
+      <input type="checkbox" name="acknowledgeUnpaidBalance" required className="mt-0.5" />
+      <span>
+        <span className="font-medium">Unpaid balance: ${unpaidBalance.toFixed(2)} still owed.</span> Closeout can
+        proceed, and this acknowledgement is recorded as the override.
+      </span>
+    </label>
+  );
+}
+
+export function MarkCloseoutReadyForm({
+  projectId,
+  disabled,
+  unpaidBalance = 0,
+}: {
+  projectId: string;
+  disabled: boolean;
+  unpaidBalance?: number;
+}) {
   const [state, formAction, isPending] = useActionState(markCloseoutReadyAction, undefined);
 
   return (
     <form action={formAction}>
       <input type="hidden" name="projectId" value={projectId} />
+      <UnpaidBalanceAcknowledgement unpaidBalance={unpaidBalance} />
       {state?.error && <p className="mb-2 text-sm text-destructive">{state.error}</p>}
       <Button type="submit" disabled={disabled || isPending}>
         {isPending ? "Marking ready…" : "Mark ready"}
@@ -225,12 +252,19 @@ export function MarkCloseoutReadyForm({ projectId, disabled }: { projectId: stri
   );
 }
 
-export function RecordCloseoutHandoffForm({ projectId }: { projectId: string }) {
+export function RecordCloseoutHandoffForm({
+  projectId,
+  unpaidBalance = 0,
+}: {
+  projectId: string;
+  unpaidBalance?: number;
+}) {
   const [state, formAction, isPending] = useActionState(recordCloseoutHandoffAction, undefined);
 
   return (
     <form action={formAction}>
       <input type="hidden" name="projectId" value={projectId} />
+      <UnpaidBalanceAcknowledgement unpaidBalance={unpaidBalance} />
       {state?.error && <p className="mb-2 text-sm text-destructive">{state.error}</p>}
       <Button type="submit" disabled={isPending}>
         {isPending ? "Recording handoff…" : "Record handoff"}

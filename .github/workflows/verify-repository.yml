@@ -23,28 +23,31 @@ jobs:
     outputs:
       app: ${{ steps.scope.outputs.app }}
       web: ${{ steps.scope.outputs.web }}
+      scripts: ${{ steps.scope.outputs.scripts }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+      # Fail-closed classification (scripts/ci-scope.mjs, unit-tested):
+      # unrecognized paths and diff failures run every suite instead of
+      # letting both aggregate checks pass vacuously, which the previous
+      # inline path list allowed for scripts/-only and similar PRs.
       - name: Detect changed surfaces
         id: scope
-        shell: bash
         env:
           EVENT_NAME: ${{ github.event_name }}
           BASE_REF: ${{ github.base_ref }}
         run: |
           set -euo pipefail
-          app=true
-          web=true
           if [ "$EVENT_NAME" = "pull_request" ]; then
-            if git diff --quiet "origin/$BASE_REF...HEAD" -- app/ packages/knowledge-engine/ .github/workflows/verify-repository.yml; then app=false; fi
-            if git diff --quiet "origin/$BASE_REF...HEAD" -- web/ tests/components/ playwright.components.config.ts package.json package-lock.json .github/workflows/verify-repository.yml; then web=false; fi
+            node scripts/ci-scope.mjs "$BASE_REF"
+          else
+            node scripts/ci-scope.mjs
           fi
-          echo "app=$app" >> "$GITHUB_OUTPUT"
-          echo "web=$web" >> "$GITHUB_OUTPUT"
-          echo "app=$app web=$web"
 
   app-typecheck:
     name: App typecheck
@@ -60,7 +63,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "20"
+          node-version: "24"
           cache: npm
           cache-dependency-path: app/package-lock.json
       - run: npm ci
@@ -86,7 +89,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "20"
+          node-version: "24"
           cache: npm
           cache-dependency-path: app/package-lock.json
       - run: npm ci
@@ -106,7 +109,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "20"
+          node-version: "24"
           cache: npm
           cache-dependency-path: app/package-lock.json
       - run: npm ci
@@ -125,7 +128,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "20"
+          node-version: "24"
           cache: npm
           cache-dependency-path: package-lock.json
       - run: npm ci
@@ -142,7 +145,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "20"
+          node-version: "24"
           cache: npm
           cache-dependency-path: app/package-lock.json
       - name: Install app dependencies
@@ -166,7 +169,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "20"
+          node-version: "24"
           cache: npm
           cache-dependency-path: app/package-lock.json
       - run: npm ci
@@ -193,7 +196,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "20"
+          node-version: "24"
           cache: npm
           cache-dependency-path: app/package-lock.json
       - name: Install psql client
@@ -221,16 +224,34 @@ jobs:
           SUPPLIER_IMPORT_DRY_RUN_RESULT: ${{ needs.app-supplier-import-dry-run.result }}
         run: |
           set -euo pipefail
-          if [ "$APP_SCOPE" != "true" ]; then
-            echo "No app or Knowledge Engine changes."
-            exit 0
-          fi
+          case "$APP_SCOPE" in
+            true) ;;
+            false) echo "No app or Knowledge Engine changes."; exit 0 ;;
+            *) echo "::error::Scope detection produced no verdict (app='$APP_SCOPE'); failing closed."; exit 1 ;;
+          esac
           for result in "$TYPECHECK_RESULT" "$UNIT_RESULT" "$ATHENA_RESULT" "$BUILD_RESULT" "$PROVENANCE_AUDIT_RESULT" "$SUPPLIER_IMPORT_DRY_RUN_RESULT"; do
             if [ "$result" != "success" ]; then
               echo "::error::App verification child job result: $result"
               exit 1
             fi
           done
+
+  root-scripts:
+    name: Root script tests
+    needs: changes
+    if: needs.changes.outputs.scripts == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - run: npm ci --ignore-scripts
+      - run: npm run pr:test
 
   web-test:
     name: Web unit tests
@@ -328,10 +349,11 @@ jobs:
           BUILD_RESULT: ${{ needs.web-build.result }}
         run: |
           set -euo pipefail
-          if [ "$WEB_SCOPE" != "true" ]; then
-            echo "No web changes."
-            exit 0
-          fi
+          case "$WEB_SCOPE" in
+            true) ;;
+            false) echo "No web changes."; exit 0 ;;
+            *) echo "::error::Scope detection produced no verdict (web='$WEB_SCOPE'); failing closed."; exit 1 ;;
+          esac
           for result in "$TEST_RESULT" "$LINT_RESULT" "$BUILD_RESULT"; do
             if [ "$result" != "success" ]; then
               echo "::error::Web verification child job result: $result"

@@ -15,7 +15,7 @@ related_code:
 
 ## Purpose
 
-Own the project workspace, project detail route, files, site visits, project tasks, and project-linked job coordination that tie the commercial and field workflows together.
+Own the project workspace, project detail route, files, site visits, project tasks, and project-linked job coordination that tie the commercial and field workflows together. `projects.routes.ts` exports only `projectsRouter`; the legacy unmounted `customersRouter` and its controller were deleted 2026-12-27 — customers are owned by the CRM module.
 
 ## Source code locations
 

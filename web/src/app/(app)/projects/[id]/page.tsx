@@ -5,7 +5,8 @@ import { ProjectSidebar } from "@/components/projects/project-sidebar";
 import { ProjectWorkspace } from "@/components/projects/project-workspace";
 import { ProjectWorkspaceTabs, resolveProjectWorkspaceTab } from "@/components/projects/project-workspace-tabs";
 import { ProjectTakeoffPanel } from "@/components/projects/project-takeoff-panel";
-import { getProjectTaskAssignees, getOrganizationSettings, getProject, getProjectBillingPlans, getProjectCloseout, getJobCostSummary, listJobExpenses, listPunchItems, listWarranties, ApiClientError } from "@/lib/api";
+import { getProjectTaskAssignees, getProject, getProjectBillingPlans, getProjectCloseout, getJobCostSummary, listJobExpenses, listPunchItems, listWarranties, ApiClientError } from "@/lib/api";
+import { getCachedOrganizationSettings } from "@/lib/cached-org-reads";
 import { buildStatusCheckUrl, isValidIdempotencyKey, PROPOSAL_STATUS_CHECK_LIST_ERROR } from "@/lib/proposal-status-check";
 import { buttonVariants } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -89,7 +90,7 @@ export default async function ProjectDetailPage({
   // the project try block — a settings failure is not a list failure and
   // must never render the list-error copy.
   const [settingsOutcome, assignees] = await Promise.all([
-    getOrganizationSettings(token ?? "").then(
+    getCachedOrganizationSettings(token ?? "").then(
       (value) => ({ ok: true as const, value }),
       (error: unknown) => ({ ok: false as const, error }),
     ),

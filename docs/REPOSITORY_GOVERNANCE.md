@@ -1184,3 +1184,25 @@ and Supabase `session_id`-bound proof, org `mfa_policy` default
 `optional`. Enablement still requires staging migration + evidence,
 key placement, Billy-approved production migration, and Billy's own
 enrollment custody step.
+
+<!-- ci-fix-dec27-draft-train -->
+## Pending draft changes affecting this document (2026-12-27)
+
+As of 2026-12-27, the following draft PRs were `status:do-not-merge` — not merged, deployed, or enabled — and would affect the subject of this document if they later pass review/CI and merge. Until then, implementation status on `main` is unchanged; each merging PR must update this document to record its shipped behavior.
+
+| Draft PR | Title |
+| --- | --- |
+| #1625 | feat(a11y): static accessibility guard pinning S095 baseline |
+| #1631 | feat(athena): formula planner routing + consolidated enablement proof dispatch, dark (Lane 6) |
+| #1632 | ci(s096): nightly regression timeouts, retained run-scoped logs, flaky rules |
+| #1652 | feat(knowledge): corpus freshness report + dark dispatch workflow |
+CI runtime note (2026-12-27, draft held): all workflow `node-version` pins
+are Node 24, matching `engines: 24.x` in root/app/web `package.json` and
+`.nvmrc`; `scripts/__tests__/ci-scope.test.mjs` guards the pin so CI cannot
+drift back to Node 20 silently. Verify-repository scope detection is the
+fail-closed `scripts/ci-scope.mjs`: unclassified paths, empty diffs, and
+diff failures run app + web + root script suites, `scripts/`/`forge-*`
+changes run the Root script tests (`pr:test`) job, and the aggregate
+required checks fail when scope detection produces no verdict instead of
+passing vacuously.
+Schema-drift guard (audit finding 17, 2026-12-27): `prisma migrate diff` output must never be applied as a migration without review — 14 migration tables have no Prisma model and partial unique indexes (including the one-active-payment-attempt guarantee) are unrepresentable in the schema, so a generated diff proposes destructive drops. Known drift is frozen in `app/prisma/schema-drift-baseline.json`; `app/scripts/schema-drift-guard.cjs` runs in migration-safety CI (static + real migrated-database diff) and fails on any new drop or stale baseline entry. Modelling a baselined object shrinks the baseline in the same PR; growing it requires a reviewed reason in the PR body.

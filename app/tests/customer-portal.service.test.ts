@@ -308,10 +308,21 @@ describe("CustomerPortalService", () => {
   const closeoutChecklist = {
     completedJobs: { count: 1, ids: ["job-1"] },
     signedContract: { present: true, contractId: "contract-1" },
-    finalInvoice: { present: true, invoiceId: "invoice-1" },
+    agreement: { present: true, basis: "signed_contract", sourceId: "contract-1" },
+    finalInvoice: {
+      present: true,
+      invoiceId: "invoice-1",
+      status: "paid",
+      amount: 100,
+      paidAmount: 100,
+      unpaidBalance: 0,
+      unpaidInvoiceIds: [],
+    },
     acceptedProposal: { status: "present", proposalId: "proposal-1" },
+    acceptedEstimate: { status: "not_applicable", estimateId: null },
     openPunchCount: 1,
     missing: ["open punch items (1)"],
+    warnings: [],
     ready: false,
   };
 

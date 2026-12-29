@@ -1,5 +1,18 @@
 name: Nightly full regression
 
+# S096 scheduled full-regression evidence. Operating rules:
+# - Read-only: contents:read, no production mutation, no deploy. A
+#   failure is a signal for the normal PR queue, never an auto-repair.
+# - Diagnostics: each job tees its test log and uploads it keyed by
+#   run id + attempt, retained 14 days. Run-scoped names mean a stale
+#   artifact can never stand in for this run; the step summary records
+#   the exact head SHA.
+# - Flaky ownership: a nightly failure that passes on rerun is owned
+#   by the lane that last touched the failing suite and gets a tracked
+#   issue with the run link. Rerun-until-green without recording the
+#   flake is not a pass.
+# - Timeouts bound a hung job well below the 360-minute default.
+
 on:
   schedule:
     - cron: "47 7 * * *"
@@ -16,6 +29,7 @@ jobs:
   app-unit:
     name: Nightly app unit tests
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: app
@@ -25,15 +39,31 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "20"
+          node-version: "24"
           cache: npm
           cache-dependency-path: app/package-lock.json
       - run: npm ci
-      - run: npm test
+      - name: Run app unit tests
+        run: |
+          set -o pipefail
+          mkdir -p ../nightly-logs
+          npm test 2>&1 | tee ../nightly-logs/app-unit.log
+      - name: Upload app unit log
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nightly-app-unit-${{ github.run_id }}-${{ github.run_attempt }}
+          path: nightly-logs/app-unit.log
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Record run identity
+        if: always()
+        run: echo "nightly app-unit head ${{ github.sha }} run ${{ github.run_id }} attempt ${{ github.run_attempt }}" >> "$GITHUB_STEP_SUMMARY"
 
   app-integration:
     name: Nightly PostgreSQL integration/RLS
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     defaults:
       run:
         working-directory: app
@@ -44,16 +74,32 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "20"
+          node-version: "24"
           cache: npm
           cache-dependency-path: app/package-lock.json
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends postgresql-client
       - run: npm ci
-      - run: npm run test:integration
+      - name: Run PostgreSQL integration/RLS tests
+        run: |
+          set -o pipefail
+          mkdir -p ../nightly-logs
+          npm run test:integration 2>&1 | tee ../nightly-logs/app-integration.log
+      - name: Upload integration log
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nightly-app-integration-${{ github.run_id }}-${{ github.run_attempt }}
+          path: nightly-logs/app-integration.log
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Record run identity
+        if: always()
+        run: echo "nightly app-integration head ${{ github.sha }} run ${{ github.run_id }} attempt ${{ github.run_attempt }}" >> "$GITHUB_STEP_SUMMARY"
 
   web:
     name: Nightly web unit tests
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: web
@@ -67,4 +113,19 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
       - run: npm ci
-      - run: npm test
+      - name: Run web unit tests
+        run: |
+          set -o pipefail
+          mkdir -p ../nightly-logs
+          npm test 2>&1 | tee ../nightly-logs/web.log
+      - name: Upload web log
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nightly-web-${{ github.run_id }}-${{ github.run_attempt }}
+          path: nightly-logs/web.log
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Record run identity
+        if: always()
+        run: echo "nightly web head ${{ github.sha }} run ${{ github.run_id }} attempt ${{ github.run_attempt }}" >> "$GITHUB_STEP_SUMMARY"

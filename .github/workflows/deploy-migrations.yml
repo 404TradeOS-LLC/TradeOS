@@ -57,7 +57,7 @@ jobs:
 
       - uses: actions/setup-node@v7.2.0
         with:
-          node-version: "20"
+          node-version: "24"
 
       - name: Verify production migration target
         working-directory: .

@@ -2,6 +2,7 @@ import { Request, Response } from "express";
 import { z } from "zod";
 import { ContractsService } from "../../modules/contracts/service";
 import { sanitizeDownloadFilename } from "../../modules/documents/format";
+import { isValidSignatureDataUrl } from "../../modules/proposals/signatureValidation";
 import { requireAuthContext, requireOrgId } from "../requestContext";
 
 const service = new ContractsService();
@@ -11,12 +12,24 @@ export const contractCreateSchema = z.object({
   termsText: z.string().optional(),
 }).strict();
 
+// Staff sign is governed in-person signing: typed name, drawn
+// signature, and an explicit customer-present attestation. No staff
+// IP/user-agent is accepted or recorded as the signer's. Strict per
+// the #1709 money-router schemas.
 export const contractSignSchema = z.object({
-  signerName: z.string().min(1),
+  signerName: z.string().trim().min(1).max(200),
   signerEmail: z.string().email().optional(),
-  signatureDataUrl: z.string().optional(),
-  signatureIpReported: z.string().trim().max(120).optional(),
-  signatureUserAgentReported: z.string().trim().max(512).optional(),
+  signatureDataUrl: z
+    .string()
+    .max(2_000_000)
+    .refine(isValidSignatureDataUrl, { message: "A drawn signature is required" }),
+  customerPresentAttested: z.literal(true, {
+    message: "Attest that the customer is present and signing in person",
+  }),
+}).strict();
+
+const voidSchema = z.object({
+  reason: z.string().trim().min(3).max(500),
 }).strict();
 
 export const contractsController = {
@@ -47,16 +60,12 @@ export const contractsController = {
         orgId: requireOrgId(req),
         actorUserId: auth.userId,
         actorRole: auth.role,
-        // These values are explicitly client-reported because the web tier may
-        // proxy the request and forwarding headers are not independently
-        // attestable by this service.
-        signatureIpReported: body.signatureIpReported ?? req.ip,
-        signatureUserAgentReported: body.signatureUserAgentReported ?? req.get("user-agent") ?? undefined,
       })
     );
   },
   async void(req: Request, res: Response) {
+    const { reason } = voidSchema.parse(req.body);
     const auth = requireAuthContext(req);
-    res.json(await service.void(req.params.id, requireOrgId(req), auth.userId, auth.role));
+    res.json(await service.void(req.params.id, requireOrgId(req), auth.userId, auth.role, reason));
   },
 };
