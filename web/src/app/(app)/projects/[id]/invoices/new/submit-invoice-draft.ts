@@ -1,4 +1,4 @@
-type Result = { invoiceId: string } | { error: string; unconfirmed?: boolean };
+type Result = { invoiceId: string } | { error: string; unconfirmed?: boolean; billingCapExceeded?: boolean };
 export interface InvoiceAttempt { data: FormData; unconfirmed: boolean }
 
 /** Retain one mounted form's exact submission, including its request key. */

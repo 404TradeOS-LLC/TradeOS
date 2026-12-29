@@ -73,6 +73,13 @@ const lineItemsSchema = z.array(invoiceLineItemSchema).superRefine((lines, ctx) 
   }
 });
 
+// Cumulative billing-cap override: only the reason crosses the wire. Who
+// is the authenticated actor and the overage is server-derived, so a
+// caller cannot authorize a smaller overage than the one recorded.
+const billingCapOverrideSchema = z.object({
+  reason: z.string().trim().min(8).max(500),
+}).strict();
+
 export const invoiceCreateSchema = z.object({
   projectId: z.guid(),
   estimateId: z.guid().optional(),
@@ -82,12 +89,14 @@ export const invoiceCreateSchema = z.object({
   dueDate: z.string().optional(),
   notes: z.string().max(2000).optional(),
   lineItems: lineItemsSchema.optional(),
+  billingCapOverride: billingCapOverrideSchema.optional(),
 }).strict();
 
 export const invoiceUpdateSchema = z.object({
   lineItems: lineItemsSchema.pipe(z.array(invoiceLineItemSchema).min(1)).optional(),
   dueDate: z.string().nullable().optional(),
   notes: z.string().max(2000).nullable().optional(),
+  billingCapOverride: billingCapOverrideSchema.optional(),
 }).strict();
 
 export const invoicesController = {

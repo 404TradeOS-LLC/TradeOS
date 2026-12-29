@@ -1808,6 +1808,17 @@ export interface Invoice {
   // Customer-facing note printed on the PDF. Optional so fixtures and
   // older payloads keep compiling.
   notes?: string | null;
+  // Cumulative billing-cap override record (audit finding 10); null when
+  // billed within estimate/contract + approved change orders.
+  billingCapOverride?: {
+    reason: string;
+    actorUserId: string | null;
+    basisKind: string;
+    capCents: number;
+    priorBilledCents: number;
+    overageCents: number;
+    recordedAt: string;
+  } | null;
   sentAt: string | null;
   viewedAt: string | null;
   paidAt: string | null;
