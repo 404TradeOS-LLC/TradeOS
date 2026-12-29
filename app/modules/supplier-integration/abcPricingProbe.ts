@@ -2,6 +2,7 @@ import { prisma } from "../../db/client";
 import { ApiError } from "../../backend/middleware/errorHandler";
 import { validateAbcMaterialCandidate } from "./abcMaterialActivation";
 import { priceOneAbcSandboxSku } from "./feed";
+import { AbcProductionNotApprovedError, resolveAbcEnvironment } from "./abcEnvironment";
 
 /**
  * ABC line status messages are untrusted. Disclose only a short plain-language
@@ -42,6 +43,14 @@ export async function probeAbcSandboxPricing(
   materialCreated: false;
   priceApplied: false;
 }> {
+  // Fail closed before any database or provider work when production is
+  // requested before ABC approval (#719).
+  try {
+    resolveAbcEnvironment();
+  } catch (error) {
+    if (error instanceof AbcProductionNotApprovedError) throw new ApiError(503, error.message);
+    throw error;
+  }
   // Defense-in-depth: the pilot must not become an arbitrary catalog-pricing API.
   if (productKey !== "ABC-654210") throw new ApiError(400, "This pilot only tests ABC-654210");
   const supplierId = process.env.ABC_SUPPLY_SANDBOX_SUPPLIER_ID?.trim();

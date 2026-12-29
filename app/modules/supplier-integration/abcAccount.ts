@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { AbcSupplyAuth } from "./abcSupply";
 import { AbcAccountAuthorizationError } from "./abcAccountAuthorizationError";
+import { ABC_SANDBOX_API_BASE, resolveAbcEnvironment } from "./abcEnvironment";
 
 /**
  * Thin client over the ABC Supply sandbox Account API (Search Accounts).
@@ -15,9 +16,9 @@ import { AbcAccountAuthorizationError } from "./abcAccountAuthorizationError";
  * array — those are retired accounts from a former ERP system.
  */
 
-// Sandbox Account API base. Hardcoded (never env/DB/request-derived) so
-// this module cannot become an SSRF primitive. Mirrors abcSupply.ts.
-const SANDBOX_API_BASE = "https://partners-sb.abcsupply.com";
+// Sandbox Account API base from abcEnvironment.ts (never
+// env/DB/request-derived), beside the production gate (#719).
+const SANDBOX_API_BASE = ABC_SANDBOX_API_BASE;
 const SEARCH_ACCOUNTS_PATH = "/api/account/v1/search/accounts";
 const PAGE_SIZE = 50;
 // Bounded calls and memory. Fail closed instead of silently hiding additional
@@ -85,6 +86,7 @@ export class AbcSupplyAccountClient {
    * an incomplete set of customer accounts.
    */
   async searchShipToAccounts(signal?: AbortSignal): Promise<AbcShipToAccount[]> {
+    resolveAbcEnvironment();
     const token = await this.auth.getAccountToken(signal);
     const allShipTos: z.infer<typeof shipToSchema>[] = [];
     let expectedTotalPages: number | null = null;

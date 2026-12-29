@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { loadAbcSupplyAuthConfig, SANDBOX_TOKEN_URL } from "./abcSupply";
+import { ABC_SANDBOX_API_BASE, resolveAbcEnvironment } from "./abcEnvironment";
 
 /**
  * Provider-backed ABC catalog reads for Third-Party Aggregator apps.
@@ -13,10 +14,11 @@ import { loadAbcSupplyAuthConfig, SANDBOX_TOKEN_URL } from "./abcSupply";
  * Contract: https://apidocs.abcsupply.com/get-all-items/
  *           https://apidocs.abcsupply.com/search-items/
  */
-const ITEMS_URL = "https://partners-sb.abcsupply.com/api/product/v1/items";
-const AVAILABILITY_ITEMS_URL = "https://partners-sb.abcsupply.com/api/product/v1/availability/items";
-const SEARCH_URL = "https://partners-sb.abcsupply.com/api/product/v1/search/items";
-const HIERARCHY_URL = "https://partners-sb.abcsupply.com/api/product/v1/hierarchy";
+// Sandbox hosts from abcEnvironment.ts, beside the production gate (#719).
+const ITEMS_URL = `${ABC_SANDBOX_API_BASE}/api/product/v1/items`;
+const AVAILABILITY_ITEMS_URL = `${ABC_SANDBOX_API_BASE}/api/product/v1/availability/items`;
+const SEARCH_URL = `${ABC_SANDBOX_API_BASE}/api/product/v1/search/items`;
+const HIERARCHY_URL = `${ABC_SANDBOX_API_BASE}/api/product/v1/hierarchy`;
 const REQUEST_TIMEOUT_MS = 12_000;
 const TOKEN_EXPIRY_MARGIN_MS = 60_000;
 const MAX_ATTEMPTS = 3;
@@ -362,6 +364,9 @@ export class AbcCatalogClient {
   }
 
   private async callWithRetry(url: string, init: RequestInit): Promise<Response> {
+    // Every catalog read and the server-token mint funnel through here, so
+    // this gate covers cached tokens and long imports alike (#719).
+    resolveAbcEnvironment();
     for (let attempt = 0; attempt < this.maxAttempts; attempt++) {
       const until = this.nextRequestAt - this.now();
       if (until > 0) await this.sleep(until);
