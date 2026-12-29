@@ -584,3 +584,5 @@ As of 2026-12-27, the following draft PRs were `status:do-not-merge` — not mer
 | --- | --- |
 | #1638 | feat(518): catalog price-freshness surfacing + estimate-line recipe snapshots |
 | #1640 | fix(518): CSI 04 Masonry division + render reviewedOn/regionalBasis provenance |
+
+Note (2026-12-28, Train C-M2 #1638): catalog price-freshness surfacing (D1/D2 labels) and estimate-line recipe snapshots (`recipe_snapshot_json`, additive nullable, no backfill) land via integration batch. Freshness is surfacing only — no invented prices, stale stays labelled; manifest regenerated to 122 with the batch's other additive migrations.
