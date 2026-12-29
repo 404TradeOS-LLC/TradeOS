@@ -22,6 +22,10 @@ import {
   getProposalDisplayStatus,
 } from "@/lib/document-workflow";
 import { cn } from "@/lib/utils";
+import {
+  closeoutArtifactStateLabel,
+  closeoutStatusLabel,
+} from "@/lib/closeout-status-labels";
 
 function customerGreeting(name: string | null | undefined) {
   const first = name?.trim().split(/\s+/)[0];
@@ -32,17 +36,6 @@ function contractNeedsSignature(status: string) {
   return status !== "signed" && status !== "voided";
 }
 
-const PORTAL_CLOSEOUT_STATUS_LABELS: Record<string, string> = {
-  draft: "Draft",
-  ready: "Ready",
-  handed_off: "Handed off",
-};
-
-const PORTAL_ARTIFACT_STATE_LABELS: Record<string, string> = {
-  present: "Present",
-  missing: "Missing",
-  not_applicable: "Not applicable",
-};
 
 function DocumentRow({
   icon,
@@ -289,7 +282,7 @@ export default async function CustomerPortalProjectPage({ params }: { params: Pr
             <div className="mt-4 grid gap-4">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-sm font-medium text-foreground">Closeout status</span>
-                <StatusBadge status={PORTAL_CLOSEOUT_STATUS_LABELS[project.closeout.status] ?? project.closeout.status} />
+                <StatusBadge status={closeoutStatusLabel(project.closeout.status)} />
               </div>
 
               <div>
@@ -298,7 +291,7 @@ export default async function CustomerPortalProjectPage({ params }: { params: Pr
                   {buildCloseoutChecklistArtifacts(project.closeout.checklist).map((artifact) => (
                     <div key={artifact.key} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/60 bg-muted/20 p-3">
                       <span className="text-sm font-medium text-foreground">{artifact.label}</span>
-                      <StatusBadge status={PORTAL_ARTIFACT_STATE_LABELS[artifact.state] ?? artifact.state} />
+                      <StatusBadge status={closeoutArtifactStateLabel(artifact.state)} />
                     </div>
                   ))}
                 </div>

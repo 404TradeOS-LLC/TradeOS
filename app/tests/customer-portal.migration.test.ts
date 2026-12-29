@@ -41,7 +41,7 @@ describe("customer portal identity migration", () => {
 
   it("rate-limits both staff token-management routes", () => {
     const routes = fs.readFileSync(path.resolve(__dirname, "../backend/routes/customerPortal.routes.ts"), "utf8");
-    expect(routes).toMatch(/post\("\/access-tokens", customerPortalRateLimit, requireAuth/);
-    expect(routes).toMatch(/post\("\/access-tokens\/:id\/revoke", customerPortalRateLimit, requireAuth/);
+    expect(routes).toMatch(/post\("\/access-tokens", customerPortalIpRateLimit, customerPortalRateLimit, requireAuth/);
+    expect(routes).toMatch(/post\("\/access-tokens\/:id\/revoke", customerPortalIpRateLimit, customerPortalRateLimit, requireAuth/);
   });
 });

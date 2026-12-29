@@ -8,11 +8,8 @@ import { StatusBadge } from "@/components/shared/status-badge";
 import { LifecycleLine } from "@/components/motion/lifecycle-line";
 import { JOB_LIFECYCLE_STAGES, jobLifecycle } from "@/lib/motion/adapters";
 import {
-  getAthenaCapabilities,
   getFieldJob,
-  getDispatchSummary,
   getJobCostSummary,
-  getOrganizationSettings,
   listFieldJobs,
   listJobExpenses,
   ApiClientError,
@@ -20,6 +17,7 @@ import {
   type JobCostSummary,
   type JobExpense,
 } from "@/lib/api";
+import { getCachedAthenaCapabilities, getCachedDispatchSummary, getCachedOrganizationSettings } from "@/lib/cached-org-reads";
 import { formatScheduleInZone } from "@/lib/document-workflow";
 import {
   firstSearchParam,
@@ -74,7 +72,7 @@ export default async function FieldPage({
   if (!token) return <EmptyState title="Sign in to view your field day" description="Your assigned jobs appear here after authentication." />;
 
   const query = await searchParams;
-  const settings = await getOrganizationSettings(token);
+  const settings = await getCachedOrganizationSettings(token);
   // Field gate (founder decision 2026-11-03): technician, owner, admin, and
   // dispatcher pass; manager and any other role stay denied. Keep this list
   // aligned with getProjectFieldJobHref in web/src/lib/field-workspace.ts.
@@ -86,13 +84,13 @@ export default async function FieldPage({
   // Athena workspace when the kernel is disabled. A failed check hides the
   // link (fail closed, like the shell's server resolution); the route itself
   // still renders on a failed check and surfaces the backend error.
-  const athenaCapabilities = await getAthenaCapabilities(token).catch(() => null);
+  const athenaCapabilities = await getCachedAthenaCapabilities(token).catch(() => null);
   const athenaEnabled = athenaCapabilities?.kernelEnabled === true;
 
   let jobs: Awaited<ReturnType<typeof listFieldJobs>> = [];
   let loadError: string | null = null;
   try {
-    const summary = await getDispatchSummary(token);
+    const summary = await getCachedDispatchSummary(token);
     jobs = prioritizeFieldJobs(await listFieldJobs(token, summary.todayRangeUtc));
   } catch (error) {
     loadError = errorMessage(error);

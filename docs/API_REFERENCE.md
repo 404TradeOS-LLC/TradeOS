@@ -397,7 +397,7 @@ Locally issued HS256 access tokens carry a finite expiration (one hour by defaul
 
 `POST /api/v1/auth/logout` requires the normal bearer and active-membership checks, then revokes the caller's active local refresh sessions. Refresh rotation is conditional and single-use under concurrent requests; password-reset confirmation also revokes the user's active local refresh sessions. Supabase JWTs must carry finite `exp` and `iat` claims.
 
-Workspace switching: `GET /api/v1/auth/memberships` lists the caller's own active memberships (org id, organization name, role, created at), earliest first, under the normal bearer and active-membership checks — no role permission, because the result is scoped to the authenticated user by construction, and a dedicated per-user rate limit (600 requests per 15 minutes, keyed on a SHA-256 hash of the Authorization header value, running before requireAuth so the JWT verification itself is rate-limited), because the app shell calls it on every page load: a shared-IP limit would 429 normal navigation, and the layout fetches server-side from shared Vercel egress IPs. `POST /api/v1/auth/select-organization` activates one of those workspaces: the body is a Zod `.strict()` `{ orgId }` (UUID), the service re-verifies an active membership in the requested org (403 otherwise, including for inactive users), and the issued session carries the selected org with its refresh token bound to the selected membership, so refresh preserves the switch. Selection is rate-limited with the shared auth limit. The frontend switcher (`web/src/components/shared/workspace-switcher.tsx`) is shown only when the user belongs to more than one workspace; the (app) layout resolves the list server-side and the switch action replaces the local session cookies before the page refreshes into the selected workspace. Both routes run without the request `databaseSession` middleware: the service methods open their own transaction on the dedicated auth pool (`getAuthClient()` in `app/db/client.ts`, issue #1358 — the pooler's single request-pool connection would deadlock on a nested acquisition, and sharing it starved membership listing with 'Unable to start a transaction in the given time' 500s), and set their own login-lookup / user / org flags inside those transactions, like login, refresh, and bootstrap.
+Workspace switching: `GET /api/v1/auth/memberships` lists the caller's own active memberships (org id, organization name, role, created at), earliest first, under the normal bearer and active-membership checks — no role permission, because the result is scoped to the authenticated user by construction, and a dedicated per-user rate limit (600 requests per 15 minutes, keyed on a SHA-256 hash of the Authorization header value, running before requireAuth so the JWT verification itself is rate-limited), because the app shell calls it on every page load: a shared-IP limit would 429 normal navigation, and the layout fetches server-side from shared Vercel egress IPs. `POST /api/v1/auth/select-organization` activates one of those workspaces: the body is a Zod `.strict()` `{ orgId }` (UUID), the service re-verifies an active membership in the requested org (403 otherwise, including for inactive users), and the issued session carries the selected org with its refresh token bound to the selected membership, so refresh preserves the switch. Selection is rate-limited with the shared auth limit (per-credential budget plus a coarse per-IP ceiling; see below). The frontend switcher (`web/src/components/shared/workspace-switcher.tsx`) is shown only when the user belongs to more than one workspace; the (app) layout resolves the list server-side and the switch action replaces the local session cookies before the page refreshes into the selected workspace. Both routes run without the request `databaseSession` middleware: the service methods open their own transaction on the dedicated auth pool (`getAuthClient()` in `app/db/client.ts`, issue #1358 — the pooler's single request-pool connection would deadlock on a nested acquisition, and sharing it starved membership listing with 'Unable to start a transaction in the given time' 500s), and set their own login-lookup / user / org flags inside those transactions, like login, refresh, and bootstrap.
 
 Public routes are limited to:
 
@@ -421,8 +421,8 @@ requires `documents.manage`, and revokes the access value plus every session
 redeemed from it.
 
 `POST /api/v1/customer-portal/redeem` accepts `{ token }` without a staff
-session. Redemption is rate-limited, organization/customer-bound, atomic, and
-single-use. It returns an opaque short-lived `sessionToken`; the web route
+session. Redemption is rate-limited (per presented token, plus a coarse per-IP ceiling that bounds token guessing — `CUSTOMER_PORTAL_RATE_LIMIT_MAX`/`CUSTOMER_PORTAL_RATE_LIMIT_IP_MAX`), organization/customer-bound, atomic, and
+single-use. Auth/TOTP routes carry the same two layers (`AUTH_RATE_LIMIT_MAX` per account/token/credential, `AUTH_RATE_LIMIT_IP_MAX` per IP), so shared-egress users do not share one bucket while `TRUST_PROXY` remains unset; `TRUST_PROXY="1"` on Vercel makes the IP ceilings per real client IP, and `"true"` is rejected fail-closed. It returns an opaque short-lived `sessionToken`; the web route
 stores that value in an HttpOnly cookie and does not expose it to browser
 JavaScript. The emailed web GET is non-consuming and redirects through a
 token-free confirmation screen; only its exact-origin POST submits the token
@@ -898,6 +898,13 @@ optional lead, assignable to a job as one unit. Design:
   kept). Records `site_visit.crew_removed`.
 
 ### CRM Customer search and service addresses
+
+The CRM router in `app/backend/routes/crm.routes.ts` is the only mounted
+customer surface; the legacy unmounted `customersRouter` formerly kept in
+`projects.routes.ts` was deleted (2026-12-27 route cleanup), as was the
+unmounted CRM `jobsRouter` notes pair — mounted job notes are
+`GET|POST /api/v1/jobs/:jobId/notes` from `jobs.routes.ts`. No mounted
+contract changed.
 
 `GET /api/v1/customers` requires `crm.read`. It accepts optional `query` and `limit` parameters; an explicit query is trimmed and validated and `limit` is restricted to 1–250 before the organization-scoped CRM service read. The service searches name, email, and phone substrings inside the authenticated organization and excludes soft-deleted Customers. This bounded search is used only as advisory duplicate evidence by the create-Customer workflow; a full 250-row result is treated as incomplete rather than evidence that no exact match exists.
 

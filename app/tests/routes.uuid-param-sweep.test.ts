@@ -59,7 +59,7 @@ jest.mock("../backend/middleware/customerPortal", () => ({
   requireCustomerPortalSession: passThrough,
   customerPortalDatabaseSession: passThrough,
 }));
-jest.mock("../backend/middleware/customerPortalRateLimit", () => ({ customerPortalRateLimit: passThrough }));
+jest.mock("../backend/middleware/customerPortalRateLimit", () => ({ customerPortalRateLimit: passThrough, customerPortalIpRateLimit: passThrough }));
 jest.mock("../backend/middleware/databaseSession", () => ({ databaseSession: passThrough }));
 jest.mock("../backend/middleware/projectCustomerScope", () => ({
   requireProjectCustomerScope: async (_req: Request, _res: Response, next: NextFunction) => next(),
@@ -82,7 +82,6 @@ import { costbookRouter, costbookStoredCatalogRouter } from "../backend/routes/c
 import {
   customersRouter as crmCustomersRouter,
   invoicePaymentsRouter,
-  jobsRouter as crmJobsRouter,
 } from "../backend/routes/crm.routes";
 import { customerPortalRouter } from "../backend/routes/customerPortal.routes";
 import { equipmentDatabaseRouter } from "../backend/routes/equipmentDatabase.routes";
@@ -93,7 +92,7 @@ import { knowledgeRuntimeRouter } from "../backend/routes/knowledgeRuntime.route
 import { laborDatabaseRouter } from "../backend/routes/laborDatabase.routes";
 import { materialDatabaseRouter } from "../backend/routes/materialDatabase.routes";
 import { projectCustomerScopeRouter } from "../backend/routes/projectCustomerScope.routes";
-import { customersRouter as legacyCustomersRouter, projectsRouter } from "../backend/routes/projects.routes";
+import { projectsRouter } from "../backend/routes/projects.routes";
 import { proposalGeneratorRouter } from "../backend/routes/proposalGenerator.routes";
 import { settingsRouter } from "../backend/routes/settings.routes";
 import { supplierDatabaseRouter } from "../backend/routes/supplierDatabase.routes";
@@ -115,7 +114,6 @@ function createApp() {
   app.use("/t/costbook", costbookRouter);
   app.use("/t/costbook-stored", costbookStoredCatalogRouter);
   app.use("/t/customers", crmCustomersRouter);
-  app.use("/t/crm-jobs", crmJobsRouter);
   app.use("/t/invoice-payments", invoicePaymentsRouter);
   app.use("/t/portal", customerPortalRouter);
   app.use("/t/equipment", equipmentDatabaseRouter);
@@ -126,7 +124,6 @@ function createApp() {
   app.use("/t/labor", laborDatabaseRouter);
   app.use("/t/materials", materialDatabaseRouter);
   app.use("/t/project-scope", projectCustomerScopeRouter);
-  app.use("/t/legacy-customers", legacyCustomersRouter);
   app.use("/t/projects", projectsRouter);
   app.use("/t/proposal-generator", proposalGeneratorRouter);
   app.use("/t/settings", settingsRouter);
@@ -167,7 +164,6 @@ describe("UUID path-param sweep (follow-up from #1427)", () => {
     ["GET", "/t/customers/undefined"],
     ["PATCH", `/t/customers/${V}/service-addresses/undefined`],
     ["PATCH", `/t/customers/${V}/equipment/undefined`],
-    ["GET", "/t/crm-jobs/undefined/notes"],
     ["GET", "/t/invoice-payments/undefined/payments"],
     ["GET", "/t/portal/projects/undefined"],
     ["POST", "/t/portal/access-tokens/undefined/revoke"],
@@ -181,7 +177,6 @@ describe("UUID path-param sweep (follow-up from #1427)", () => {
     ["GET", "/t/labor/undefined"],
     ["GET", "/t/materials/undefined"],
     ["PATCH", "/t/project-scope/undefined"],
-    ["GET", "/t/legacy-customers/undefined"],
     ["GET", "/t/projects/undefined"],
     ["PATCH", `/t/projects/${V}/site-visits/undefined`],
     ["DELETE", `/t/projects/${V}/files/undefined`],

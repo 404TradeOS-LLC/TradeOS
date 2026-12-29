@@ -40,6 +40,7 @@ import {
 } from "./settings-schema";
 import { AthenaOrganizationPolicy } from "./athena-organization-policy";
 import { PricingPolicyPanel } from "./pricing-policy-panel";
+import { KnowledgeEnginePanel } from "./knowledge-engine-panel";
 import { AddMemberForm } from "./add-member-form";
 import { SendInviteForm } from "./send-invite-form";
 
@@ -1006,6 +1007,13 @@ export function SettingsConsole({ supplierWorkflowIdentity, authSubject, athenaD
               mounted for every role and never shown to non-managers. */}
           {selectedSection.id === "costbook" ? <PricingPolicyPanel /> : null}
 
+          {/* Read-only live counts from the shared document index;
+              the endpoint is costbook.read-gated and the panel shows
+              unavailable (never zeros) when the read fails. */}
+          {selectedSection.id === "knowledge-engine" ? (
+            <KnowledgeEnginePanel onNavigate={confirmSettingsNavigation} />
+          ) : null}
+
           {selectedSection.id === "costbook" && supplierWorkflowIdentity && ["owner", "admin"].includes(initialWorkspaceData.currentRole) ? (
             <Card className="rounded-[24px] border-border/70">
               <CardHeader>
@@ -1437,7 +1445,7 @@ function FieldRenderer<K extends keyof TradeOsSettingsDraft>({
     return (
       <div id={fieldId} className="rounded-2xl border border-border/70 bg-muted/20 p-4">
         <div className="flex items-start gap-3">
-          <Checkbox checked={Boolean(value)} onCheckedChange={(checked) => onChange(field.key as K, Boolean(checked) as TradeOsSettingsDraft[K])} />
+          <Checkbox checked={Boolean(value)} disabled={field.disabled} onCheckedChange={(checked) => { if (!field.disabled) onChange(field.key as K, Boolean(checked) as TradeOsSettingsDraft[K]); }} />
           <div className="space-y-1">
             <Label htmlFor={fieldId}>{field.label}</Label>
             <p className="text-sm text-muted-foreground">{!isPersisted ? "Product default; not yet saved for this organization. " : ""}{field.description}</p>

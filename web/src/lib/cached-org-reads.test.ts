@@ -57,3 +57,36 @@ test("layout and Today share the cached getters instead of calling the raw gette
   assert.doesNotMatch(today, /getDispatchSummary\(token\)/);
   assert.doesNotMatch(today, /getAthenaCapabilities\(token\)/);
 });
+
+test("app pages share the shell's cached org reads instead of re-fetching", async () => {
+  // The (app) layout already resolves settings + Athena capabilities for
+  // every navigation, and Today resolves the dispatch summary. A page
+  // calling the raw getter pays a second backend round-trip in the same
+  // request (Fluid CPU). Server actions and API routes are excluded on
+  // purpose: they run outside the layout render and need a fresh read.
+  const pages = [
+    "../app/(app)/beta-readiness/page.tsx",
+    "../app/(app)/customers/[id]/page.tsx",
+    "../app/(app)/dashboard/overdue-tasks/page.tsx",
+    "../app/(app)/dispatch/page.tsx",
+    "../app/(app)/field/page.tsx",
+    "../app/(app)/projects/[id]/intake/page.tsx",
+    "../app/(app)/projects/[id]/invoices/[invoiceId]/edit/page.tsx",
+    "../app/(app)/projects/[id]/invoices/[invoiceId]/page.tsx",
+    "../app/(app)/projects/[id]/jobs/[jobId]/athena/page.tsx",
+    "../app/(app)/projects/[id]/jobs/[jobId]/page.tsx",
+    "../app/(app)/projects/[id]/jobs/new/page.tsx",
+    "../app/(app)/projects/[id]/page.tsx",
+    "../app/(app)/projects/[id]/proposals/[proposalId]/preview/page.tsx",
+    "../app/(app)/settings/billing/page.tsx",
+    "../app/(app)/settings/page.tsx",
+    "../components/dashboard/owner-briefing-panel.tsx",
+  ];
+  for (const page of pages) {
+    const source = await readSource(page);
+    assert.doesNotMatch(source, /\bgetOrganizationSettings\(/, page);
+    assert.doesNotMatch(source, /\bgetDispatchSummary\(/, page);
+    assert.doesNotMatch(source, /\bgetAthenaCapabilities\(/, page);
+    assert.match(source, /from "@\/lib\/cached-org-reads"/, page);
+  }
+});

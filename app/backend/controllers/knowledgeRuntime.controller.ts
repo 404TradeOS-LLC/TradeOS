@@ -6,6 +6,7 @@ import {
   searchDocuments,
   type DocumentAuthorityKind,
 } from "../../modules/knowledge-runtime/documentSearch";
+import { getKnowledgeDocumentStats } from "../../modules/knowledge-runtime/documentStats";
 import { requirePermissions } from "../requestContext";
 
 const service = new KnowledgeRuntimeService();
@@ -95,6 +96,18 @@ export const knowledgeRuntimeController = {
    * request-scoped session applies the runtime RLS policy, and the
    * service re-checks admission in-process.
    */
+  /**
+   * GET /api/v1/knowledge/documents/stats — read-only live counts
+   * for the Settings Knowledge Engine panel. Same `costbook.read`
+   * guard as document search; aggregate-only (no passage content),
+   * and withdrawn/unapproved rows stay invisible under RLS, so the
+   * payload states that scope instead of reporting a false zero.
+   */
+  async documentStats(req: Request, res: Response) {
+    requirePermissions(req, ["costbook.read"]);
+    res.json(await getKnowledgeDocumentStats());
+  },
+
   async searchDocuments(req: Request, res: Response) {
     requirePermissions(req, ["costbook.read"]);
     const parsed = documentSearchSchema.parse(req.query);

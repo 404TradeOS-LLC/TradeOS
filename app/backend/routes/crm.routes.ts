@@ -1,7 +1,7 @@
 import { NextFunction, Request, Response, Router } from "express";
 import { z } from "zod";
 import { asyncHandler } from "../middleware/asyncHandler";
-import { companyController, crmCustomersController, crmImportController, crmNotesController, jobsController, paymentsController } from "../controllers/crm.controller";
+import { companyController, crmCustomersController, crmImportController, crmNotesController, paymentsController } from "../controllers/crm.controller";
 
 // Same UUID path-param gate as jobs/expenses/crew-groups/invoices/proposals
 // routes (#1427): a malformed ID (e.g. /undefined) is a client error —
@@ -44,11 +44,6 @@ customerImportRouter.post("/", asyncHandler(crmImportController.importCustomers)
 export const companyRouter = Router();
 companyRouter.get("/", asyncHandler(companyController.get));
 companyRouter.patch("/", asyncHandler(companyController.update));
-
-export const jobsRouter = Router();
-jobsRouter.param("id", uuidPathParam);
-jobsRouter.get("/:id/notes", asyncHandler(jobsController.listNotes));
-jobsRouter.post("/:id/notes", asyncHandler(jobsController.addNote));
 
 export const invoicePaymentsRouter = Router();
 invoicePaymentsRouter.param("id", uuidPathParam);

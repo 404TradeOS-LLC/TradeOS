@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
-import { getAthenaCapabilities, getFieldJob, getOrganizationSettings } from "@/lib/api";
+import { getFieldJob } from "@/lib/api";
+import { getCachedAthenaCapabilities, getCachedOrganizationSettings } from "@/lib/cached-org-reads";
 import { getSessionToken } from "@/lib/session";
 import { formatApprovedMoney, readApprovedJobBaseline } from "@/lib/job-approved-baseline";
 import { PageHeader } from "@/components/shared/page-header";
@@ -17,7 +18,7 @@ export default async function JobApprovalHandoffPage({
   const token = await getSessionToken();
   if (!token) redirect("/login");
 
-  const settings = await getOrganizationSettings(token);
+  const settings = await getCachedOrganizationSettings(token);
   if (!MANAGER_ROLES.has(settings.currentRole)) redirect(`/projects/${projectId}`);
 
   // The job endpoint uses scoped Job access and forced RLS; never fetch the
@@ -30,7 +31,7 @@ export default async function JobApprovalHandoffPage({
   // Athena workspace when the kernel is disabled. A failed check hides the
   // link (fail closed, like the shell's server resolution); the route itself
   // still renders on a failed check and surfaces the backend error.
-  const athenaCapabilities = await getAthenaCapabilities(token).catch(() => null);
+  const athenaCapabilities = await getCachedAthenaCapabilities(token).catch(() => null);
   const athenaEnabled = athenaCapabilities?.kernelEnabled === true;
 
   return (

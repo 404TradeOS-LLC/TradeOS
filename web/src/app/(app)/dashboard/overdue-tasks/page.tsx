@@ -7,7 +7,8 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { PageHeader } from "@/components/shared/page-header";
 import { StatusBadge } from "@/components/shared/status-badge";
 import { formatTaskDueLabel, getTaskDueBucket } from "@/components/dashboard/dashboard-task-dates";
-import { getOrganizationSettings, listOrganizationProjectTasks } from "@/lib/api";
+import { listOrganizationProjectTasks } from "@/lib/api";
+import { getCachedOrganizationSettings } from "@/lib/cached-org-reads";
 import { getSessionToken } from "@/lib/session";
 import { mergeTradeOsSettingsDraft } from "@/lib/settings";
 
@@ -38,7 +39,7 @@ export default async function OverdueTasksPage() {
           loadError = error instanceof Error ? error.message : "Task feed request failed";
           return [];
         }),
-        getOrganizationSettings(token).catch(() => null),
+        getCachedOrganizationSettings(token).catch(() => null),
       ])
     : [[], null];
 

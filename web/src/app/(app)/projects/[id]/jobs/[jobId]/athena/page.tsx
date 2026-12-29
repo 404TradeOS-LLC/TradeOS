@@ -2,11 +2,10 @@ import { notFound, redirect } from "next/navigation";
 import Link from "next/link";
 import {
   ApiClientError,
-  getAthenaCapabilities,
   getFieldJob,
-  getOrganizationSettings,
   listChangeOrdersByProject,
 } from "@/lib/api";
+import { getCachedAthenaCapabilities, getCachedOrganizationSettings } from "@/lib/cached-org-reads";
 import { getSessionToken } from "@/lib/session";
 import {
   canReviewAthenaApprovals,
@@ -46,7 +45,7 @@ export default async function JobAthenaPage({
   const token = await getSessionToken();
   if (!token) redirect("/login");
 
-  const settings = await getOrganizationSettings(token);
+  const settings = await getCachedOrganizationSettings(token);
   // The scoped job API hides jobs outside the actor's access behind a 404
   // (an unassigned technician, for example), so the fetch can fail before
   // canUseJobAthena has assigned-technician ids to decide with. Route that
@@ -84,7 +83,7 @@ export default async function JobAthenaPage({
   // that rejects every request. A failed check still renders the workspace
   // (fail open): the workspace surfaces the backend error if the kernel is
   // truly off, and works normally if the failure was transient.
-  const athenaCapabilities = await getAthenaCapabilities(token).catch(() => null);
+  const athenaCapabilities = await getCachedAthenaCapabilities(token).catch(() => null);
   if (athenaCapabilities?.kernelEnabled === false) {
     return (
       <div className="mx-auto flex w-full max-w-5xl flex-col gap-5">

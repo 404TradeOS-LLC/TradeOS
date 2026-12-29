@@ -157,6 +157,18 @@ the default everywhere; `report-only` and `enforce` are staging-proof steps,
 not enabled in any environment. Enabling a mode forces dynamic rendering and
 requires a redeploy (see `docs/architecture/CSP_NONCE_ROLLOUT.md`). Merging
 the dark slice enables nothing.
+## Dead route cleanup — implemented on branch, not merged (2026-12-27)
+
+Branch `route-cleanup-dec27` deletes the two verified-unmounted legacy
+routers: `customersRouter` in `app/backend/routes/projects.routes.ts`
+(the mounted `/api/v1/customers` surface is the CRM router in
+`crm.routes.ts`) and the `jobsRouter` notes pair in
+`app/backend/routes/crm.routes.ts` (mounted job notes live in
+`jobs.routes.ts`), plus their dead controllers/schemas and the two
+UUID-sweep test mounts/cases that covered only the dead routers. No
+mounted route, contract, permission, or runtime behavior changes.
+Draft PR with `status:do-not-merge`; not merged or deployed while
+serving is paused.
 
 ## Athena Q4 actuals learning — first slice on branch, dark, not enabled (2026-12-24)
 
@@ -3319,3 +3331,52 @@ Note (2026-12-28, #1614): Today Day timeline time label no longer hard-clips in 
 S102 deposit + payment-schedule terms: design approved by Billy 2026-12-21 (D1–D9), implemented in PR #1604 (relational terms, frozen billing plan at acceptance, milestone billing, org defaults, due visibility; no payment collection — S103 owns portal self-pay, livemode fence untouched). Acceptance freezes the terms package actually shown to the customer; milestone amounts are frozen against invoice edits/sends, net of succeeded refunds, and change-order adjustments reconcile with the Option A billing ledger. The additive migration `20261224120000_add_payment_terms_billing_milestones` applies after merge (manifest 116, alongside the two other 20261224120000 migrations); staging live-RLS/browser evidence and Billy's same-day production-migration click follow merge. S102 is not DONE until that evidence lands.
 
 Note (2026-12-27, audit finding 14, dark): tool `confirmationPolicy` declarations (contextual/always on the mutating tools) were registry-validated but consulted by no text-channel gate, and every registered tool is risk `low`, so approval could never trigger. The declaration is now wired through `athena-permissions/policy.ts`, `athena-action-engine/engine.ts`, and `athena-tool-registry/{policy,dispatcher}.ts` behind `ATHENA_CONFIRMATION_POLICY_ENABLED` (default OFF). Off/absent preserves the armed no-approval behavior exactly (founder decision 2026-12-04); only explicit enablement makes contextual/always tools require a verified bound approval, failing closed on a missing/invalid declaration. Tool risk/confirmation declarations were not reclassified (voice channel already consults them). Nothing is enabled in any environment.
+## Auth/portal limiter keying — audit finding 6 (2026-12-27, draft held)
+
+Auth/TOTP and customer-portal rate limiters no longer key the tight
+budget (20/15min, unchanged) on client IP: it is per
+account/token/credential/session (SHA-256 hash only), so shared Vercel
+egress with `TRUST_PROXY` unset cannot lock all users out together. A
+coarse per-IP ceiling (default 200/15min,
+`AUTH_RATE_LIMIT_IP_MAX`/`CUSTOMER_PORTAL_RATE_LIMIT_IP_MAX`) still
+bounds guessing across distinct identities. `parseTrustProxy` fails
+closed: `"true"`, /0 CIDRs, hop counts over 10, and malformed values
+are rejected to `false` with a `trust_proxy.config_rejected` warning.
+Billy's remaining env click (not done by this lane, no production env
+change): set `TRUST_PROXY="1"` in Vercel Production + Preview for the
+backend project so the IP ceilings and IP logging use the real client
+IP. Draft + `status:do-not-merge`; no merge/deploy/enablement.
+Note (2026-12-28, #1632): S096 nightly regression timeouts, retained run-scoped logs, and flaky rules.
+
+Note (2026-12-28, settings push/pricing, #1618): pending until this PR merges — the Settings push toggle renders disabled and honest (no service-worker/web-push/VAPID delivery path exists; stored value untouched, email/digest unaffected) per Billy 2026-12-25 approval to keep push off, and the pricing-policy empty state clarifies the legacy suggestion is markup-only at 0% overhead with new estimates still starting at 0% (2026-12-11 decision); pricing policy stays empty, no values invented, and markup-mode policy % becomes estimate profit % on apply.
+<!-- ci-fix-dec27-draft-train -->
+## Pending draft changes affecting this document (2026-12-27)
+
+As of 2026-12-27, the following draft PRs were `status:do-not-merge` — not merged, deployed, or enabled — and would affect the subject of this document if they later pass review/CI and merge. Until then, implementation status on `main` is unchanged; each merging PR must update this document to record its shipped behavior.
+
+| Draft PR | Title |
+| --- | --- |
+| #1613 | perf(s094): Today bootstrap aggregate endpoint, prep |
+| #1614 | fix(today): stop Day timeline time label hard-clipping in narrow blocks (#1479) |
+| #1618 | docs(settings): record Billy 2026-12-25 approvals — pricing policy leave empty, push keep off |
+| #1620 | feat(settings): live read-only Knowledge Engine counts panel |
+| #1623 | feat(athena): standalone review-notes screen matching draft frames 1263:2449/2480 |
+| #1625 | feat(a11y): static accessibility guard pinning S095 baseline |
+| #1628 | fix(auth): signup success slot, 44px auth touch targets, login-verify Card |
+| #1630 | fix(estimate): stack materials panel on phones so text is not squeezed |
+| #1632 | ci(s096): nightly regression timeouts, retained run-scoped logs, flaky rules |
+| #1633 | fix(web): accessibility audit — focus, contrast, labels, touch targets |
+| #1634 | fix(sec,perf): owner/admin money gates, brand URL schemes, list caps (lane5 quality) |
+| #1638 | feat(518): catalog price-freshness surfacing + estimate-line recipe snapshots |
+| #1640 | fix(518): CSI 04 Masonry division + render reviewedOn/regionalBasis provenance |
+| #1642 | feat(518): D1 near-match ordering/label, D2 unit datalist, D4 TARGET kept |
+| #1643 | feat(documents): dark Copperline field renderers — scope, work order, site visit, handover |
+| #1645 | feat(documents): dark Copperline money renderers — payment receipt, account statement |
+| #1647 | feat(ui): Dialog, Sheet, Tabs, Toast primitives + toast/sheet/tab fixes |
+| #1648 | feat(abc-catalog): delta sync leg for #735 acceptance item 5 |
+| #1659 | feat(needs-you): dark field-issue list, deterministic, D2 verbatim, link-only |
+| #1660 | feat(abc): fail-closed production environment gate, sandbox default (#719) |
+| #1661 | feat(field): dark offline note outbox + clientMutationId dedupe, migration staged |
+| #1662 | feat(s103): dispute card/banner, Stripe link-out, portal-silent, gated re-request (dark, sandbox only) |
+
+Note (2026-12-28, #1625): static accessibility guard (`scripts/a11y-static-check.mjs`, `a11y:check`/`a11y:test`) pins the S095 baseline — img alt, no bare div/span onClick without role or backdrop opt-out, anchor href, root html lang — clean on the current web tree; manual keyboard/screen-reader S095 evidence remains serving-gated and nothing is enabled. Closeout status labels now have a single source (`web/src/lib/closeout-status-labels.ts`) shared by workspace and customer portal, and the preview drift detector treats 402 DEPLOYMENT_DISABLED as paused, not drift (#1610).

@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { authController } from "../controllers/auth.controller";
 import { asyncHandler } from "../middleware/asyncHandler";
-import { authRateLimit } from "../middleware/authRateLimit";
+import { authIpRateLimit, authRateLimit } from "../middleware/authRateLimit";
 import { totpStatusRateLimit } from "../middleware/totpStatusRateLimit";
 
 export const accountRouter = Router();
@@ -24,14 +24,15 @@ export const totpRouter = Router();
 // never exhaust the shared IP-scoped auth budget login/refresh rely on.
 // Mutating routes below keep the tight authRateLimit.
 totpRouter.get("/2fa", totpStatusRateLimit, asyncHandler(authController.totpStatus));
-totpRouter.post("/2fa/enroll/start", authRateLimit, asyncHandler(authController.totpEnrollStart));
-totpRouter.post("/2fa/enroll/confirm", authRateLimit, asyncHandler(authController.totpEnrollConfirm));
-totpRouter.post("/2fa/replace/start", authRateLimit, asyncHandler(authController.totpReplaceStart));
-totpRouter.post("/2fa/disable", authRateLimit, asyncHandler(authController.totpDisable));
+totpRouter.post("/2fa/enroll/start", authIpRateLimit, authRateLimit, asyncHandler(authController.totpEnrollStart));
+totpRouter.post("/2fa/enroll/confirm", authIpRateLimit, authRateLimit, asyncHandler(authController.totpEnrollConfirm));
+totpRouter.post("/2fa/replace/start", authIpRateLimit, authRateLimit, asyncHandler(authController.totpReplaceStart));
+totpRouter.post("/2fa/disable", authIpRateLimit, authRateLimit, asyncHandler(authController.totpDisable));
 totpRouter.post(
   "/2fa/recovery-codes/regenerate",
+  authIpRateLimit,
   authRateLimit,
   asyncHandler(authController.totpRegenerateRecoveryCodes),
 );
-totpRouter.post("/2fa/challenge/verify", authRateLimit, asyncHandler(authController.totpChallengeVerify));
-totpRouter.put("/2fa/policy", authRateLimit, asyncHandler(authController.orgMfaPolicy));
+totpRouter.post("/2fa/challenge/verify", authIpRateLimit, authRateLimit, asyncHandler(authController.totpChallengeVerify));
+totpRouter.put("/2fa/policy", authIpRateLimit, authRateLimit, asyncHandler(authController.orgMfaPolicy));

@@ -558,9 +558,20 @@ Set `TRUST_PROXY` when the app is behind:
 
 Examples:
 
-- `TRUST_PROXY=true`
-- `TRUST_PROXY=1`
+- `TRUST_PROXY=1` — the Vercel value (exactly one edge hop; Billy sets
+  this in Vercel Production + Preview for the backend project)
 - `TRUST_PROXY=loopback`
+- `TRUST_PROXY=10.0.0.0/8`
+
+Never `TRUST_PROXY=true`: trusting every hop lets a client spoof
+`X-Forwarded-For` and evade IP rate limiting, so the parser rejects
+`"true"` (and /0 CIDRs, hop counts over 10, and malformed values) to
+`false` with a `trust_proxy.config_rejected` warning. Unset also means
+`false` — the safe default with no proxy in front. While unset behind
+Vercel, the auth/portal per-account/per-token budgets still protect
+each identity; only the coarse per-IP ceilings
+(`AUTH_RATE_LIMIT_IP_MAX`, `CUSTOMER_PORTAL_RATE_LIMIT_IP_MAX`, default
+200/15min each) are shared-egress-wide instead of per client IP.
 
 This matters for:
 

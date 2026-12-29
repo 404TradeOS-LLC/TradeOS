@@ -38,9 +38,10 @@ test("closeout tab renders status, checklist states, and the document link", asy
   assert.match(source, /case "closeout":/);
   assert.match(source, /Closeout status/);
   assert.match(source, /Artifact checklist/);
-  assert.match(source, /Present/);
-  assert.match(source, /Missing/);
-  assert.match(source, /Not applicable/);
+  // Checklist state labels come from the shared closeout-status-labels
+  // module (single source for staff + portal), not per-surface literals.
+  assert.match(source, /from "@\/lib\/closeout-status-labels"/);
+  assert.match(source, /closeoutArtifactStateLabel\(/);
   assert.match(source, /\/api\/documents\/closeout\/projects\/\$\{project\.id\}\/closeout\/document/);
   assert.match(source, /View closeout document/);
 });

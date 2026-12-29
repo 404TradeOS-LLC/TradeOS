@@ -10,8 +10,6 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { PageHeader } from "@/components/shared/page-header";
 import {
   ApiClientError,
-  getDispatchSummary,
-  getOrganizationSettings,
   listActivityEvents,
   listCrewGroups,
   listJobsForDispatch,
@@ -25,6 +23,7 @@ import {
   type OrganizationProjectTask,
   type OrganizationSiteVisit,
 } from "@/lib/api";
+import { getCachedDispatchSummary, getCachedOrganizationSettings } from "@/lib/cached-org-reads";
 import { taskDueWindow } from "@/lib/dispatch-schedule";
 import { getSessionToken } from "@/lib/session";
 import { canCaptureSiteVisit } from "@/lib/site-visit-continuity";
@@ -101,7 +100,7 @@ export default async function DispatchPage({ searchParams }: { searchParams: Pro
     loadError = "You need to be signed in to view the schedule workspace.";
   } else {
     try {
-      const [dispatchSummary, settings] = await Promise.all([getDispatchSummary(token), getOrganizationSettings(token)]);
+      const [dispatchSummary, settings] = await Promise.all([getCachedDispatchSummary(token), getCachedOrganizationSettings(token)]);
       summary = dispatchSummary;
       canManageInvoiceReadiness = ["owner", "admin", "dispatcher"].includes(settings.currentRole);
       canManageCrewGroups = canManageInvoiceReadiness;
