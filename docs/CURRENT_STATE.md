@@ -1,7 +1,7 @@
 ---
 status: current
 owner: platform
-last_verified: 2026-11-17
+last_verified: 2026-12-25
 source_of_truth: true
 related_code:
   - app/modules/auth
@@ -462,6 +462,89 @@ the whole business. This is a dark draft only — not merged, not
 deployed, and no behavior changes in any running environment until it
 lands through the normal merge/deploy path. See `docs/athena/README.md`
 and `docs/modules/settings-and-operations.md`.
+## Render free staging fallback + proxy origin guard (2026-12-28)
+
+Branch `render-staging-dec28` (draft PR #1712, base `staging`) carries the
+Render free-tier staging fallback used while Vercel serving is paused: one
+web service (`render.yaml` + `scripts/combined-start.mjs`) runs the API
+internally on :4000 and Next on `$PORT`, staging Supabase only, production
+untouched. Behind Render's edge the web request URL is
+`https://localhost:<port>`, so the proxy mutation origin guard
+(`web/src/lib/proxy-origin.ts`) now trusts the configured public origin
+(`APP_BASE_URL` / `NEXT_PUBLIC_APP_URL`) and, only when `TRUST_PROXY` is
+enabled, the edge-forwarded host/proto; unknown or malformed origins still
+fail closed, and a present Origin stays authoritative over
+Sec-Fetch-Site/cookie proofs. The same trusted-origin rule covers the staff
+proxy, customer-portal proxy/redeem, Costbook composite import, and
+Team & Time route. This branch is staging fallback only — not merged to
+main, not production.
+## Dec 25 state — serving paused, work is local-only; Dec 24 merge train landed (2026-12-25)
+
+This section supersedes the branch-status claims in the dated sections
+below it. Several slices described below as "on branch", "in draft PR",
+or "not merged" merged to `main` on 2026-12-24; `main` is `2e0b3f224`
+(#1604). The dated sections remain as the record of how each slice was
+built, not as current merge status.
+
+**Serving is paused.** On 2026-12-24 production and staging began
+returning 402 `DEPLOYMENT_DISABLED`: a team-wide Vercel fair-use Fluid
+Active CPU pause (4h10m against the 4h Hobby cap, rolling 24h), not the
+daily deployment-creation cap — waiting for a window does not restore
+serving. The pause ends 2027-01-23 unless the plan changes. As of
+2026-12-25 the upgrade-versus-wait choice is Billy's and undecided
+(Holiday Bundle $10 first month, Pro $20/month, or wait until Jan 23
+building locally; nothing submitted). Billy's 2026-12-25 direction:
+continue working locally as fast as possible while serving is paused.
+Lanes stay deployment-free (local builds, packets, unpushed evidence)
+until serving returns. Last recorded serving state before the pause
+(2026-12-25 06:00 check): production API `37cc90c7` (#1606, 2 behind
+main), production web `eae5f79c` (#1599, 4 behind), both 402; staging
+alias/BETA_RC `cea1bb77`, staging head `f78fc3d8` containing main
+`2e0b3f22`; zero open PRs at 2026-12-25 04:45. These are dated
+snapshots — re-verify live state before acting on them.
+
+**Merged 2026-12-23–24 (dark where flagged; merge is not enablement):**
+Athena live photo/note extraction #1599 (`eae5f79c`), web-research
+S-A #1600 (`161b0f06`) and S-B #1606 (`37cc90c7`), actuals-learning
+capture #1605 (`e3f9e5fa`), S102 deposit/payment-schedule terms #1604
+(`2e0b3f22`), formula registry foundation #1603 (`eb0ad211`; all 31
+definitions approved by Billy 2026-12-24, status
+`approved_pending_wiring`, evaluation still refuses every formula),
+S094 rounds 2–3 #1601 (`dafb7aaf`) and #1602 (`cd9f4080`), S103 portal
+payments sandbox #1596 (`923d1be4`, livemode fence OFF, live money
+still hard-gated), TOTP #1584 (`66d326be3`, dark), Athena voice/photo
++ durable conversations #1581 (`eadf97f5`, dark), real document email
+send #1583 (`029ada493`; real-customer sends remain Billy per-item),
+documents delete #1580 (`576547b4d`), Today hero style options #1574
+(`d092e8a1`; Billy picked his style 2026-12-24, closing pixel
+acceptance — the choice is per-device `localStorage`, other devices
+still default Plain text), Settings sample-data cleanup #1607/#1608
+(`c66d9b8a`/`396852a0`; production deployment never verified because
+serving paused), Jones Costbook prices #1582 (`952f3044`; 264 fresh,
+2,924 stale-labelled, 6 holdbacks excluded), #919 receipt #1595
+(`40fd3aba`; #919 DONE 2026-12-24, fresh reset+invite confirmed by
+Billy), and the canonical-host guard #1598 (`eced3bf2`; correcting
+Preview `APP_BASE_URL` and verifying production's masked value remain
+owed). Both stacked production migrations completed 2026-12-24–25
+after Billy's approval; schema is at main and no migration clicks are
+left. Athena knowledge was published to production 2026-12-24 under
+one batched approval (run 51535484879, 38/38 manifests, 9,222
+passages) before serving paused later that day; signed-in
+References/Athena same-citation browser proof is still owed.
+
+**Not DONE / still gated:** S094 is merged but not DONE — retained
+evidence at `944cf334` failed rendered Today (~5.46s vs 2.5s budget),
+round 2 narrowed it (Today 2637/2511ms), and the round-3 rerun is
+held on the serving pause; budgets were not loosened (Billy chose
+optimize over re-anchoring). S048 is still not DONE (founder-owned
+PENDING rows; S050 unpromotable). Beta posture unchanged: founder
+dogfooding only until Billy reopens outside beta. ABC production
+#719 is parked by Billy's 2026-12-23 decision ("Skip ABC production
+for now"); #711 closed 2026-12-23. Zero-deploy prep is staged locally
+unpushed and lands as the first train when serving returns (#1479
+label-clip fix, #1486 PILOT.md, #518 prep, #735 delta importer, #927
+P1 journal-RLS, #910 audit, write-gap narrowing) — see
+SESSION_HANDOFF.md for the owed list.
 
 ## Athena Q4 actuals learning — first slice on branch, dark, not enabled (2026-12-24)
 
@@ -1102,6 +1185,10 @@ The estimates and proposals organization work-queue reads (`EstimateEngineServic
 
 The read-only selected-account ABC sandbox quote (`POST /api/v1/supplier-integrations/abc/selected-price-probe`, Settings → Test selected ABC price) accepted only two SKUs (`654210`, `02GASTZ3WW`), which blocked probing the test data ABC API Support sent 2026-11-24 (Penny Simpson). The allowlist is now 20 SKUs: the two pilot SKUs plus the 18 ABC-provided test SKUs — branch 254 items `17CTRV12FN`, `0150013884`; branch 340 priced items `02IKDYARAB`, `02IKDYARCA`, `0150013846`, `0170030023`, `0150013902`, `02CTL303GG`, `05CTSRR10`, `02GATZ3WW`, `04CTPRSTWW`, `01CT25BK`, `14MIDEGBK`; branch 340 $0-price items `07CS300054`, `07GAEGUCGY`, `08GAEPADH`, `23CTCI9GG`, `GGC615VGWH`. It stays a closed allowlist: the server enum (`selectedQuoteSchema`) and the Settings dropdown (`ABC_SELECTED_QUOTE_SKUS`) enforce the same list, no free-form SKU input exists, and an unallowlisted SKU is still rejected with 400 before any provider call (existing route test). The `price-probe` route stays locked to `ABC-654210`. No priced line has been verified yet — this only unblocks the probes; they run in production Settings after deploy. Regression coverage: new route test quotes `17CTRV12FN` at branch 254.
 
+
+## Staging migration ledger — issue #946 folders added (2026-11-24)
+
+The staging branch inventory now includes the four #946 migration folders that the staging database already had applied since 2026-11-22 (deploy-staging-migrations run 44986340125, ledger 76/76): `20261109220000_add_codes_authority_jurisdiction_source`, `20261109220000_add_codes_job_assessment`, `20261109220000_add_codes_source_ingestion_rls`, and `20261110000000_add_codes_permit_tasks_fee_reviews`. Before this change the staging branch tracked 72 migration files while the DB ledger held 76, so the staging orchestrator's preflight-db check failed (`Prisma ledger mismatch: expected=72 applied=76`) on run 45327738142. The folders are copied byte-identical from main (`c7717c69`); no migration SQL was modified and no database change occurs — a later `migrate deploy` skips all four as already applied. The seven Nov 23 main-only folders are deliberately NOT included (they are not applied to staging). The four folders add the Codes & Permits tables documented in `docs/DOMAIN_MODEL.md` (`codes_authority`, `codes_jurisdiction`, `codes_source`, `codes_source_history`, `codes_job_assessment`, `codes_permit_task`, `codes_fee_review`) plus the governed-ingestion RLS policies; the staging branch's app code and Prisma schema do not yet reference them.
 <!-- coderabbit-ai-generated:v1 -->
 
 <!-- coderabbit-ai-generated-section:v1:5c3dfd0b11e4fce98c701a401b6e5d5bac571017508fdddf2b54de74b46dc4b7 -->
@@ -2250,7 +2337,7 @@ The authenticated `/settings` surface now follows the canonical contractor-contr
 - Route orphans re-linked (Billy, 2026-12-27): `/dashboard/knowledge-coverage` (read-only Athena knowledge coverage/source health) is linked from the Settings header actions as operator diagnostics, deliberately not from dashboard nav; `/costbook/codes/permits` (per-project permit/inspection tasks, fee reviews, and the explicit submit step) is linked from Codes & Permits when the Permits topic is selected. Davis-Bacon sync (`GET /api/cron/davis-bacon-sync`) remains manual-only — no `app/vercel.json` cron entry until a real Davis-Bacon job config exists.
 - Workspace/display, Branding, Roles & Permissions, CRM/document/template compatibility controls, Knowledge, API keys, Security, Billing compatibility, Backups, Audit Log, and Developer metadata remain available under **Advanced / admin** rather than competing with labor/markup/waste controls.
 - Team and role summaries continue to use the existing permission-aware organization membership response. This does not enable or absorb the separate staging-only Team & Time workspace.
-- Team & Access now offers an owner/admin Add member form (`web/src/components/settings/add-member-form.tsx`) that attaches an existing TradeOS auth user through `POST /organizations/:id/members` (email, full name, role, and the person's TradeOS sign-in ID). It creates no sign-in and sends no email invite: the person signs up first, then the owner attaches them, and the directory updates in place on success. Server 401/403/409 and validation errors surface with the backend message instead of being swallowed. The sign-in ID is the person's authentication subject (the session subject the backend member lookup matches on), shown on their own Settings page under Team & Access → Your TradeOS sign-in ID — it is not the application user UUID shown under Supplier workflow IDs, which the member lookup does not match. The form also accepts `local:<uuid>` subjects for local-auth accounts. Workspace switching closes the attached-member gap: the app nav shows a workspace switcher (`web/src/components/shared/workspace-switcher.tsx`, header on wide screens and the More sheet on mobile) whenever the signed-in user belongs to more than one workspace. It lists the user's active memberships (`GET /api/v1/auth/memberships`, earliest first, name + role) and activates the selected one through `POST /api/v1/auth/select-organization`, which validates an active membership in the requested org and issues a fresh session whose token carries that org; the local session cookies are replaced and the page refreshes into the selected workspace. The refresh token is bound to the selected membership, so refresh preserves the switch. The Add member success message tells the new member they can switch to the workspace from the workspace menu once they sign in. The (app) shell is keyed by the active workspace, so switching remounts the shell subtree instead of carrying tenant-owned client state (for example a Settings draft) from one workspace into the next, and the switcher re-enables immediately after a successful switch instead of staying disabled until a reload. Two residual risks from the #1065 port were repaired after the merge: the remount key is now derived from the session token's orgId claim first (every backend-issued session signs the active org into the token, and a switch replaces the token atomically), with the settings lookup only as the fallback — the lookup alone could fail or exceed 1.5s in both workspaces and leave the key stuck on "unknown", so a Settings draft initialized from workspace A's props survived the switch and a later save would have written A's values under B's session. The estimate builder's catalog searches also read through a tenant-scoped QueryClient (`web/src/components/shared/tenant-query-provider.tsx`) mounted inside the keyed shell, so a switch discards the previous workspace's cached items; the root provider's client survives switches by design and now serves only routes outside the (app) group. Three staging-only correctness fixes from the same workspace-switcher work were ported to main so the staging promotion merges cleanly: the memberships lookup in the (app) shell now gets its own 5000ms budget (`WORKSPACE_MEMBERSHIPS_TIMEOUT_MS`, `web/src/app/(app)/layout.tsx`) instead of the shared 1500ms advisory budget — `GET /api/v1/auth/memberships` takes 311–2202ms against the staging API, and the 1500ms abort failed closed to no memberships, hiding the switcher for multi-workspace users; the memberships fetch passes `cache: "no-store"` (`web/src/lib/api.ts`) because per-user auth-scoped data must never be served from any framework cache; and the Add member form's sign-in ID placeholder is the RFC 4122 example UUID `123e4567-e89b-12d3-a456-426614174000` (`SIGN_IN_ID_PLACEHOLDER`, `web/src/lib/add-member.ts`) instead of a real staging account's application user ID, which owners had pasted into the form and the submit then failed with a duplicate-record error.
+- Team & Access now offers an owner/admin Add member form (`web/src/components/settings/add-member-form.tsx`) that attaches an existing TradeOS auth user through `POST /organizations/:id/members` (email, full name, role, and the person's TradeOS sign-in ID). It creates no sign-in and sends no email invite: the person signs up first, then the owner attaches them, and the directory updates in place on success. Server 401/403/409 and validation errors surface with the backend message instead of being swallowed. The sign-in ID is the person's authentication subject (the session subject the backend member lookup matches on), shown on their own Settings page under Team & Access → Your TradeOS sign-in ID — it is not the application user UUID shown under Supplier workflow IDs, which the member lookup does not match. The form also accepts `local:<uuid>` subjects for local-auth accounts. Workspace switching closes the attached-member gap: the app nav shows a workspace switcher (`web/src/components/shared/workspace-switcher.tsx`, header on wide screens and the More sheet on mobile) whenever the signed-in user belongs to more than one workspace. It lists the user's active memberships (`GET /api/v1/auth/memberships`, earliest first, name + role) and activates the selected one through `POST /api/v1/auth/select-organization`, which validates an active membership in the requested org and issues a fresh session whose token carries that org; the local session cookies are replaced and the page refreshes into the selected workspace. The refresh token is bound to the selected membership, so refresh preserves the switch. The Add member success message tells the new member they can switch to the workspace from the workspace menu once they sign in. The (app) shell is keyed by the active workspace, so switching remounts the shell subtree instead of carrying tenant-owned client state (for example a Settings draft) from one workspace into the next, and the switcher re-enables immediately after a successful switch instead of staying disabled until a reload. Two residual risks from the #1065 port were repaired after the merge: the remount key is now derived from the session token's orgId claim first (every backend-issued session signs the active org into the token, and a switch replaces the token atomically), with the settings lookup only as the fallback — the lookup alone could fail or exceed 1.5s in both workspaces and leave the key stuck on "unknown", so a Settings draft initialized from workspace A's props survived the switch and a later save would have written A's values under B's session. The estimate builder's catalog searches also read through a tenant-scoped QueryClient (`web/src/components/shared/tenant-query-provider.tsx`) mounted inside the keyed shell, so a switch discards the previous workspace's cached items; the root provider's client survives switches by design and now serves only routes outside the (app) group. Three staging-only correctness fixes from the same workspace-switcher work were ported to main so the staging promotion merges cleanly: the memberships lookup in the (app) shell now gets its own 5000ms budget (`WORKSPACE_MEMBERSHIPS_TIMEOUT_MS`, `web/src/app/(app)/layout.tsx`) instead of the shared 1500ms advisory budget — `GET /api/v1/auth/memberships` takes 311–2202ms against the staging API, and the 1500ms abort failed closed to no memberships, hiding the switcher for multi-workspace users; the memberships fetch passes `cache: "no-store"` (`web/src/lib/api.ts`) because per-user auth-scoped data must never be served from any framework cache; and the Add member form's sign-in ID placeholder is the RFC 4122 example UUID `123e4567-e89b-12d3-a456-426614174000` (`SIGN_IN_ID_PLACEHOLDER`, `web/src/lib/add-member.ts`) instead of a real staging account's application user ID, which owners had pasted into the form and the submit then failed with a duplicate-record error. The sign-in ID card has a copy button.
 - Team & Access also offers an owner-only Send invite form (`web/src/components/settings/send-invite-form.tsx`, helper `web/src/lib/send-invite.ts`) for a person with no TradeOS account yet: the owner enters an email and a role (Technician default, Dispatcher the only other option) and the form calls the existing `POST /api/v1/account/invites` endpoint, which persists the invite and schedules the invitation email in the background; the recipient accepts at `/invite/accept` and creates their sign-in there. The form is shown only to owners because the endpoint is owner-only (`requireRoles ["owner"]`); admins see Add member but not Send invite. The confirmation names the email, role, and expiry (invites live 7 days). The helper returns only inviteId, email, role, and expiry — it never handles the raw invitation token, which the server returns only outside production. Known gap: a pending invite is not listed anywhere — the members endpoint reads membership rows only, never invite rows, so the "Pending invites" count stays 0 and the invitee appears in the directory only after accepting. Resend/revoke of a pending invite has no UI and no endpoint. Staging acceptance of a real invite send is still owed (after main is promoted to staging), and production sends silently fail until issue #872 is fixed (API Production is missing EMAIL_FROM + APP_BASE_URL).
 - Pricing values remain organization settings; Costbook/source provenance continues to govern whether material/supplier pricing is trustworthy. Settings defaults never upgrade stale, placeholder, or unverified Costbook data.
 - The frontend distinguishes persisted organization keys from product fallbacks. Missing organization-specific business, pricing, AI, template, communication, and security values no longer render as fabricated company facts.
@@ -2564,7 +2651,7 @@ Contractor-typed job notes can be transferred only after explicitly selecting **
 
 **Global navigation in this change:** when the existing Athena capability gate is enabled, the authenticated TradeOS header now renders a one-tap **Ask Athena** link on mobile and desktop. It retains current page/project context through the shared `buildUniversalCreateHref("athena", pathname)` resolver and a 44-pixel minimum hit target. When the capability is disabled or unresolved, the shortcut is absent. This is implemented source only; no matching deployed preview or authenticated phone acceptance has been verified.
 
-**Not yet done:** durable multi-turn contractor conversation context, one-question clarification carry-forward, iPhone voice/photo attachment transport, AI-generated estimate items, authenticated nonproduction acceptance, or production deployment. The [390px mobile design `1245:2446`](https://www.figma.com/design/xImUa9CYUjx3Cb3zTrkfnY?node-id=1245-2446) and [1440px desktop design `1245:2492`](https://www.figma.com/design/xImUa9CYUjx3Cb3zTrkfnY?node-id=1245-2492) were **approved as canonical by Billy on December 23, 2026** (previously editable drafts, not approved replacements). Approval is design-canonical status only. The December 23, 2026 finish lane closed the composition gap to those frames: plain text hero (image card removed), mobile Athena-first, desktop hero/nav then Athena-left with Operational indicators/Needs You/Today's Work rail, canonical Athena operations-partner header with Start here from real loaded attention and starter chips, indicators as one panel, plain quick-create links. Evidence: synthetic-fixture screenshots at 390/1440 compared against the frames, Today component suite 29/29, web suite and lint green locally. Authenticated staging pixel acceptance remains owed; Day timeline/Continue working stay below the canonical fold as live surfaces the frames do not depict, and exact-head CI/review gates remain mandatory before promotion or merge.
+**Not yet done:** durable multi-turn contractor conversation context, one-question clarification carry-forward, iPhone voice/photo attachment transport, AI-generated estimate items, authenticated nonproduction acceptance, or production deployment. The [390px mobile design `1245:2446`](https://www.figma.com/design/xImUa9CYUjx3Cb3zTrkfnY?node-id=1245-2446) and [1440px desktop design `1245:2492`](https://www.figma.com/design/xImUa9CYUjx3Cb3zTrkfnY?node-id=1245-2492) were **approved as canonical by Billy on December 23, 2026** (previously editable drafts, not approved replacements). Approval is design-canonical status only. Figma frame names now match that approval (rename-only edit 2026-12-25, verified by live `get_metadata` re-read): `1245:2446` is `[CANONICAL] Athena-first Today / Mobile / 390 · as-built (approved 2026-12-23)` and `1245:2492` is `[CANONICAL] Athena-first Today / Desktop / 1440 · as-built (approved 2026-12-23)`; the superseded 1360 left-rail estimate frame `432:25161` was renamed `[SUPERSEDED — REFERENCE ONLY] New Estimate — Scope (1360 left-rail; canonical shell 378:440–443, approved 2026-12-25)` in the same session. The draft review frames `1263:2449`/`1263:2480` and draft components `1263:2445`/`1245:2530` were not renamed and remain unapproved drafts. The December 23, 2026 finish lane closed the composition gap to those frames: plain text hero (image card removed), mobile Athena-first, desktop hero/nav then Athena-left with Operational indicators/Needs You/Today's Work rail, canonical Athena operations-partner header with Start here from real loaded attention and starter chips, indicators as one panel, plain quick-create links. Evidence: synthetic-fixture screenshots at 390/1440 compared against the frames, Today component suite 29/29, web suite and lint green locally. Authenticated staging pixel acceptance remains owed; Day timeline/Continue working stay below the canonical fold as live surfaces the frames do not depict, and exact-head CI/review gates remain mandatory before promotion or merge.
 
 ### Athena draft-refusal regression fix (2026-11-25, PR pending)
 
@@ -3769,3 +3856,5 @@ Cumulative billing cap (audit finding 10, Dec 27 2026, held draft PR): progress 
 Note (2026-12-28, Athena honesty lane, held draft): Costbook lookup/recommend-price/analyze-margin now carry per-price D1/D2 freshness (`priceFreshness`: current/stale/unverified, price date, age, labels — material 90 days, labor 12 months; undated or non-documented reference pricing is "unverified — reference data, confirm before quoting"). Indiana plumbing passages from the pre-LSA-#26-128 corpus (675 IAC 16-1.4, effective before 2026-11-27) are stale-labelled with that D2 label and expire 2026-11-27 until recollection; source dates are never refreshed to clear it. The daily Gemini cap ($1/day default, unchanged) is now reserve-before-call/settle-after (migration `20261228120000_add_athena_spend_reservation`): an atomic $0.01 reservation row counts against the cap while in flight, settlement replaces it with actuals, non-chargeable failures release it, abandoned reservations expire after 15 minutes. Armed tool behavior, permissions, and confirmation policy are unchanged; nothing is enabled, merged, or deployed by this note.
 
 Note (2026-12-29, integration C-M4): the #1631 enable stack lands on main as one integration merge — leads/portal Request changes/Q2/Q3/Q4/formula/transport/TOTP/S101 tour, five additive migrations (manifest 126→131), every flag OFF and leads dark; staging migration proof follows merge and production approval remains Billy's Review deployments click. Nothing enabled or sent.
+
+Note (2026-12-29, final integration batches): C-M4 enable stack #1631 (squash ce99f7d90, staging migrations applied, production click Billy's), Batch8 #1670/#1694/#1687/#1633 (squash 7e415b11c), and Batch9 remainder (#1723 preview guard, #1714/#1721 Dependabot, #1717/#1725/#1726 CodeRabbit risk docs, #1724 Render sync, #1657 docs last) land on main with Render staging checkpoints each. #1719 prisma 8 held: CLI removes `prisma generate` (app jobs fail) and pulls high-severity tar advisories. #1621 S097 remains gated; #1711 Heroku closed superseded by Render; #1712 closed as superseded by the render-staging-dec28 checkpoint branch + #1724 sync (staging branch not promoted). Flags OFF, nothing sent, production untouched except Billy's migration click.

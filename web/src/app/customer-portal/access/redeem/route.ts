@@ -20,6 +20,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       isValidCustomerPortalAccessToken(
         request.cookies.get(CUSTOMER_PORTAL_PENDING_ACCESS_COOKIE)?.value,
       ),
+      { forwardedHost: request.headers.get("x-forwarded-host"), forwardedProto: request.headers.get("x-forwarded-proto") },
     )
   ) {
     return NextResponse.json({ error: "Cross-origin portal redemption is not allowed" }, { status: 403 });

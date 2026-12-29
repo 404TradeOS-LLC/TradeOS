@@ -17,7 +17,6 @@ test("workspace memberships fetch is never cached", async () => {
     "getWorkspaceMemberships must pass cache: \"no-store\""
   );
 });
-
 test("workspace memberships lookup gets a realistic timeout budget", async () => {
   const source = await readFile(layoutUrl, "utf8");
   // GET /api/v1/auth/memberships takes 311–2202ms against the staging API

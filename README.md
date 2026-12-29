@@ -4,17 +4,31 @@ TradeOS is a project-centered construction workflow platform for trade contracto
 
 The current repository supports the operational path from customer and project creation through job creation, technician assignment, scheduling, dispatcher coordination, field execution, invoicing, and closeout preparation.
 
-## RC1 status
+## Status (2026-12-25)
 
-TradeOS is in Release Candidate 1 hardening.
+TradeOS is in founder dogfooding: Billy uses it for his own contractor
+work, and outside-contractor beta stays closed until he reopens it
+(2026-12-18 decision). `main` is `2e0b3f224` (2026-12-24 merge train:
+Athena extraction/web-research/actuals slices dark-flagged, S102
+deposit and payment-schedule terms, S103 portal payments sandbox with
+the livemode fence off, formula registry approved but not wired).
 
-The focus is no longer feature chasing. Current work is centered on:
+Production and staging serving is paused since 2026-12-24 (Vercel
+fair-use Fluid Active CPU pause, 402 `DEPLOYMENT_DISABLED`, ending
+2027-01-23 unless the plan changes; upgrade-versus-wait is Billy's
+pending choice). Work continues locally and deployment-free until
+serving returns. Current truth, blockers, and the owed list:
+[docs/CURRENT_STATE.md](docs/CURRENT_STATE.md) "Dec 25 state" and
+[docs/SESSION_HANDOFF.md](docs/SESSION_HANDOFF.md).
 
-- production readiness
-- stability
-- UX polish
-- deployment confidence
-- release documentation
+Current work is centered on:
+
+- founder dogfooding on real jobs
+- Costbook price provenance (fresh vs stale-labelled, D2 rules)
+- Athena knowledge, extraction, and governed calculations (dark until
+  staging-proved)
+- performance budgets (S094) and retained staging evidence
+- deployment confidence once serving returns
 
 Start here for current implementation truth:
 
@@ -99,6 +113,9 @@ TradeOS currently connects:
 - change orders
 - project tasks
 - closeout and warranty-supporting record organization
+- Costbook estimating with per-price provenance and stale-price labelling
+- Athena, the embedded AI assistant (knowledge references; extraction,
+  web research, and actuals learning dark-flagged until staging-proved)
 
 ## Deployment and verification
 
@@ -134,7 +151,7 @@ GitHub Actions mirrors this baseline automatically:
 
 ## Scope guardrails
 
-During RC1, do not treat this repository as a greenfield redesign.
+Do not treat this repository as a greenfield redesign.
 
 The intended direction is:
 

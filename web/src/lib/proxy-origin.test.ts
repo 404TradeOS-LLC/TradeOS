@@ -84,3 +84,82 @@ test("does not require an Origin header for safe proxy reads", () => {
   assert.equal(shouldRejectProxyMutation("HEAD", requestUrl, null), false);
   assert.equal(shouldRejectProxyMutation("OPTIONS", requestUrl, null), false);
 });
+
+// Finding X (Dec 28 2026): behind Render's edge request.url is
+// https://localhost:10000 while the browser Origin is the public Render
+// origin, so every signed-in proxy mutation 403'd. The configured public
+// origin (APP_BASE_URL / NEXT_PUBLIC_APP_URL) and, only with TRUST_PROXY,
+// the edge-forwarded host are trusted; unknown origins still fail closed.
+const renderRequestUrl = "https://localhost:10000/api/proxy/projects/123";
+const renderOrigin = "https://tradeos-staging-ja6g.onrender.com";
+
+test("allows the configured APP_BASE_URL origin behind a proxy edge", () => {
+  assert.equal(
+    shouldRejectProxyMutation("POST", renderRequestUrl, renderOrigin, null, false, {
+      env: { APP_BASE_URL: renderOrigin },
+    }),
+    false,
+  );
+  assert.equal(
+    shouldRejectProxyMutation("POST", renderRequestUrl, renderOrigin, null, false, {
+      env: { NEXT_PUBLIC_APP_URL: `${renderOrigin}/` },
+    }),
+    false,
+  );
+});
+
+test("allows the forwarded public origin only when TRUST_PROXY is enabled", () => {
+  const forwarded = { forwardedHost: "tradeos-staging-ja6g.onrender.com", forwardedProto: "https" };
+  assert.equal(
+    shouldRejectProxyMutation("POST", renderRequestUrl, renderOrigin, null, false, {
+      ...forwarded,
+      env: { TRUST_PROXY: "1" },
+    }),
+    false,
+  );
+  // Without TRUST_PROXY the forwarded headers are attacker-controllable and
+  // must not widen the trusted set.
+  assert.equal(
+    shouldRejectProxyMutation("POST", renderRequestUrl, renderOrigin, null, false, {
+      ...forwarded,
+      env: {},
+    }),
+    true,
+  );
+  assert.equal(
+    shouldRejectProxyMutation("POST", renderRequestUrl, renderOrigin, null, false, {
+      ...forwarded,
+      env: { TRUST_PROXY: "false" },
+    }),
+    true,
+  );
+});
+
+test("unknown origins still fail closed behind a proxy edge", () => {
+  const context = {
+    forwardedHost: "tradeos-staging-ja6g.onrender.com",
+    forwardedProto: "https",
+    env: { APP_BASE_URL: renderOrigin, TRUST_PROXY: "1" },
+  };
+  assert.equal(shouldRejectProxyMutation("POST", renderRequestUrl, "https://evil.example.com", null, false, context), true);
+  assert.equal(shouldRejectProxyMutation("POST", renderRequestUrl, "http://tradeos-staging-ja6g.onrender.com", null, false, context), true);
+  assert.equal(shouldRejectProxyMutation("POST", renderRequestUrl, "not a url", null, false, context), true);
+  // A spoofed forwarded host carrying a path/userinfo never becomes trusted.
+  assert.equal(
+    shouldRejectProxyMutation("POST", renderRequestUrl, "https://evil.example.com", null, false, {
+      forwardedHost: "evil.example.com@tradeos-staging-ja6g.onrender.com",
+      forwardedProto: "https",
+      env: { TRUST_PROXY: "1" },
+    }),
+    true,
+  );
+});
+
+test("malformed APP_BASE_URL does not widen the trusted set", () => {
+  assert.equal(
+    shouldRejectProxyMutation("POST", renderRequestUrl, renderOrigin, null, false, {
+      env: { APP_BASE_URL: "not a url" },
+    }),
+    true,
+  );
+});
