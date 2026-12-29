@@ -23,8 +23,8 @@ export const costbookLookupInputSchema = z.object({
 export type CostbookLookupInput = z.infer<typeof costbookLookupInputSchema>;
 
 export interface CostbookLookupData {
-  costItems: Array<CostItemDTO & { priceFreshness: PriceFreshness }>;
-  assemblies: Array<AssemblyDTO & { priceFreshness: PriceFreshness }>;
+  costItems: Array<Omit<CostItemDTO, "priceFreshness"> & { priceFreshness: PriceFreshness }>;
+  assemblies: Array<Omit<AssemblyDTO, "priceFreshness"> & { priceFreshness: PriceFreshness }>;
   /** D1/D2 counts across both result sets. */
   freshnessSummary: { current: number; stale: number; unverified: number };
 }
