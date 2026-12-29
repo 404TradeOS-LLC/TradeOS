@@ -27,3 +27,10 @@ expensesRouter.get("/:expenseId/audit", asyncHandler(expensesController.getAudit
 expensesRouter.post("/:expenseId/receipt", asyncHandler(expensesController.attachReceipt));
 expensesRouter.patch("/:expenseId", asyncHandler(expensesController.update));
 expensesRouter.delete("/:expenseId", asyncHandler(expensesController.remove));
+
+// Mounted at /api/v1/projects (before projectsRouter in server.ts) for the
+// Expenses-tab batch read. Kept in this file so all expense route surface
+// stays together; the per-job router above is unchanged.
+export const projectJobExpensesRouter = Router();
+projectJobExpensesRouter.param("id", uuidPathParam);
+projectJobExpensesRouter.get("/:id/job-expenses", asyncHandler(expensesController.listByProject));

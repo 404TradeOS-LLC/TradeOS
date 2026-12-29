@@ -61,6 +61,12 @@ export const expensesController = {
     requirePermissions(req, ["billing.read"]);
     res.json(await service.getById(req.params.expenseId, requireOrgId(req), req.params.jobId));
   },
+  // Project Expenses-tab batch read (GET /api/v1/projects/:id/job-expenses):
+  // one response for every job on the project instead of 2 requests per job.
+  // Same authenticated org scope as the per-job reads; no new permission.
+  async listByProject(req: Request, res: Response) {
+    res.json(await service.listByProject(req.params.id, requireOrgId(req)));
+  },
   async getSummary(req: Request, res: Response) {
     requirePermissions(req, ["billing.read"]);
     res.json(await service.getJobCostSummary(req.params.jobId, requireOrgId(req)));

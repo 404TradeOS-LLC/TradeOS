@@ -25,13 +25,14 @@ test("expenses tab mounts the shared JobExpenseSection per job and returns to th
   );
 });
 
-test("project page loads expense data only for the Expenses tab, degrading per job", async () => {
+test("project page loads expense data only for the Expenses tab, in one batch read", async () => {
   const page = await readFile(
     new URL("../../app/(app)/projects/[id]/page.tsx", import.meta.url),
     "utf8",
   );
   assert.ok(page.includes('activeTab === "expenses"'), "tab-scoped load");
-  assert.ok(page.includes("listJobExpenses"), "lists expenses via existing API helper");
-  assert.ok(page.includes("getJobCostSummary"), "summary via existing API helper");
-  assert.ok(page.includes("Job costs couldn't load."), "per-job failure degrades, never zero-invents");
+  assert.ok(page.includes("listProjectJobExpenses"), "one batch read for every job on the project");
+  assert.ok(!page.includes("listJobExpenses("), "no per-job expense fan-out");
+  assert.ok(!page.includes("getJobCostSummary("), "no per-job summary fan-out");
+  assert.ok(page.includes("Job costs couldn't load."), "failed read degrades, never zero-invents");
 });
