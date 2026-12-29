@@ -44,16 +44,62 @@ export function trustedProxyOrigins(
     const origin = parseOrigin(value);
     if (origin) origins.add(origin);
   }
-  if (trustProxyEnabled(env)) {
-    const host = context.forwardedHost?.split(",")[0]?.trim();
-    const proto = context.forwardedProto?.split(",")[0]?.trim().toLowerCase();
-    if (host && /^[a-zA-Z0-9.-]+(?::\d{1,5})?$/.test(host)) {
-      const scheme = proto === "http" || proto === "https" ? proto : "https";
-      const origin = parseOrigin(`${scheme}://${host}`);
-      if (origin) origins.add(origin);
-    }
-  }
+  const forwarded = trustedForwardedOrigin(context, env);
+  if (forwarded) origins.add(forwarded);
   return origins;
+}
+
+function trustedForwardedOrigin(
+  context: ProxyOriginContext,
+  env: Record<string, string | undefined>,
+): string | null {
+  if (!trustProxyEnabled(env)) return null;
+  const host = context.forwardedHost?.split(",")[0]?.trim();
+  const proto = context.forwardedProto?.split(",")[0]?.trim().toLowerCase();
+  if (!host || !/^[a-zA-Z0-9.-]+(?::\d{1,5})?$/.test(host)) return null;
+  const scheme = proto === "http" || proto === "https" ? proto : "https";
+  return parseOrigin(`${scheme}://${host}`);
+}
+
+function isInternalHostname(hostname: string): boolean {
+  const host = hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  return (
+    host === "localhost" ||
+    host.endsWith(".localhost") ||
+    host.endsWith(".local") ||
+    host === "::1" ||
+    host === "0.0.0.0" ||
+    /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host)
+  );
+}
+
+// The public origin a server-side redirect may target. Behind Render's edge
+// request.url is https://localhost:<port>, so building a redirect from it
+// sends the browser to the visitor's own machine (Tier 1 item 7, Dec 29
+// 2026: portal redemption). Resolution order mirrors trustedProxyOrigins:
+// the configured public app origin (APP_BASE_URL / NEXT_PUBLIC_APP_URL,
+// authoritative when set; HTTPS required in production), then the
+// edge-forwarded origin (TRUST_PROXY only, so a spoofed X-Forwarded-Host
+// can never become an open redirect), then the request origin itself when
+// it is public (direct/Vercel serving) or local development. An internal
+// request origin in production with no configured/trusted public origin
+// fails closed (null) instead of emitting a localhost redirect.
+export function resolvePublicRedirectOrigin(
+  requestUrl: string,
+  context: ProxyOriginContext = {},
+): string | null {
+  const env = context.env ?? process.env;
+  const production = env.NODE_ENV === "production";
+  for (const value of [env.APP_BASE_URL, env.NEXT_PUBLIC_APP_URL]) {
+    const origin = parseOrigin(value);
+    if (origin && (!production || origin.startsWith("https://"))) return origin;
+  }
+  const forwarded = trustedForwardedOrigin(context, env);
+  if (forwarded) return forwarded;
+  const requestOrigin = parseOrigin(requestUrl);
+  if (!requestOrigin) return null;
+  if (production && isInternalHostname(new URL(requestOrigin).hostname)) return null;
+  return requestOrigin;
 }
 
 export function isTrustedProxyOrigin(

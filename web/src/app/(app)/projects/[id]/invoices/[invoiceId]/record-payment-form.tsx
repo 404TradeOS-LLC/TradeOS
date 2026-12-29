@@ -1,7 +1,8 @@
 "use client";
 
-import { useActionState } from "react";
+import { useActionState, useEffect, useRef } from "react";
 import { recordInvoicePaymentAction } from "@/app/actions/invoices";
+import { getIdempotencyKeyStorage, resolvePaymentIdempotencyKey } from "@/lib/payment-idempotency";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -13,18 +14,47 @@ function getLocalDateInputValue(): string {
   return [today.getFullYear(), String(today.getMonth() + 1).padStart(2, "0"), String(today.getDate()).padStart(2, "0")].join("-");
 }
 
-export function RecordPaymentForm({ projectId, invoiceId, balanceDue, createRequestKey }: { projectId: string; invoiceId: string; balanceDue: number; createRequestKey: string }) {
+export function RecordPaymentForm({ projectId, invoiceId, balanceDue, createRequestKey, confirmedPaymentKey = null }: { projectId: string; invoiceId: string; balanceDue: number; createRequestKey: string; confirmedPaymentKey?: string | null }) {
   const [state, formAction, pending] = useActionState(recordInvoicePaymentAction, undefined);
+  // Tier-1 item 4: one idempotency key per payment attempt, stable
+  // across retries until confirmed. The page mints a fresh seed per
+  // server render and the action revalidates the page on every outcome
+  // (including an unconfirmed attempt that may already be committed),
+  // so the seed alone cannot be the submitted key: the resolved attempt
+  // key is persisted in sessionStorage keyed by invoice
+  // (payment-idempotency.ts, DES-10 proposal precedent) and written to
+  // the hidden input on mount and on every re-render. The in-memory ref
+  // keeps the same key across revalidation even when storage is
+  // blocked. Only the confirmed attempt's key — carried back on the
+  // success redirect — rotates to the fresh seed, so the next distinct
+  // payment never replays the confirmed one.
+  const keyInputRef = useRef<HTMLInputElement>(null);
+  const attemptKeyRef = useRef<{ invoiceId: string; key: string } | null>(null);
+  useEffect(() => {
+    const held = attemptKeyRef.current;
+    const key =
+      held && held.invoiceId === invoiceId && held.key !== confirmedPaymentKey
+        ? held.key
+        : resolvePaymentIdempotencyKey(invoiceId, createRequestKey, getIdempotencyKeyStorage(), confirmedPaymentKey);
+    attemptKeyRef.current = { invoiceId, key };
+    if (keyInputRef.current) keyInputRef.current.value = key;
+  }, [invoiceId, createRequestKey, confirmedPaymentKey]);
 
   return (
-    <form id="record-payment" action={formAction} className="scroll-mt-24 grid gap-4 rounded-xl border border-border/60 bg-muted/20 p-4">
+    <form
+      id="record-payment"
+      action={formAction}
+      // Returned errors are fulfilled actions, so React resets
+      // uncontrolled fields — reverting the hidden key to the
+      // revalidated page's fresh seed and wiping the entered payment.
+      // Keep both: a retry resubmits the same attempt (same key, same
+      // details) so the server replays instead of double-recording.
+      onReset={(event) => event.preventDefault()}
+      className="scroll-mt-24 grid gap-4 rounded-xl border border-border/60 bg-muted/20 p-4"
+    >
       <input type="hidden" name="invoiceId" value={invoiceId} />
       <input type="hidden" name="projectId" value={projectId} />
-      {/* One idempotency key per open form: a double-submit or retry of
-          this form replays the recorded payment instead of duplicating it.
-          defaultValue (uncontrolled, proposal-form precedent) keeps the
-          key stable across server re-renders of the detail page. */}
-      <input type="hidden" name="createRequestKey" defaultValue={createRequestKey} />
+      <input ref={keyInputRef} type="hidden" name="createRequestKey" defaultValue={createRequestKey} />
       <div>
         <h3 className="font-medium">Record Payment</h3>
         <p className="mt-1 text-sm text-muted-foreground">Log a deposit, progress payment, or other money you have already received for this invoice.</p>

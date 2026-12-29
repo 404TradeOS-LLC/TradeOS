@@ -663,6 +663,32 @@ describe("JobExpensesService.listByProject (Expenses-tab batch read)", () => {
     expect(batchDb.estimate.findFirst).not.toHaveBeenCalled();
   });
 
+  it("scopes the batch's latest estimate to the caller's org (Tier1 item3)", async () => {
+    batchDb.jobExpense.findMany.mockResolvedValue([]);
+    // Fake estimate table mirroring Prisma where-filtering: a newer
+    // estimate for the same project id under another org must not be
+    // picked up as this org's quoted total in any job summary.
+    const estimates = [
+      { id: "estimate-other-org", projectId: PROJECT, orgId: "org-2", totalPrice: 9999, version: 9 },
+      { id: "estimate-own-org", projectId: PROJECT, orgId: ORG, totalPrice: 800, version: 1 },
+    ];
+    batchDb.estimate.findFirst.mockImplementation(async ({ where }: any) =>
+      estimates
+        .filter((row) => row.projectId === where.projectId && (where.orgId === undefined || row.orgId === where.orgId))
+        .sort((a, b) => b.version - a.version)[0] ?? null,
+    );
+    const entries = await batchService.listByProject(PROJECT, ORG);
+    expect(batchDb.estimate.findFirst).toHaveBeenCalledWith({
+      where: { projectId: PROJECT, orgId: ORG },
+      orderBy: [{ version: "desc" }],
+    });
+    expect(entries).toHaveLength(2);
+    for (const entry of entries) {
+      expect(entry.summary.estimateId).toBe("estimate-own-org");
+      expect(entry.summary.estimatedCents).toBe(80000);
+    }
+  });
+
   it("fails closed with 404 for a cross-org or missing project and reads nothing else", async () => {
     batchDb.project.findFirst.mockResolvedValue(null);
     await expect(batchService.listByProject(PROJECT, "other-org")).rejects.toMatchObject({ statusCode: 404 });

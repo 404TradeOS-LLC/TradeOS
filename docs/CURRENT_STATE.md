@@ -1,7 +1,7 @@
 ---
 status: current
 owner: platform
-last_verified: 2026-12-25
+last_verified: 2026-12-29
 source_of_truth: true
 related_code:
   - app/modules/auth
@@ -99,6 +99,70 @@ related_code:
   - web/src/lib/cached-org-reads.ts
   - .github/workflows/verify-repository.yml
 ---
+
+## Dec 29 state — merge trains complete, Render staging live, queue 2 held (2026-12-29)
+
+This section supersedes the branch-status claims in the dated sections
+below it. Most slices described below as "on branch", "draft PR",
+"held", or "not merged" merged to `main` in the Dec 28–29 trains;
+`main` is `5d17f3c64` (#1740, merged 2026-12-29). The dated sections
+remain the record of how each slice was built, not current merge
+status. Merging enabled nothing: dark slices stay dark (flags OFF),
+nothing was sent, and production was not touched by the trains.
+
+**Trains landed (Dec 28–29):** integration batch 1 #1727
+(`cdf59d862`), batch 2 #1728 (`208cafe45`), Train C-M1 migrations
+#1729 (`7a20b97fb`), Train C batch 3 Copperline/518 #1730
+(`e1aff6b20`), batch 4 #1731 (`cbdeeebf9`), Train C-M2 migrations
+#1732 (`63dbee23d`), batch 5 docs/fixall #1733 (`a4930ed4f`), sprint
+status reconciliation #1734 (`af574ebd8`), batch 6 fixall/nav #1735
+(`708032a5a`), batch 7 spine #1736 (`c6701ce3e`), C-M3 migrations
+#1737 (`1e583724a`), C-M4 enable stack #1738 (`ce99f7d90`, carrying
+#1631 dark), batch 8 Site Visit/Athena/web #1739 (`7e415b11c`), and
+batch 9 remainder #1740 (`5d17f3c64`, including the Render config),
+plus Dec 28 residue merges #1666, #1676, #1685, #1692, #1697, and
+#1709. The queue went 103 → 2 open. Billy's Dec 28 undraft-all +
+merge-trains authorization was scoped to that queue and does not
+generalize to future non-READY merges, production enablement, or
+sends. The enable stack's 5 migrations are staging-proven and
+production-approved/applied (no production migration click remains
+for that stack); the features stay flag-OFF pending their own staging
+proof and Billy's enablement word.
+
+**Queue: 2 open PRs, both held.** #1621 (S097 customer-portal beta
+evidence, draft, `status:do-not-merge` +
+`pr-commander:needs-founder`, gated on S094 DONE) and #1719 (Prisma
+6.19.3 → 8.0.1, `status:do-not-merge` +
+`pr-commander:needs-founder`; Prisma 8 removes `prisma generate`, so
+it needs a dedicated lane). #1711 (Heroku) and #1712 (Render branch
+PR) closed superseded. Issues #927/#1664 closed; 9 remain open (518,
+719, 735, 910, 1425, 1479, 1486, 1531, 1610).
+
+**Serving:** Vercel production + staging remain paused (402
+`DEPLOYMENT_DISABLED`, fair-use Fluid Active CPU pause ending
+2027-01-23; Billy Dec 25 chose stay-local over paid options — do not
+re-pitch). Production is behind `main` (drift #1531) and untouched
+until Vercel returns. Render free staging is live
+(`https://tradeos-staging-ja6g.onrender.com`, live 200 at `c7c363808`
+verified 2026-12-29, behind `main` — re-verify the serving SHA before
+claiming Render serves `main`); signed-in synthetic mutation proof
+passed there, Athena fails closed (no Gemini key), and Render
+pixel-accepts (Site Visit, Athena operator, Settings/Costbook,
+Today/nav) are still owed. The Render section below ("not merged to
+main") is superseded: the Render config is on `main` via batch 9.
+
+**Not DONE / still gated:** S094 merged but not DONE (retained
+evidence narrow-failed rendered Today; budgets unchanged; rerun at
+Vercel restore, not on Render free-tier CPU), so S097 stays gated;
+S048 not DONE (founder PENDING rows). Beta posture unchanged: founder
+dogfooding only. Dec 29 late-bot audit of the merged batches found
+~43 unaddressed findings (8 P1/Major): Tier 1 items 3–7 affect the
+Render staging surface now (expenses `orgId` filter, payment
+idempotency, CRM cap, Site Visit capture reset, portal redemption
+redirect), and Tier 1 items 1, 2, 8 gate dark enablement
+(project-messaging scoping/RLS, `payment_disputes` live RLS
+coverage). Dark features do not enable until their gates clear,
+staging proof passes, and Billy gives the enablement word.
 
 ## Project-detail payload narrowing + tenant-index declarations — draft PR #1666 (2026-12-27)
 
@@ -280,6 +344,22 @@ sequencing with Lane A / route cleanup. This is draft-only: not merged, not
 deployed, and not live in any environment — serving is paused, and it needs
 Billy's pixel call plus merge-train sequencing before it can land.
 
+## Customer list silent 100-row cap — fixed on branch `fix/tier1-crm-cap-dec29`, draft held PR, not merged (2026-12-29)
+
+Tier 1 item 5: `CrmService.listCustomers` defaulted to `take: 100`, so the
+Customers directory, its client-side search, and the project customer
+pickers silently lost every customer past the first 100 (staging held 639).
+Now: no explicit bound returns every matching row; `listCustomersPage`
+returns `{ items, total, limit, offset, hasMore, nextOffset }`;
+`GET /api/v1/customers` accepts `offset` and reports `X-Total-Count` /
+`X-Limit` / `X-Offset` / `X-Has-More` over the unchanged bare-array body;
+the web `listCustomers` client pages through offsets until the total is
+collected when the caller passes no explicit bound (explicit bounded
+searches, e.g. duplicate-check, keep full-page-means-incomplete
+semantics). Name-then-id ordering keeps offset pages stable. Draft held
+(`status:do-not-merge`), not merged, not deployed; staging proof owed
+after merge + promotion.
+
 ## Estimates list parity + nav dedupe — implemented on branch stacked on #1686, not merged (2026-12-27)
 
 Branch `audit/estimates-list-nav-dec27` (lane 14/17, draft,
@@ -394,6 +474,20 @@ it). Keyed refund retries replay/reconcile the original refund row
 instead of reserving a second refund; S103 livemode fence unchanged.
 Draft held `status:do-not-merge`; migration staged only — not applied to
 staging or production, no merge/deploy while serving is paused.
+
+Tier-1 item 4 follow-up (2026-12-29, branch
+`fix/tier1-payment-idempotency-dec29`, draft held): the record-payment
+form's key was only the per-render server seed, and the action
+revalidates the detail page on failure/unconfirmed outcomes while React
+resets the uncontrolled form — so a retry submitted a regenerated key
+and could double-record an already-committed payment. The attempt key
+is now persisted in sessionStorage keyed by invoice
+(`web/src/lib/payment-idempotency.ts`, DES-10 proposal precedent),
+resolved into the hidden input on every render, held in-memory across
+revalidation, and protected from form reset; it rotates only on the
+confirmed success landing (`?paymentRecorded=1&key=…`, including the
+reconciled-unconfirmed path), which retires exactly the confirmed key.
+Web-only; no schema/API change. Not merged or deployed.
 ## Manual discount / stated total — Lane A (2026-12-26, local/unpushed, dark)
 
 Contractor-entered discount or stated pre-tax total in the estimate builder Price stage (Crowell pattern: 27h × $30 = $810 → Discount −$10.00 → $800.00), distinct from the Athena stated-total parser whose variance≠0 refusal (§12) is untouched. Fixed dollars off the pre-tax sell price in `recalculate()`; proposal/portal (whole-dollar)/PDF summary/send snapshot/invoice `Discount` line all foot. Guards refuse over-discount, negative, NaN/Infinity, and past-`Decimal(14,2)` values in controller + service. Additive migration `20261226210000_add_estimate_manual_discount`; entry dark behind `ESTIMATE_MANUAL_DISCOUNT_ENABLED` (default OFF), stored discount always foots, clearing always works. Built local/unpushed on `local/lane-a-stated-total-dec26`; not merged, not deployed, production entry still blocked by the serving pause.
@@ -441,6 +535,14 @@ success kept, retry uploads only the failures). The photo action proves
 project visibility, `crm.write`, and visit ownership before the privileged
 Storage upload. Draft `status:do-not-merge` only — not merged, not
 deployed; staging proof with real camera photos remains owed at restore.
+Update (2026-12-29): #1670/#1694 landed on main via integration Batch 8;
+branch `fix/tier1-sitevisit-reset-dec29` (draft held, not merged) fixes
+#1694's two P2 review findings — capture state (request key, saved-visit
+target, selected photos/preview URLs, results, both note boxes) now resets
+after a fully successful Finish Visit so the next capture cannot overwrite
+the previous visit (retry state is retained only for partial photo
+failure), and the photo picker is disabled while a save/upload batch is
+pending so mid-batch picks cannot be silently dropped.
 ## Athena operator cleanup — on branch, dark, not deployed (2026-12-27)
 
 Branch `prep/cleanup-athena-operator-dec27` (PR #1687, stacked on

@@ -126,6 +126,12 @@ export function RescheduleSiteVisitForm({
   );
 }
 
+function newCaptureRequestKey() {
+  return typeof crypto !== "undefined" && "randomUUID" in crypto
+    ? crypto.randomUUID()
+    : `capture-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+
 /**
  * Simplified capture (Billy, Dec 27 2026): photos + exactly two note boxes —
  * Scope notes and Punch / materials — then Finish Visit. GPS, arrival/
@@ -158,15 +164,19 @@ export function SiteVisitForm({
   editingVisit?: SiteVisit | null;
 }) {
   const router = useRouter();
-  const [captureRequestKey] = useState(() =>
-    typeof crypto !== "undefined" && "randomUUID" in crypto
-      ? crypto.randomUUID()
-      : `capture-${Date.now()}-${Math.random().toString(36).slice(2)}`
-  );
-  const visit = editingVisit ?? scheduledVisit;
+  const [captureRequestKey, setCaptureRequestKey] = useState(newCaptureRequestKey);
   // Set once the visit itself is saved; photo uploads and retries target it.
   const [savedSiteVisitId, setSavedSiteVisitId] = useState<string | null>(null);
-  const visitId = savedSiteVisitId ?? visit?.id ?? null;
+  // The visit a fully successful save just completed. Success navigates to
+  // the intake page already on screen, so this form stays mounted with its
+  // props briefly stale; until the refresh lands, the completed scheduled
+  // visit must not be targeted again. Editing it later (?edit=latest) still
+  // targets it explicitly.
+  const [completedSiteVisitId, setCompletedSiteVisitId] = useState<string | null>(null);
+  const propVisitId =
+    editingVisit?.id ??
+    (scheduledVisit && scheduledVisit.id !== completedSiteVisitId ? scheduledVisit.id : null);
+  const visitId = savedSiteVisitId ?? propVisitId;
   // Each selected photo carries its thumbnail object URL ("" for HEIC,
   // which most browsers cannot render); URLs are revoked on remove/retry.
   const [selectedPhotos, setSelectedPhotos] = useState<Array<{ file: File; previewUrl: string }>>([]);
@@ -177,6 +187,7 @@ export function SiteVisitForm({
   const [progress, setProgress] = useState<string | null>(null);
   const [isPending, setIsPending] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const formRef = useRef<HTMLFormElement>(null);
   const punchMaterialsDefault = editingVisit
     ? [...(editingVisit.detailsJson?.punchList ?? []), ...(editingVisit.detailsJson?.materialsNeeded ?? [])].join("\n")
     : "";
@@ -185,6 +196,32 @@ export function SiteVisitForm({
     const previewable =
       file.type.startsWith("image/") && file.type !== "image/heic" && file.type !== "image/heif";
     return { file, previewUrl: previewable ? URL.createObjectURL(file) : "" };
+  }
+
+  // After a fully successful save the next capture starts blank: fresh
+  // request key, no saved-visit target, photos/results cleared with their
+  // preview URLs revoked, and both note boxes emptied (they are
+  // uncontrolled, so clearing state alone would leave the typed text).
+  // Retry state is retained only for incomplete saves (partial photo
+  // failure), which never reach this reset.
+  function resetCompletedCapture(completedVisitId: string) {
+    selectedPhotos.forEach((entry) => {
+      if (entry.previewUrl) URL.revokeObjectURL(entry.previewUrl);
+    });
+    setSelectedPhotos([]);
+    setPhotoResults([]);
+    setError(null);
+    setSavedSiteVisitId(null);
+    setCompletedSiteVisitId(completedVisitId);
+    setCaptureRequestKey(newCaptureRequestKey());
+    if (fileInputRef.current) fileInputRef.current.value = "";
+    const form = formRef.current;
+    if (form) {
+      for (const name of ["notes", "punchMaterials"]) {
+        const field = form.elements.namedItem(name);
+        if (field instanceof HTMLTextAreaElement) field.value = "";
+      }
+    }
   }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -261,7 +298,9 @@ export function SiteVisitForm({
         return;
       }
 
-      // 3) Everything landed: back to intake, preserving the Job context.
+      // 3) Everything landed: reset so the next capture cannot overwrite
+      // this visit, then back to intake, preserving the Job context.
+      resetCompletedCapture(targetVisitId);
       router.push(jobId ? `/projects/${projectId}/intake?job=${encodeURIComponent(jobId)}` : `/projects/${projectId}/intake`);
       router.refresh();
     } catch {
@@ -291,7 +330,7 @@ export function SiteVisitForm({
       </CardHeader>
 
       <CardContent className="pt-5">
-        <form onSubmit={handleSubmit} className="flex flex-col gap-5">
+        <form ref={formRef} onSubmit={handleSubmit} className="flex flex-col gap-5">
           <input type="hidden" name="projectId" value={projectId} />
           {jobId ? <input type="hidden" name="jobId" value={jobId} /> : null}
           {visitId ? <input type="hidden" name="visitId" value={visitId} /> : null}
@@ -319,6 +358,7 @@ export function SiteVisitForm({
               accept="image/*"
               capture="environment"
               multiple
+              disabled={isPending}
               className="mt-3"
               onChange={(event) => {
                 const picked = Array.from(event.target.files ?? []).filter((file) => file.size > 0);

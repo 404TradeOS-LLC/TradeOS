@@ -1,8 +1,7 @@
 ---
 status: current
 owner: platform
-last_verified: 2026-12-26
-last_verified: 2026-12-25
+last_verified: 2026-12-29
 source_of_truth: true
 related_docs:
   - docs/TRADEOS_BIBLE.md
@@ -12,6 +11,80 @@ related_docs:
   - docs/REPOSITORY_GOVERNANCE.md
   - docs/agent-prompts/NEXT_SPRINT_PROTOCOL.md
 ---
+
+## Governance reconciliation — merge trains complete, Render staging live (2026-12-29)
+
+This section supersedes the queue/serving claims in the dated sections
+below it. Those sections remain the record of how each slice was built;
+where they say "draft", "not merged", "zero open PRs", or "local-only",
+read them as history, not current state.
+
+- Live state verified 2026-12-29: `main` is `5d17f3c64` (#1740,
+  integration batch 9 remainder, merged 2026-12-29). The Dec 28–29 merge
+  trains are complete: integration batches #1727–#1740 (batch 1, batch 2,
+  Train C batches 3–5, Train C-M1/C-M2 migrations, batch 6, batch 7,
+  C-M3 migrations #1737, C-M4 enable stack #1738 carrying #1631, batch 8
+  #1739, batch 9 #1740) plus the Dec 28 residue merges (#1666, #1676,
+  #1685, #1692, #1697, #1709). Billy's Dec 28 undraft-all + merge-trains
+  authorization was scoped to that queue; it does not generalize to
+  future non-READY merges, production enablement, or sends. Merging
+  enabled nothing: dark slices stay dark (flags OFF), nothing was sent,
+  and production was not touched by the trains.
+- Open PR queue is 2, both held: #1621 (S097 customer-portal beta
+  evidence, draft, `status:do-not-merge` +
+  `pr-commander:needs-founder`; gated on S094 DONE) and #1719 (Prisma
+  6.19.3 → 8.0.1 Dependabot bump, `status:do-not-merge` +
+  `pr-commander:needs-founder`; the Prisma 8 CLI removes
+  `prisma generate`, so it needs a dedicated lane, not a queue merge).
+  #1711 (Heroku) and #1712 (Render branch PR) closed superseded; the
+  Render config reached `main` in batch 9. Issues #927 and #1664 are
+  closed; 9 issues remain open (518, 719, 735, 910, 1425, 1479, 1486,
+  1531, 1610).
+- Serving: Vercel production + staging remain paused (402
+  `DEPLOYMENT_DISABLED`, team-wide fair-use Fluid Active CPU pause,
+  ends 2027-01-23; Billy Dec 25 chose stay-local/max-parallel-lanes over
+  the paid options — do not re-pitch). Production is behind `main`
+  (drift tracked in #1531) and stays untouched until Vercel returns.
+  Render free staging is live
+  (`https://tradeos-staging-ja6g.onrender.com`, verified live 200 at
+  `c7c363808` on 2026-12-29, behind `main` — do not claim Render serves
+  `main` without re-verifying the serving SHA). Signed-in mutation proof
+  passed on Render staging (synthetic customer create/list/PDF/delete);
+  Athena fails closed there (no Gemini key). Render pixel-accepts
+  (Site Visit, Athena operator, Settings/Costbook, Today/nav) are still
+  owed.
+- Enable stack #1631 landed dark inside #1738: its 5 migrations are
+  staging-proven and production-approved/applied (Billy's approval; no
+  production migration click remains for that stack). That is not
+  enablement — the associated features stay flag-OFF until their own
+  staging proof and Billy's enablement word.
+- S094 remains merged but not DONE: retained evidence narrow-failed
+  rendered Today, budgets/sample floors unchanged (optimize, never
+  re-anchor), and the rerun stays at Vercel restore — Render free-tier
+  CPU cannot honestly rerun it. S097 stays behind S094 DONE; S048
+  remains not DONE (founder PENDING rows not reconstructable). Beta
+  posture unchanged: founder dogfooding only until Billy reopens
+  outside beta.
+- Late-bot follow-ups (Dec 29 audit of the Dec 28–29 merged batches,
+  bot-reviewer wait skipped per Billy Dec 28): ~43 unique unaddressed
+  findings, 8 P1/Major. Tier 1 items 3–7 affect the Render staging
+  surface being pixel-accepted now (expenses `orgId` filter, payment
+  idempotency key regeneration, CRM 100-row cap, Site Visit capture
+  reset, portal redemption localhost redirect); Tier 1 items 1, 2, 8
+  gate dark enablement (project-messaging portal history scoping,
+  portal message activity RLS, `payment_disputes` live RLS coverage).
+  No follow-up PR/issue existed at audit time; late findings are
+  follow-up lanes, not a reason to reopen merged batches.
+- Next: Render pixel-accepts + Tier 1 live-staging fixes; dark
+  enablement only after its gate list clears and staging proof passes;
+  at Vercel restore, production drift #1531, #1479/#1486 (fixes merged,
+  issues open), #518 prep, #735, #910 Preview pilot, then the S094
+  evidence rerun → Suite B / S061–S063 → S097 → S102 chain. Hard gates
+  unchanged: passwords, money, invoices/payments/customer money,
+  production deletion beyond clearly synthetic records, pushing to
+  main, Crowell Condo Two stop, production-environment approval is
+  Billy's click. This reconciliation itself lands via a draft held PR;
+  no merge was authorized in this lane.
 
 ## S094 remaining-optimization audit — 2026-12-27
 

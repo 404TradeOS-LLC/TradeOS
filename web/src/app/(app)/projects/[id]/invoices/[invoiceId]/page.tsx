@@ -25,6 +25,7 @@ import {
 import { getLatestPaymentFailure, isInvoicePayableStatus } from "@/lib/invoice-presentation";
 import { getSessionToken } from "@/lib/session";
 import { RecordPaymentForm } from "./record-payment-form";
+import { ClearPaymentAttemptKey } from "@/components/invoices/clear-payment-attempt-key";
 import {
   PaymentDisputeBanner,
   PaymentDisputeCard,
@@ -68,8 +69,16 @@ function MoneyMetric({
   );
 }
 
-export default async function InvoiceDetailPage({ params }: { params: Promise<{ id: string; invoiceId: string }> }) {
+export default async function InvoiceDetailPage({ params, searchParams }: { params: Promise<{ id: string; invoiceId: string }>; searchParams: Promise<{ paymentRecorded?: string; key?: string }> }) {
   const { id: projectId, invoiceId } = await params;
+  // Tier-1 item 4: only the record-payment action's confirmed success
+  // redirect carries this marker + the attempt key it confirmed. The
+  // form rotates that exact key for the next payment; when the payment
+  // paid the invoice in full (no form rendered), the clear component
+  // retires it. Ordinary visits carry no marker and never touch the
+  // stored attempt key, so an unconfirmed attempt keeps its key.
+  const { paymentRecorded, key: confirmedPaymentKeyParam } = await searchParams;
+  const confirmedPaymentKey = paymentRecorded === "1" && confirmedPaymentKeyParam ? confirmedPaymentKeyParam : null;
   const token = await getSessionToken();
   const [project, invoice, settings] = await Promise.all([
     getProject(token ?? "", projectId),
@@ -160,6 +169,9 @@ export default async function InvoiceDetailPage({ params }: { params: Promise<{ 
 
   return (
     <div className="flex flex-col gap-5">
+      {confirmedPaymentKey && !canShowPaymentEntry ? (
+        <ClearPaymentAttemptKey invoiceId={invoice.id} confirmedKey={confirmedPaymentKey} />
+      ) : null}
       <PageHeader
         title={`Invoice #${invoice.invoiceNumber}`}
         breadcrumbs={[
@@ -466,7 +478,7 @@ export default async function InvoiceDetailPage({ params }: { params: Promise<{ 
                 ) : null}
 
                 {canShowPaymentEntry ? (
-                  <RecordPaymentForm projectId={projectId} invoiceId={invoice.id} balanceDue={invoice.balanceDue} createRequestKey={randomUUID()} />
+                  <RecordPaymentForm projectId={projectId} invoiceId={invoice.id} balanceDue={invoice.balanceDue} createRequestKey={randomUUID()} confirmedPaymentKey={confirmedPaymentKey} />
                 ) : null}
 
                 {!canRecordPayment && isInvoicePayableStatus(invoice.status) ? (

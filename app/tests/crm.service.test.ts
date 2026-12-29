@@ -1,6 +1,7 @@
 type MockPrisma = {
   customer: {
     findMany: jest.Mock;
+    count: jest.Mock;
     create: jest.Mock;
     findFirst: jest.Mock;
     update: jest.Mock;
@@ -55,6 +56,7 @@ type MockPrisma = {
 const mockPrisma: MockPrisma = {
   customer: {
     findMany: jest.fn(),
+    count: jest.fn(),
     create: jest.fn(),
     findFirst: jest.fn(),
     update: jest.fn(),
@@ -154,9 +156,63 @@ describe("CrmService", () => {
           { phone: { contains: "Smith", mode: "insensitive" } },
         ],
       },
-      orderBy: { name: "asc" },
+      orderBy: [{ name: "asc" }, { id: "asc" }],
       take: 25,
+      skip: 0,
     });
+  });
+
+  it("returns every customer when no limit is given instead of silently truncating at 100", async () => {
+    const rows = Array.from({ length: 150 }, (_, index) => ({ id: `customer-${index}` }));
+    mockPrisma.customer.findMany.mockResolvedValue(rows);
+
+    const result = await new CrmService().listCustomers("org-1");
+
+    expect(result).toHaveLength(150);
+    const call = mockPrisma.customer.findMany.mock.calls[0][0];
+    expect(call).not.toHaveProperty("take");
+    expect(call).not.toHaveProperty("skip");
+    expect(call.where).toEqual({ orgId: "org-1", deletedAt: null });
+  });
+
+  it("pages past the first page with a total so search matches beyond it are reachable", async () => {
+    mockPrisma.customer.findMany.mockResolvedValue([{ id: "customer-101", name: "Zebra Smith" }]);
+    mockPrisma.customer.count.mockResolvedValue(101);
+
+    const page = await new CrmService().listCustomersPage("org-1", { query: "Smith", limit: 100, offset: 100 });
+
+    expect(page).toEqual({
+      items: [{ id: "customer-101", name: "Zebra Smith" }],
+      total: 101,
+      limit: 100,
+      offset: 100,
+      hasMore: false,
+      nextOffset: null,
+    });
+    // The total counts the same searched set the page is drawn from.
+    expect(mockPrisma.customer.count).toHaveBeenCalledWith({
+      where: expect.objectContaining({
+        orgId: "org-1",
+        deletedAt: null,
+        OR: expect.arrayContaining([{ name: { contains: "Smith", mode: "insensitive" } }]),
+      }),
+    });
+    expect(mockPrisma.customer.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ take: 100, skip: 100, orderBy: [{ name: "asc" }, { id: "asc" }] })
+    );
+  });
+
+  it("reports hasMore and nextOffset when a page does not cover the total", async () => {
+    mockPrisma.customer.findMany.mockResolvedValue(Array.from({ length: 100 }, (_, index) => ({ id: `c-${index}` })));
+    mockPrisma.customer.count.mockResolvedValue(639);
+
+    const page = await new CrmService().listCustomersPage("org-1");
+
+    expect(page.total).toBe(639);
+    expect(page.limit).toBe(100);
+    expect(page.offset).toBe(0);
+    expect(page.hasMore).toBe(true);
+    expect(page.nextOffset).toBe(100);
   });
 
   it("reloads only active addresses and customer-linked projects in the organization", async () => {

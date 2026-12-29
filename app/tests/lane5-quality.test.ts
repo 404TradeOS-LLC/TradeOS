@@ -41,10 +41,12 @@ describe("lane5 quality/security/perf sweep", () => {
     expect(src).not.toMatch(/logoUrl: stringField/);
   });
 
-  it("customer list and athena alerts are capped by default", () => {
+  it("customer list never silently truncates; explicit pages are clamped, athena alerts capped", () => {
     const crm = read("modules/crm/service.ts");
-    expect(crm).toContain("? CUSTOMER_LIST_DEFAULT_LIMIT");
-    expect(crm).toContain("take: limit,");
+    // Tier 1 item 5 (#1745): no default cap hiding customers past 100.
+    expect(crm).toContain("options.limit === undefined && options.offset === undefined");
+    expect(crm).toContain("take: clampCustomerListLimit(options.limit),");
+    expect(crm).toContain("take: limit, skip: offset");
     expect(read("modules/athena-observability/alerts.ts")).toContain("take: 200,");
   });
 
