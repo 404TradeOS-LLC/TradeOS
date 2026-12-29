@@ -1,0 +1,266 @@
+name: ABC Layerbase staging catalog delta sync (scheduled, gated draft)
+
+# DRAFT — NOT ENABLED. Daily delta maintenance for the ABC Supply
+# sandbox catalog in the persistent Layerbase staging database
+# `tradeos_abc_catalog_staging` (issue #735 maintain leg). Sandbox only:
+# never prices, never SupplierProduct/Material rows, never customer
+# data, and never ABC production (separate issue #719, not touched by
+# this workflow in any state).
+#
+# Why this file exists before the delta importer does: the first full
+# import completed 2026-12-14 (262,865 items, zero drift) and nothing
+# has refreshed the catalog since — every `abc-*.yml` workflow is
+# `workflow_dispatch`-only. ABC's delta window
+# (`sinceLastModifiedDateTime`) reaches back at most 7 days, so a delta
+# can only maintain a catalog whose last successful sync is inside that
+# window. Once the last sync is more than 7 days old (true as of
+# 2026-12-24, ~10 days), the next refresh MUST be a full reconciliation
+# through abc-layerbase-staging-import.yml first; only then can a daily
+# delta keep the catalog inside the window. See "Staleness and the
+# 7-day delta window" in docs/operations/ABC_SUPPLY_CATALOG_IMPORT.md.
+#
+# Fail-closed gating (repo convention, cf. merge-queue.yml
+# TRADEOS_MERGE_QUEUE_ENABLED and pr-commander.yml
+# TRADEOS_PR_COMMANDER_*_ENABLED): the schedule is present, but the job
+# is skipped unless the repository variable
+# TRADEOS_ABC_CATALOG_DELTA_SYNC_ENABLED is exactly 'true'. A manual
+# dispatch additionally requires the exact confirmation
+# SYNC_ABC_SANDBOX_CATALOG_DELTA. Even with both, the job refuses to
+# run until a delta importer exists in the checkout, and its final step
+# is an explicit not-implemented failure — enabling the variable early
+# produces red runs and zero writes, never a silent partial sync.
+#
+# Enabling checklist (in order; do not set the variable before 1-4):
+# 1. Land a delta importer: `sinceLastModifiedDateTime` support in the
+#    catalog client/importer, a `--delta` mode (or equivalent) on
+#    app/scripts/run-abc-catalog-import.ts, run kind 'delta',
+#    abc_catalog_sync_state.last_delta_at advanced only on success, and
+#    the same advisory lock / headroom / price-key guards as full import.
+# 2. Replace the not-implemented final step below with the real CLI
+#    invocation plus report validation (counts only, same contract as
+#    the full-import workflow).
+# 3. Run a full reconciliation first if the last successful sync is
+#    more than 7 days old (the window check below enforces this).
+# 4. Prove one manual dispatch with dry_run = true, then one live
+#    manual dispatch, against staging Layerbase.
+# 5. Only then set TRADEOS_ABC_CATALOG_DELTA_SYNC_ENABLED = 'true'
+#    (repository variable; owner action). Unsetting it, or setting it
+#    to anything else, disables the schedule again.
+#
+# Secrets: names only, all in the existing `abc-sandbox` environment —
+# the same set the full-import workflow uses. No new secret is needed
+# and none may be added for this draft:
+#   ABC_SUPPLY_SANDBOX_CLIENT_ID / ABC_SUPPLY_SANDBOX_CLIENT_SECRET
+#   ABC_CATALOG_WRITE_DATABASE_URL (writer-role URL,
+#     sslmode=verify-full; wired to DATABASE_URL at runtime, never the
+#     application Supabase DATABASE_URL)
+# The reader URL stays in the Vercel staging backend only, never here.
+#
+# Deletions: a delta that reports an item Inactive (or stops returning
+# it) soft-deactivates the stored row (`is_displayable = false`) as a
+# tombstone. Rows are never hard-deleted and the catalog is never
+# purged silently; if ABC narrows or withdraws permission for the
+# interim store, disable the variable, stop dispatching, and handle the
+# stored copy per ABC's direction (design #1271 §6).
+on:
+  schedule:
+    # Daily 08:17 UTC (03:17 EST / 04:17 EDT) — overnight US Eastern,
+    # off the top of the hour. Daily cadence keeps the last successful
+    # sync well inside ABC's 7-day delta window, with ~6 days of slack
+    # for a failed run to be noticed and repaired before a full
+    # reconciliation becomes mandatory again.
+    - cron: "17 8 * * *"
+  workflow_dispatch:
+    inputs:
+      confirmation:
+        description: Type SYNC_ABC_SANDBOX_CATALOG_DELTA to request a manual delta sync into Layerbase staging
+        required: true
+        type: string
+      dry_run:
+        description: Count what would change; write nothing (manual dispatch only; scheduled runs are live once enabled)
+        type: boolean
+        required: true
+        default: true
+      db_capacity_bytes:
+        description: Total database capacity in bytes for the headroom gate (5 GiB = Layerbase Free shared cap)
+        type: number
+        required: true
+        default: 5368709120
+      db_min_free_bytes:
+        description: Space to reserve between batches (default 256 MiB; minimum 128 MiB, per #1267)
+        type: number
+        required: true
+        default: 268435456
+
+permissions:
+  contents: read
+
+concurrency:
+  # Deliberately the SAME group as abc-layerbase-staging-import.yml:
+  # GitHub concurrency groups are repository-wide, so a delta run queues
+  # behind a full import (and vice versa) instead of racing it. The
+  # importer's advisory lock is the second line of defence, not the
+  # only one. Never cancel a catalog write in progress.
+  group: abc-layerbase-staging-import
+  cancel-in-progress: false
+
+jobs:
+  delta:
+    name: ABC Layerbase staging catalog delta sync (gated draft)
+    # Fail closed: main only, enable variable exactly 'true', and a
+    # manual dispatch must carry the exact confirmation. Scheduled runs
+    # have no inputs, so the confirmation arm applies to dispatch only.
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      vars.TRADEOS_ABC_CATALOG_DELTA_SYNC_ENABLED == 'true' &&
+      (github.event_name == 'schedule' ||
+       inputs.confirmation == 'SYNC_ABC_SANDBOX_CATALOG_DELTA')
+    runs-on: ubuntu-latest
+    environment: abc-sandbox
+    timeout-minutes: 180
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Refuse until the delta importer lands (fail closed)
+        # This draft must never become a live sync by accident. Until
+        # the checkout carries delta support, an enabled run stops here
+        # with zero provider calls and zero writes.
+        run: |
+          set -euo pipefail
+          if ! grep -q -- "--delta" scripts/run-abc-catalog-import.ts ||
+             ! grep -rq "sinceLastModifiedDateTime" modules/supplier-integration/ scripts/run-abc-catalog-import.ts; then
+            echo "::error::No delta importer in this checkout (no --delta mode / sinceLastModifiedDateTime support). This workflow is a gated draft: land the delta importer and replace the not-implemented step before enabling TRADEOS_ABC_CATALOG_DELTA_SYNC_ENABLED. Nothing was read from ABC and nothing was written."
+            exit 1
+          fi
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - name: Install app dependencies
+        run: npm ci
+
+      - name: Wire persistent target from writer secret
+        # Same fail-closed wiring as the full-import workflow: each job
+        # validates the secret independently and never falls back to the
+        # application database. The secret value is never echoed.
+        env:
+          WRITE_URL: ${{ secrets.ABC_CATALOG_WRITE_DATABASE_URL }}
+          DB_CAPACITY_BYTES: ${{ inputs.db_capacity_bytes || '5368709120' }}
+          DB_MIN_FREE_BYTES: ${{ inputs.db_min_free_bytes || 268435456 }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${WRITE_URL:-}" ]]; then
+            echo "::error::ABC_CATALOG_WRITE_DATABASE_URL is not set in the abc-sandbox environment. Owner action: place the Layerbase writer-role URL there (sslmode=verify-full) before enabling delta sync."
+            exit 1
+          fi
+          case "${WRITE_URL}" in
+            *sslmode=verify-full*) ;;
+            *)
+              echo "::error::ABC_CATALOG_WRITE_DATABASE_URL must include sslmode=verify-full; refusing to connect without certificate and hostname verification."
+              exit 1
+              ;;
+          esac
+          case "${WRITE_URL}" in
+            # '*.co' also matches '.com' (supabase.com contains supabase.co), so no second alternative is needed.
+            *supabase.co*)
+              echo "::error::ABC_CATALOG_WRITE_DATABASE_URL points at a Supabase host. This workflow must never use the application DATABASE_URL; it targets the Layerbase staging catalog only."
+              exit 1
+              ;;
+          esac
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends postgresql-client
+          {
+            echo "DATABASE_URL=${WRITE_URL}"
+            echo "ABC_CATALOG_DB_CAPACITY_BYTES=${DB_CAPACITY_BYTES}"
+            echo "ABC_CATALOG_DB_MIN_FREE_BYTES=${DB_MIN_FREE_BYTES}"
+          } >> "${GITHUB_ENV}"
+
+      - name: Refuse when the last successful sync is outside the 7-day delta window
+        # ABC's sinceLastModifiedDateTime reaches back at most 7 days.
+        # A delta started from an older checkpoint would silently miss
+        # changes, so fail closed and name the recovery: a full
+        # reconciliation through abc-layerbase-staging-import.yml.
+        # Read-only: this step writes nothing.
+        env:
+          DATABASE_URL: ${{ env.DATABASE_URL }}
+        run: |
+          set -euo pipefail
+          # libpq rejects Prisma-only query parameters (?schema=public).
+          psql_url="$(printf '%s' "${DATABASE_URL}" | sed -E 's/[?&]schema=[^&]*//g')"
+          # sslmode=verify-full needs a root CA file; the runner has none
+          # at ~/.postgresql/root.crt, so point libpq at the system
+          # trusted roots instead (same append as the full-import
+          # workflow). Full verification still holds.
+          case "${psql_url}" in
+            *sslrootcert=*) ;;
+            *"?"*) psql_url="${psql_url}&sslrootcert=system" ;;
+            *) psql_url="${psql_url}?sslrootcert=system" ;;
+          esac
+          # Free databases sleep after 15 minutes idle and wake in 1-5 s;
+          # allow a few bounded reconnects for the wake, then fail.
+          export PGCONNECT_TIMEOUT=60
+          last_sync_epoch=""
+          for _ in $(seq 1 3); do
+            if last_sync_epoch="$(psql "${psql_url}" -X -v ON_ERROR_STOP=1 -Atqc "select coalesce(extract(epoch from greatest(last_full_sync_at, last_delta_at))::bigint, 0) from public.abc_catalog_sync_state where id = 'abc-catalog'")"; then
+              break
+            fi
+            last_sync_epoch=""
+            sleep 10
+          done
+          if [[ ! "${last_sync_epoch}" =~ ^[0-9]+$ ]]; then
+            echo "::error::Could not read abc_catalog_sync_state from the Layerbase staging database; refusing to delta-sync without a last-sync reading."
+            exit 1
+          fi
+          if [[ "${last_sync_epoch}" -eq 0 ]]; then
+            echo "::error::No successful full or delta sync is recorded in abc_catalog_sync_state. A delta cannot establish the catalog: run a full import through abc-layerbase-staging-import.yml first."
+            exit 1
+          fi
+          now_epoch="$(date -u +%s)"
+          age_seconds="$((now_epoch - last_sync_epoch))"
+          age_days="$((age_seconds / 86400))"
+          echo "Last successful sync was ${age_days} day(s) ago (epoch ${last_sync_epoch})."
+          {
+            echo "## ABC catalog delta sync — staleness check"
+            echo ""
+            echo "| Field | Result |"
+            echo "|---|---|"
+            echo "| Last successful sync age | ${age_days} day(s) |"
+            echo "| Delta window | 7 days (sinceLastModifiedDateTime) |"
+          } >> "${GITHUB_STEP_SUMMARY}"
+          if [[ "${age_seconds}" -ge $((7 * 86400)) ]]; then
+            echo "::error::Last successful sync is ${age_days} day(s) old, outside ABC's 7-day delta window. A delta would silently miss changes: run a FULL reconciliation through abc-layerbase-staging-import.yml first, then re-enable daily delta."
+            exit 1
+          fi
+          if [[ "${age_seconds}" -ge $((5 * 86400)) ]]; then
+            echo "::warning::Last successful sync is ${age_days} day(s) old; fewer than 2 days of delta-window slack remain. Repair the sync path now, before a full reconciliation becomes mandatory."
+          fi
+
+      - name: Run catalog delta sync (NOT IMPLEMENTED — gated draft)
+        # TODO(#735 maintain leg): replace this step with the real delta
+        # CLI invocation once it lands, e.g.
+        #   npx --no-install ts-node scripts/run-abc-catalog-import.ts \
+        #     --delta --db-capacity-bytes "${CAPACITY_BYTES}" \
+        #     --db-min-free-bytes "${MIN_FREE_BYTES}" [--dry-run]
+        # plus the full-import workflow's report-validation contract
+        # (kind 'delta', counts only in summary/logs, exit 2 = partial).
+        # Until then this step fails on purpose: an enabled schedule
+        # must be visibly red, never silently green without syncing.
+        env:
+          ABC_SUPPLY_SANDBOX_CLIENT_ID: ${{ secrets.ABC_SUPPLY_SANDBOX_CLIENT_ID }}
+          ABC_SUPPLY_SANDBOX_CLIENT_SECRET: ${{ secrets.ABC_SUPPLY_SANDBOX_CLIENT_SECRET }}
+          # Scheduled runs carry no inputs and are live once enabled;
+          # manual dispatches default to dry-run.
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+          CAPACITY_BYTES: ${{ inputs.db_capacity_bytes || '5368709120' }}
+          MIN_FREE_BYTES: ${{ inputs.db_min_free_bytes || 268435456 }}
+        run: |
+          set -euo pipefail
+          echo "::error::Delta sync is not implemented yet (dry_run=${DRY_RUN}). This gated draft exists so the schedule, gating, secret wiring, and 7-day window check are reviewed before the importer lands. Nothing was read from ABC and nothing was written. See the enabling checklist in this file's header."
+          exit 1

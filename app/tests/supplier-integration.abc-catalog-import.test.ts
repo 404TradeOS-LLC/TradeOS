@@ -1,5 +1,7 @@
 import type { PrismaClient } from "@prisma/client";
 import {
+  ABC_CATALOG_DELTA_MAX_WINDOW_MS,
+  ABC_CATALOG_DELTA_OVERLAP_MS,
   ABC_CATALOG_DOCUMENTED_PROVIDER_DRIFT_ITEMS,
   ABC_CATALOG_IMPORT_MIN_FREE_BYTES,
   AbcCatalogImportError,
@@ -7,6 +9,8 @@ import {
   hierarchyPathKey,
   mapCatalogItem,
   mapHierarchyLevels,
+  resolveDeltaSince,
+  runDeltaCatalogImport,
   runFullCatalogImport,
   toleratedFinalPageDrift,
   type AbcCatalogImportCatalog,
@@ -91,6 +95,7 @@ interface FakeDb {
   hierarchy: Map<string, Record<string, any>>;
   runs: Map<string, Record<string, any>>;
   getState: () => Record<string, any> | null;
+  seedState: (row: Record<string, any> | null) => void;
   calls: { supplierProduct: jest.Mock; material: jest.Mock };
   failUpsertOnce: { current: boolean };
 }
@@ -229,7 +234,12 @@ function createFakeDb(opts: { usedBytes?: bigint } = {}): FakeDb {
       upsert: (...args: unknown[]) => calls.material(...args),
     },
   };
-  return { db, tx, items, hierarchy, runs, getState: () => state, calls, failUpsertOnce };
+  return {
+    db, tx, items, hierarchy, runs,
+    getState: () => state,
+    seedState: (row) => { state = row; },
+    calls, failUpsertOnce,
+  };
 }
 
 function fakeCatalog(
@@ -293,6 +303,37 @@ async function runImport(
 ): Promise<AbcCatalogImportReport> {
   return runFullCatalogImport(fake.db as unknown as PrismaClient, catalog, {
     ...baseOptions,
+    ...options,
+  });
+}
+
+// Delta fixtures (issue #735 acceptance item 5): a daily delta whose
+// watermark is one day old, so `since` is watermark minus the 1 h overlap.
+const DELTA_NOW = new Date("2026-12-24T12:00:00.000Z");
+const DELTA_WATERMARK = new Date("2026-12-23T12:00:00.000Z");
+const DELTA_SINCE = "2026-12-23T11:00:00.000Z";
+
+function seedDeltaBaseline(fake: FakeDb, overrides: Record<string, unknown> = {}): void {
+  fake.seedState({
+    id: "abc-catalog",
+    lastFullSyncAt: new Date("2026-12-14T00:00:00.000Z"),
+    lastDeltaAt: DELTA_WATERMARK,
+    lastSeenTotalItems: 262865,
+    lastSeenTotalPages: 263,
+    lastSuccessfulRunId: null,
+    ...overrides,
+  });
+}
+
+async function runDelta(
+  fake: FakeDb,
+  catalog: AbcCatalogImportCatalog,
+  options: Record<string, unknown> = {},
+): Promise<AbcCatalogImportReport> {
+  return runDeltaCatalogImport(fake.db as unknown as PrismaClient, catalog, {
+    dbCapacityBytes: CAPACITY_BYTES,
+    now: () => DELTA_NOW,
+    log: () => undefined,
     ...options,
   });
 }
@@ -1175,18 +1216,370 @@ describe("abc catalog full import (issue #735, Phase 2)", () => {
   });
 });
 
+describe("abc catalog delta import (issue #735, acceptance item 5)", () => {
+  it("resolves since as watermark minus overlap and fails closed without a baseline", () => {
+    const state = {
+      lastFullSyncAt: null,
+      lastDeltaAt: DELTA_WATERMARK,
+      lastSuccessfulRunId: null,
+    };
+    const resolved = resolveDeltaSince(state, null, DELTA_NOW);
+    expect(resolved.baselineAt).toEqual(DELTA_WATERMARK);
+    expect(resolved.since.toISOString()).toBe(DELTA_SINCE);
+    expect(ABC_CATALOG_DELTA_OVERLAP_MS).toBe(60 * 60 * 1000);
+    expect(() => resolveDeltaSince(null, null, DELTA_NOW))
+      .toThrow(/catalog_import_delta_no_baseline/);
+    expect(() => resolveDeltaSince(
+      { lastFullSyncAt: null, lastDeltaAt: null, lastSuccessfulRunId: null }, null, DELTA_NOW,
+    )).toThrow(/full catalog import first/);
+  });
+
+  it("refuses a gap over 7 days naming the full reload, and allows exactly 7 days", () => {
+    // The live shape on 2026-12-24: full import landed 2026-12-14, no
+    // delta since — the provider window cannot cover the gap.
+    const stale = {
+      lastFullSyncAt: new Date("2026-12-14T00:00:00.000Z"),
+      lastDeltaAt: null,
+      lastSuccessfulRunId: null,
+    };
+    expect(() => resolveDeltaSince(stale, null, DELTA_NOW))
+      .toThrow(/catalog_import_delta_gap_too_large.*full-reconciliation reload/);
+    // Boundary: since exactly 7 days before now is still inside the window.
+    const boundaryWatermark = new Date(
+      DELTA_NOW.getTime() - ABC_CATALOG_DELTA_MAX_WINDOW_MS + ABC_CATALOG_DELTA_OVERLAP_MS,
+    );
+    const ok = resolveDeltaSince(
+      { lastFullSyncAt: null, lastDeltaAt: boundaryWatermark, lastSuccessfulRunId: null },
+      null,
+      DELTA_NOW,
+    );
+    expect(DELTA_NOW.getTime() - ok.since.getTime()).toBe(ABC_CATALOG_DELTA_MAX_WINDOW_MS);
+    // One millisecond older and the delta is refused.
+    expect(() => resolveDeltaSince(
+      {
+        lastFullSyncAt: null,
+        lastDeltaAt: new Date(boundaryWatermark.getTime() - 1),
+        lastSuccessfulRunId: null,
+      },
+      null,
+      DELTA_NOW,
+    )).toThrow(/catalog_import_delta_gap_too_large/);
+    // A future watermark is refused, never queried.
+    expect(() => resolveDeltaSince(
+      {
+        lastFullSyncAt: null,
+        lastDeltaAt: new Date(DELTA_NOW.getTime() + 2 * ABC_CATALOG_DELTA_OVERLAP_MS),
+        lastSuccessfulRunId: null,
+      },
+      null,
+      DELTA_NOW,
+    )).toThrow(/catalog_import_delta_baseline_in_future/);
+  });
+
+  it("baselines the first delta on the full run's start, not its finish", () => {
+    const fullRun = {
+      id: "run-full",
+      kind: "full",
+      startedAt: new Date("2026-12-23T06:00:00.000Z"),
+    };
+    const state = {
+      lastFullSyncAt: new Date("2026-12-23T12:00:00.000Z"),
+      lastDeltaAt: null,
+      lastSuccessfulRunId: "run-full",
+    };
+    // Items modified during the full import after their page fetched
+    // carry modified times after 06:00; since must reach back to 05:00.
+    expect(resolveDeltaSince(state, fullRun, DELTA_NOW).since.toISOString())
+      .toBe("2026-12-23T05:00:00.000Z");
+    // A later delta watermark wins over the full baseline.
+    const withDelta = { ...state, lastDeltaAt: DELTA_WATERMARK };
+    expect(resolveDeltaSince(withDelta, fullRun, DELTA_NOW).since.toISOString())
+      .toBe(DELTA_SINCE);
+  });
+
+  it("applies an Active -> Inactive tombstone without deleting the row or touching full totals", async () => {
+    const fake = createFakeDb();
+    seedDeltaBaseline(fake);
+    const stored = mapCatalogItem(rawItem("ABC-D01") as never);
+    fake.items.set("ABC-D01", {
+      itemNumber: "ABC-D01",
+      status: "Active",
+      isDisplayable: true,
+      contentHash: stored.contentHash,
+    });
+    const catalog = fakeCatalog([
+      { items: [rawItem("ABC-D01", { status: "Inactive" }), rawItem("ABC-D02")], totalItems: 2, totalPages: 1 },
+    ]);
+    const report = await runDelta(fake, catalog);
+
+    expect(report.kind).toBe("delta");
+    expect(report.status).toBe("succeeded");
+    expect(report.deltaSince).toBe(DELTA_SINCE);
+    expect(report.deltaWatermarkAt).toBe(DELTA_NOW.toISOString());
+    expect(report.itemsSeen).toBe(2);
+    expect(report.itemsUpdated).toBe(1);
+    expect(report.itemsAdded).toBe(1);
+    expect(report.itemsDeactivated).toBe(1);
+    // Tombstone is an upsert: the row survives, hidden from browse.
+    expect(fake.items.get("ABC-D01")?.status).toBe("Inactive");
+    expect(fake.items.get("ABC-D01")?.isDisplayable).toBe(false);
+    expect(fake.items.size).toBe(2);
+    // Every page query carried the since filter; no hierarchy seed.
+    expect(catalog.listRaw).toHaveBeenCalledWith(expect.objectContaining({
+      pageNumber: 1,
+      sinceLastModifiedDateTime: DELTA_SINCE,
+    }));
+    expect(catalog.listHierarchyRaw).not.toHaveBeenCalled();
+    const run = fake.runs.get(report.runId ?? "");
+    expect(run?.kind).toBe("delta");
+    expect(run?.status).toBe("succeeded");
+    expect(run?.startedAt).toEqual(DELTA_NOW);
+    // Watermark = run start; full-catalog totals and full sync untouched.
+    expect(fake.getState()?.lastDeltaAt).toEqual(DELTA_NOW);
+    expect(fake.getState()?.lastSuccessfulRunId).toBe(report.runId);
+    expect(fake.getState()?.lastSeenTotalItems).toBe(262865);
+    expect(fake.getState()?.lastSeenTotalPages).toBe(263);
+    expect(fake.getState()?.lastFullSyncAt).toEqual(new Date("2026-12-14T00:00:00.000Z"));
+    expect(fake.calls.supplierProduct).not.toHaveBeenCalled();
+    expect(fake.calls.material).not.toHaveBeenCalled();
+  });
+
+  it("treats an empty delta as success and still advances the watermark", async () => {
+    const fake = createFakeDb();
+    seedDeltaBaseline(fake);
+    const catalog = fakeCatalog([{ items: [], totalItems: 0, totalPages: 0 }]);
+    const report = await runDelta(fake, catalog);
+    expect(report.status).toBe("succeeded");
+    expect(report.itemsSeen).toBe(0);
+    expect(report.providerTotalItems).toBe(0);
+    expect(fake.getState()?.lastDeltaAt).toEqual(DELTA_NOW);
+    expect(fake.items.size).toBe(0);
+  });
+
+  it("fails closed on a >7-day gap before any provider call or run row", async () => {
+    const fake = createFakeDb();
+    seedDeltaBaseline(fake, { lastDeltaAt: null });
+    const catalog = fakeCatalog([{ items: [rawItem("ABC-D03")], totalItems: 1, totalPages: 1 }]);
+    await expect(runDelta(fake, catalog)).rejects.toMatchObject({
+      code: "catalog_import_delta_gap_too_large",
+    });
+    expect(catalog.listRaw).not.toHaveBeenCalled();
+    expect(fake.runs.size).toBe(0);
+    expect(fake.getState()?.lastDeltaAt).toBeNull();
+  });
+
+  it("fails closed with no baseline at all", async () => {
+    const fake = createFakeDb();
+    const catalog = fakeCatalog([{ items: [], totalItems: 0, totalPages: 0 }]);
+    await expect(runDelta(fake, catalog)).rejects.toMatchObject({
+      code: "catalog_import_delta_no_baseline",
+    });
+    expect(catalog.listRaw).not.toHaveBeenCalled();
+    expect(fake.runs.size).toBe(0);
+  });
+
+  it("never tolerates a short final delta page and leaves the watermark untouched", async () => {
+    const fake = createFakeDb();
+    seedDeltaBaseline(fake);
+    // 2000 items / 2 pages fits the 1000-item contract; a final page
+    // short by 1 is within the full import's documented drift but a
+    // delta must not skip the missing changed item.
+    const pageOne = Array.from({ length: 1000 }, (_, i) => rawItem(`ABC-E${String(i).padStart(4, "0")}`));
+    const pageTwo = Array.from({ length: 999 }, (_, i) => rawItem(`ABC-F${String(i).padStart(4, "0")}`));
+    const catalog = fakeCatalog([
+      { items: pageOne, totalItems: 2000, totalPages: 2 },
+      { items: pageTwo, totalItems: 2000, totalPages: 2 },
+    ]);
+    const report = await runDelta(fake, catalog);
+    expect(report.status).toBe("partial");
+    expect(report.error).toMatch(/catalog_import_short_page/);
+    expect(report.checkpointPage).toBe(1);
+    expect(report.providerDriftItems).toBe(0);
+    expect(fake.getState()?.lastDeltaAt).toEqual(DELTA_WATERMARK);
+  });
+
+  it("ends partial without advancing the watermark when an item fails to store", async () => {
+    const fake = createFakeDb();
+    seedDeltaBaseline(fake);
+    const catalog = fakeCatalog([
+      {
+        items: [
+          rawItem("ABC-D04"),
+          rawItem("ABC-D05", { status: "Inactive", uoms: [{ code: "BD", unitPrice: 1 }] }),
+        ],
+        totalItems: 2,
+        totalPages: 1,
+      },
+    ]);
+    const report = await runDelta(fake, catalog);
+    expect(report.status).toBe("partial");
+    expect(report.error).toMatch(/catalog_import_delta_items_failed/);
+    expect(report.error).not.toContain("ABC-D05");
+    expect(report.itemsFailed).toBe(1);
+    expect(fake.items.has("ABC-D04")).toBe(true);
+    expect(fake.getState()?.lastDeltaAt).toEqual(DELTA_WATERMARK);
+    const run = fake.runs.get(report.runId ?? "");
+    expect(run?.status).toBe("partial");
+    // The run row keeps the failing item number for the operator.
+    expect(run?.error).toContain("ABC-D05");
+  });
+
+  it("resumes a bounded delta from its checkpoint with the same since and original watermark", async () => {
+    const fake = createFakeDb();
+    seedDeltaBaseline(fake);
+    const pages = [
+      { items: [rawItem("ABC-D06"), rawItem("ABC-D07")], totalItems: 3, totalPages: 2 },
+      { items: [rawItem("ABC-D08", { status: "Inactive" })], totalItems: 3, totalPages: 2 },
+    ];
+    const bounded = await runDelta(fake, fakeCatalog(pages), { maxPages: 1 });
+    expect(bounded.status).toBe("partial");
+    expect(bounded.checkpointPage).toBe(1);
+    expect(bounded.error).toContain("--delta --resume");
+    expect(fake.getState()?.lastDeltaAt).toEqual(DELTA_WATERMARK);
+
+    const resumeCatalog = fakeCatalog(pages);
+    const resumed = await runDelta(fake, resumeCatalog, {
+      resumeRunId: bounded.runId ?? "",
+      // Resumed a day later: the watermark written is still the
+      // original run start, so changes during the interruption stay
+      // inside the next delta's window.
+      now: () => new Date("2026-12-25T12:00:00.000Z"),
+    });
+    expect(resumed.status).toBe("succeeded");
+    expect(resumed.itemsSeen).toBe(3);
+    expect(resumed.itemsAdded).toBe(3);
+    expect(resumed.itemsDeactivated).toBe(1);
+    expect(resumed.deltaSince).toBe(DELTA_SINCE);
+    expect(resumed.deltaWatermarkAt).toBe(DELTA_NOW.toISOString());
+    expect(resumeCatalog.listRaw).toHaveBeenCalledTimes(1);
+    expect(resumeCatalog.listRaw).toHaveBeenCalledWith(expect.objectContaining({
+      pageNumber: 2,
+      sinceLastModifiedDateTime: DELTA_SINCE,
+    }));
+    expect(fake.getState()?.lastDeltaAt).toEqual(DELTA_NOW);
+  });
+
+  it("refuses to resume a delta after a later sync advanced the baseline", async () => {
+    const fake = createFakeDb();
+    seedDeltaBaseline(fake);
+    const pages = [
+      { items: [rawItem("ABC-D09")], totalItems: 2, totalPages: 2 },
+      { items: [rawItem("ABC-D10")], totalItems: 2, totalPages: 2 },
+    ];
+    const bounded = await runDelta(fake, fakeCatalog(pages), { maxPages: 1 });
+    // A fresh delta (or full reload) succeeded in the meantime.
+    seedDeltaBaseline(fake, { lastDeltaAt: new Date("2026-12-24T18:00:00.000Z") });
+    await expect(runDelta(fake, fakeCatalog(pages), {
+      resumeRunId: bounded.runId ?? "",
+      now: () => new Date("2026-12-25T12:00:00.000Z"),
+    })).rejects.toMatchObject({ code: "catalog_import_delta_baseline_moved" });
+    expect(fake.runs.get(bounded.runId ?? "")?.status).toBe("partial");
+  });
+
+  it("refuses a delta while a full run is live, and a full while a delta is live", async () => {
+    const fake = createFakeDb();
+    seedDeltaBaseline(fake);
+    fake.runs.set("run-live-full", {
+      id: "run-live-full", kind: "full", status: "running",
+      startedAt: DELTA_NOW, checkpointPage: 10,
+    });
+    const catalog = fakeCatalog([{ items: [], totalItems: 0, totalPages: 0 }]);
+    await expect(runDelta(fake, catalog)).rejects.toMatchObject({
+      code: "catalog_import_already_running",
+    });
+    fake.runs.delete("run-live-full");
+    fake.runs.set("run-live-delta", {
+      id: "run-live-delta", kind: "delta", status: "running",
+      startedAt: DELTA_NOW, checkpointPage: 0,
+    });
+    await expect(runImport(fake, catalog)).rejects.toMatchObject({
+      code: "catalog_import_already_running",
+    });
+  });
+
+  it("refuses to resume a full run as a delta", async () => {
+    const fake = createFakeDb();
+    seedDeltaBaseline(fake);
+    fake.runs.set("run-full-partial", {
+      id: "run-full-partial", kind: "full", status: "partial",
+      startedAt: DELTA_WATERMARK, checkpointPage: 3,
+      providerTotalItems: 10, providerTotalPages: 5,
+      pagesProcessed: 3, itemsSeen: 3, itemsAdded: 3, itemsUpdated: 0,
+      itemsDeactivated: 0, itemsFailed: 0, hierarchyCheckpointPage: 0,
+      hierarchyTotalItems: null, hierarchyTotalPages: null,
+      hierarchyPathsSeen: 0, hierarchyAdded: 0, hierarchyUpdated: 0,
+      hierarchySkipped: 0,
+    });
+    await expect(runDelta(fake, fakeCatalog([]), { resumeRunId: "run-full-partial" }))
+      .rejects.toMatchObject({ code: "catalog_import_wrong_run_kind" });
+  });
+
+  it("dry-run delta counts with the since filter and writes nothing", async () => {
+    const fake = createFakeDb();
+    seedDeltaBaseline(fake);
+    const catalog = fakeCatalog([
+      { items: [rawItem("ABC-D11", { status: "Inactive" })], totalItems: 1, totalPages: 1 },
+    ]);
+    const report = await runDelta(fake, catalog, { dryRun: true });
+    expect(report.status).toBe("succeeded");
+    expect(report.dryRun).toBe(true);
+    expect(report.runId).toBeNull();
+    expect(report.deltaSince).toBe(DELTA_SINCE);
+    expect(report.itemsDeactivated).toBe(1);
+    expect(catalog.listRaw).toHaveBeenCalledWith(expect.objectContaining({
+      sinceLastModifiedDateTime: DELTA_SINCE,
+    }));
+    expect(catalog.listHierarchyRaw).not.toHaveBeenCalled();
+    expect(fake.items.size).toBe(0);
+    expect(fake.runs.size).toBe(0);
+    expect(fake.getState()?.lastDeltaAt).toEqual(DELTA_WATERMARK);
+  });
+
+  it("dry-run delta on an empty window succeeds; dry-run delta past the gap is refused", async () => {
+    const fake = createFakeDb();
+    seedDeltaBaseline(fake);
+    const empty = await runDelta(
+      fake,
+      fakeCatalog([{ items: [], totalItems: 0, totalPages: 0 }]),
+      { dryRun: true },
+    );
+    expect(empty.status).toBe("succeeded");
+    expect(empty.itemsSeen).toBe(0);
+
+    seedDeltaBaseline(fake, { lastDeltaAt: null });
+    await expect(runDelta(
+      fake,
+      fakeCatalog([{ items: [], totalItems: 0, totalPages: 0 }]),
+      { dryRun: true },
+    )).rejects.toMatchObject({ code: "catalog_import_delta_gap_too_large" });
+  });
+});
+
 describe("abc catalog import CLI (issue #735, Phase 2)", () => {
   it("parses the bounded, resume, and dry-run flags", () => {
     expect(parseArgs(["--dry-run", "--max-pages", "3"])).toEqual({
+      kind: "full",
       dryRun: true,
       maxPages: 3,
     });
     expect(parseArgs(["--resume", "run-1", "--correlation-id", "abc", "--db-capacity-bytes", "42"])).toEqual({
+      kind: "full",
       dryRun: false,
       maxPages: 0,
       resumeRunId: "run-1",
       correlationId: "abc",
       dbCapacityBytes: 42,
+    });
+    expect(parseArgs(["--delta", "--dry-run"])).toEqual({
+      kind: "delta",
+      dryRun: true,
+      maxPages: 0,
+    });
+    expect(parseArgs(["--delta", "--resume", "run-2"])).toEqual({
+      kind: "delta",
+      dryRun: false,
+      maxPages: 0,
+      resumeRunId: "run-2",
     });
     expect(parseArgs(["--db-min-free-bytes", "268435456"]).dbMinFreeBytes).toBe(268435456);
     expect(() => parseArgs(["--db-min-free-bytes", "0"])).toThrow("invalid_import_arguments");
@@ -1245,6 +1638,8 @@ describe("abc catalog import CLI (issue #735, Phase 2)", () => {
       status: "succeeded",
       dryRun: false,
       correlationId: "abc",
+      deltaSince: null,
+      deltaWatermarkAt: null,
       providerTotalItems: 3,
       providerTotalPages: 1,
       pagesProcessed: 1,

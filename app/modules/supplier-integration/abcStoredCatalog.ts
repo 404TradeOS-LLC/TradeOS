@@ -3,6 +3,7 @@ import { Prisma } from "@prisma/client";
 import { basePrisma } from "../../db/client";
 import { getCurrentDatabaseSessionActor, getRequestDatabaseClient, runInDatabaseTransaction } from "../../db/requestSession";
 import { logError } from "../../backend/logging";
+import { resolveAbcEnvironment } from "./abcEnvironment";
 
 /**
  * Server-only ABC catalog read service (issue #735, design
@@ -850,6 +851,9 @@ export class AbcStoredCatalogService {
   }
 
   async search(orgId: string, query: StoredCatalogQuery): Promise<StoredCatalogPage> {
+    // Stored rows are sandbox data; never serve them under a production
+    // flag set before ABC approval (#719).
+    resolveAbcEnvironment(this.env);
     if (!this.isEnabled()) throw new AbcStoredCatalogDisabledError();
     const supplierIds = await this.assertAbcCustomerEligible(orgId);
     const where = this.buildSearchWhere(query);
@@ -892,6 +896,9 @@ export class AbcStoredCatalogService {
   }
 
   async getItem(orgId: string, itemNumber: string): Promise<StoredCatalogDetail> {
+    // Stored rows are sandbox data; never serve them under a production
+    // flag set before ABC approval (#719).
+    resolveAbcEnvironment(this.env);
     if (!this.isEnabled()) throw new AbcStoredCatalogDisabledError();
     const supplierIds = await this.assertAbcCustomerEligible(orgId);
     const row = await this.withCatalogConnection(async (client) => {
@@ -908,6 +915,9 @@ export class AbcStoredCatalogService {
   }
 
   async listHierarchy(orgId: string, pageNumber: number, itemsPerPage: number): Promise<StoredHierarchyPage> {
+    // Stored rows are sandbox data; never serve them under a production
+    // flag set before ABC approval (#719).
+    resolveAbcEnvironment(this.env);
     if (!this.isEnabled()) throw new AbcStoredCatalogDisabledError();
     await this.assertAbcCustomerEligible(orgId);
     const offset = (pageNumber - 1) * itemsPerPage;

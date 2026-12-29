@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "batches": [
+    {
+      "dir": "doe",
+      "description": "DOE Building America guides (approved 2026-12-21; doe-manifest-04 is the acceptance batch and publishes first)"
+    },
+    {
+      "dir": "indiana",
+      "description": "Indiana codes + OSHA eCFR (approved 2026-12-21)"
+    },
+    {
+      "dir": "archive",
+      "description": "Approved archive records: trades-language, business-roles, field-methods (approved 2026-12-23)"
+    },
+    {
+      "dir": "manufacturer",
+      "description": "Manufacturer link-only registry (approved 2026-12-23)"
+    }
+  ],
+  "excluded": []
+}

@@ -4,13 +4,16 @@ import { AbcCatalogClient } from "../modules/supplier-integration/abcCatalog";
 import { loadAbcSupplyAuthConfig } from "../modules/supplier-integration/abcSupply";
 import {
   AbcCatalogImportError,
+  runDeltaCatalogImport,
   runFullCatalogImport,
   sanitizeErrorMessage,
+  type AbcCatalogImportKind,
   type AbcCatalogImportReport,
 } from "../modules/supplier-integration/abcCatalogImport";
 
 /**
- * One-shot ABC shared-catalog full import (issue #735, Phase 2).
+ * One-shot ABC shared-catalog import: full (Phase 2) or delta
+ * (acceptance item 5), issue #735.
  *
  * Sandbox only. Reads the provider catalog with the server
  * `client_credentials` + `product.read` token and writes the shared,
@@ -18,10 +21,17 @@ import {
  * requests pricing, never writes `SupplierProduct` / `Material` rows.
  *
  * Usage:
- *   npx ts-node scripts/run-abc-catalog-import.ts [--dry-run]
+ *   npx ts-node scripts/run-abc-catalog-import.ts [--delta] [--dry-run]
  *     [--max-pages N] [--resume <run-id>] [--correlation-id <id>]
  *     [--db-capacity-bytes N]
  *
+ * - `--delta` pages only items modified since the last successful sync
+ *   watermark minus a 1 h overlap (`sinceLastModifiedDateTime`, tombstones
+ *   included). It fails closed with
+ *   `catalog_import_delta_gap_too_large` when the watermark is more than
+ *   7 days old — a full-reconciliation reload is required first — and
+ *   with `catalog_import_delta_no_baseline` when no sync has succeeded.
+ *   Resuming a delta run requires `--delta --resume <run-id>`.
  * - `--dry-run` counts what would change and writes nothing (no run row).
  * - `--max-pages N` bounds the run to N item pages; the run ends `partial`
  *   with a checkpoint and can be resumed.
@@ -39,6 +49,7 @@ import {
  * 1 failed.
  */
 export function parseArgs(argv: string[]): {
+  kind: AbcCatalogImportKind;
   dryRun: boolean;
   maxPages: number;
   resumeRunId?: string;
@@ -46,10 +57,16 @@ export function parseArgs(argv: string[]): {
   dbCapacityBytes?: number;
   dbMinFreeBytes?: number;
 } {
-  const args = { dryRun: false, maxPages: 0 };
+  const args: { kind: AbcCatalogImportKind; dryRun: boolean; maxPages: number } = {
+    kind: "full",
+    dryRun: false,
+    maxPages: 0,
+  };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
-    if (arg === "--dry-run") {
+    if (arg === "--delta") {
+      args.kind = "delta";
+    } else if (arg === "--dry-run") {
       args.dryRun = true;
     } else if (arg === "--max-pages") {
       const value = Number(argv[++i]);
@@ -76,6 +93,7 @@ export function parseArgs(argv: string[]): {
     }
   }
   return args as {
+    kind: AbcCatalogImportKind;
     dryRun: boolean;
     maxPages: number;
     resumeRunId?: string;
@@ -162,7 +180,8 @@ async function main(): Promise<number> {
     { clientId: config.clientId, clientSecret: config.clientSecret },
     fetch, Date.now, undefined, ABC_CATALOG_IMPORT_CLIENT_OPTIONS,
   );
-  const report: AbcCatalogImportReport = await runFullCatalogImport(basePrisma, client, {
+  const runImport = args.kind === "delta" ? runDeltaCatalogImport : runFullCatalogImport;
+  const report: AbcCatalogImportReport = await runImport(basePrisma, client, {
     dryRun: args.dryRun,
     maxPages: args.maxPages,
     resumeRunId: args.resumeRunId,
