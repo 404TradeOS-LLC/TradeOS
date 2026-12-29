@@ -44,9 +44,11 @@ function createCookieStore(initial = {}) {
 function createRequest(cookies) {
   return {
     cookies: createCookieStore(cookies),
+    url: "https://localhost:10000/dashboard",
+    headers: { get() { return null; } },
     nextUrl: {
       clone() {
-        return new URL("https://app.404tradeos.com/dashboard");
+        return new URL("https://localhost:10000/dashboard");
       },
     },
   };
@@ -105,6 +107,13 @@ function loadProxyModule(fetchImpl) {
           },
         };
       }
+      if (specifier === "@/lib/proxy-origin") {
+        return {
+          resolvePublicRedirectOrigin() {
+            return "https://tradeos-staging-ja6g.onrender.com";
+          },
+        };
+      }
       if (specifier === "@/lib/local-auth") {
         return {
           LOCAL_ACCESS_TOKEN_COOKIE: "tradeos_access_token",
@@ -135,7 +144,7 @@ describe("web auth proxy", () => {
 
     assert.match(proxySource, /const \{ data, error \} = await supabase\.auth\.getClaims\(\)/);
     assert.match(proxySource, /if \(!data\?\.claims\.sub\)/);
-    assert.match(proxySource, /NextResponse\.redirect\(loginUrl\)/);
+    assert.match(proxySource, /NextResponse\.redirect\(loginRedirectUrl\(request\)\)/);
   });
 
   it("requires normal login when the bypass is disabled", async () => {
@@ -143,6 +152,7 @@ describe("web auth proxy", () => {
     const response = await updateSession(createRequest({}));
     assert.equal(response.kind, "redirect");
     assert.equal(response.url.pathname, "/login");
+    assert.equal(response.url.origin, "https://tradeos-staging-ja6g.onrender.com");
   });
 
   it("does not contain a staging authentication bypass path", () => {

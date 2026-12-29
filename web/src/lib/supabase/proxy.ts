@@ -1,8 +1,20 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { createServerClient } from "@supabase/ssr";
+import { resolvePublicRedirectOrigin } from "@/lib/proxy-origin";
 import { decodeLocalAccessToken, LOCAL_ACCESS_TOKEN_COOKIE, LOCAL_REFRESH_TOKEN_COOKIE, isUsableLocalAccessToken } from "@/lib/local-auth";
 
 const BACKEND_API_URL = process.env.BACKEND_API_URL ?? "http://localhost:4000";
+
+function loginRedirectUrl(request: NextRequest): URL | string {
+  // Behind Render's edge request.nextUrl is https://localhost:<port>;
+  // build the login redirect on the public origin (same class as portal
+  // redemption/auth-confirm). Fall back to a relative path, never localhost.
+  const publicOrigin = resolvePublicRedirectOrigin(request.url, {
+    forwardedHost: request.headers.get("x-forwarded-host"),
+    forwardedProto: request.headers.get("x-forwarded-proto"),
+  });
+  return publicOrigin ? new URL("/login", publicOrigin) : "/login";
+}
 
 export async function updateSession(request: NextRequest) {
   let response = NextResponse.next({
@@ -48,10 +60,7 @@ export async function updateSession(request: NextRequest) {
       return response;
     }
 
-    const loginUrl = request.nextUrl.clone();
-    loginUrl.pathname = "/login";
-    loginUrl.search = "";
-    response = NextResponse.redirect(loginUrl);
+    response = NextResponse.redirect(loginRedirectUrl(request));
 
     // When only the refresh cookie remains, a failed refresh can be the losing
     // half of two concurrent requests racing a single-use refresh-token
@@ -72,10 +81,7 @@ export async function updateSession(request: NextRequest) {
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const supabasePublishableKey = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
   if (!supabaseUrl || !supabasePublishableKey) {
-    const loginUrl = request.nextUrl.clone();
-    loginUrl.pathname = "/login";
-    loginUrl.search = "";
-    return NextResponse.redirect(loginUrl);
+    return NextResponse.redirect(loginRedirectUrl(request));
   }
 
   const supabase = createServerClient(
@@ -105,10 +111,7 @@ export async function updateSession(request: NextRequest) {
   }
 
   if (!data?.claims.sub) {
-    const loginUrl = request.nextUrl.clone();
-    loginUrl.pathname = "/login";
-    loginUrl.search = "";
-    return NextResponse.redirect(loginUrl);
+    return NextResponse.redirect(loginRedirectUrl(request));
   }
 
   return response;
