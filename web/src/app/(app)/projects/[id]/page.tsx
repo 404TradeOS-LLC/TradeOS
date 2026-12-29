@@ -16,6 +16,7 @@ import { resolveExpenseDefaultIncurredOn } from "@/lib/job-expenses";
 import { getSessionToken } from "@/lib/session";
 import { latestCapturedSiteVisit } from "@/lib/site-visit-scheduling";
 import Link from "next/link";
+import { hasPermission } from "@/domain";
 
 const JOB_MANAGER_ROLES = new Set(["owner", "admin", "dispatcher"]);
 
@@ -63,7 +64,7 @@ export default async function ProjectDetailPage({
   // card when the form links here with statusCheck=1. The estimate id
   // scopes the match rule (project + estimate); a missing or malformed id
   // means an intake-only attempt, which matches intake drafts only.
-  const statusCheckRequested = activeTab === "proposals" && resolvedSearchParams.statusCheck === "1";
+  const statusCheckRequested = activeTab === "proposal-contract" && resolvedSearchParams.statusCheck === "1";
   const statusCheckEstimateId =
     resolvedSearchParams.estimateId && isValidIdempotencyKey(resolvedSearchParams.estimateId)
       ? resolvedSearchParams.estimateId
@@ -255,11 +256,15 @@ export default async function ProjectDetailPage({
 
       <ProjectWorkspaceTabs projectId={project.id} activeTab={activeTab} />
 
-      {billingPlans.map((plan) => (
-        <BillingPlanCard key={plan.id} plan={plan} canWriteBilling={canEditProject} />
-      ))}
+      {/* Billing-plan (S102) cards live on Invoices only — money actions
+          no longer float above every tab. */}
+      {activeTab === "invoices"
+        ? billingPlans.map((plan) => (
+            <BillingPlanCard key={plan.id} plan={plan} canWriteBilling={hasPermission(settings.currentRole, "billing.write")} />
+          ))
+        : null}
 
-      <div className="grid gap-6 xl:grid-cols-[1.2fr_0.8fr]">
+      <div className={activeTab === "overview" ? "grid gap-6 xl:grid-cols-[1.2fr_0.8fr]" : "grid gap-6"}>
         <ProjectWorkspace
           activeTab={activeTab}
           project={project}
@@ -285,6 +290,9 @@ export default async function ProjectDetailPage({
           statusCheckKey={statusCheckKey}
         />
 
+        {/* Sidebar is Overview-only; on other tabs it duplicated the tab
+            content (metrics/notes/photos/documents/activity). */}
+        {activeTab === "overview" ? (
         <ProjectSidebar
           project={project}
           customer={project.customer}
@@ -298,6 +306,7 @@ export default async function ProjectDetailPage({
           tasks={project.tasks}
           jobs={project.jobs}
         />
+        ) : null}
       </div>
 
       {activeTab === "overview" ? (

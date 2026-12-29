@@ -192,6 +192,20 @@ recorded as the signer's), contract void requires a confirm step with a
 stated reason, and customer removal requires typing the customer's name
 (re-verified server-side). Portal contract signing is unchanged. Landing
 and staging proof are owed at restore with the merge train.
+## Project workspace 16→9 tabs — implemented in draft PR #1671, not merged (2026-12-27)
+
+Branch `fixall/project-workspace-9tabs-dec27` (draft, `status:do-not-merge`)
+simplifies the project workspace to Overview, Estimate, Proposal / Contract,
+Invoices, Expenses, Photos & Documents, Tasks, Change Orders, and Closeout.
+Warranty records/files live in Closeout; Timeline/Activity, editable Notes
+(existing `simpleScope` PATCH), and Site Visits are Overview sections;
+Estimate History is the Estimate tab. The sidebar renders on Overview only
+and S102 billing-plan cards on Invoices only. Change-order forms gate on
+`billing.write`, closeout/punch/warranty and photo/document writes on
+`crm.write` (ready/handoff additionally manager roles), mirroring the
+backend so no form 403s on submit. Legacy `?tab=` ids alias to the merged
+tab. Backend/data unchanged; serving paused, so staging pixel-accept is
+owed at restore and this is not merged or deployed.
 
 ## Athena Q4 actuals learning — first slice on branch, dark, not enabled (2026-12-24)
 
