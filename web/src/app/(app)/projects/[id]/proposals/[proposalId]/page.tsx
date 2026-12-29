@@ -6,6 +6,7 @@ import { ProposalAcceptanceCard } from "@/components/proposals/proposal-acceptan
 import { ProposalContextPanel } from "@/components/proposals/proposal-context-panel";
 import { ProposalLifecyclePanel } from "@/components/proposals/proposal-lifecycle-panel";
 import { ProposalReviewForm } from "@/components/proposals/proposal-review-form";
+import { ProposalRevisionProvider } from "@/components/proposals/proposal-revision";
 import { ProposalSelectionsAllowances } from "@/components/proposals/proposal-selections-allowances";
 import { PageHeader } from "@/components/shared/page-header";
 import { StatusBadge } from "@/components/shared/status-badge";
@@ -91,6 +92,10 @@ export default async function ProposalDetailPage({
       <ProposalLifecyclePanel projectId={projectId} proposal={proposal} customer={project.customer} />
 
       <div className="grid gap-6 xl:grid-cols-[1.15fr_0.85fr]">
+        {/* One pinned revision token shared by the editor and the
+            selections/allowances forms; keyed by proposal so navigating
+            to another proposal remounts with its revision. */}
+        <ProposalRevisionProvider key={proposal.id} initialUpdatedAt={proposal.updatedAt}>
         <div className="grid gap-6">
           {editorOpen && (
             <Card className="border-border/70">
@@ -127,6 +132,7 @@ export default async function ProposalDetailPage({
 
           <ProposalSelectionsAllowances projectId={projectId} proposal={proposal} />
         </div>
+        </ProposalRevisionProvider>
 
         <div className="grid gap-6">
           <Card className="border-border/70 bg-muted/10">

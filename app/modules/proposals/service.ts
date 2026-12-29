@@ -15,7 +15,7 @@ import { buildSendClaimsForEstimate, frozenSnapshotText, latestVerifiedSnapshot 
 import type { SendRefusedLine, SendSnapshot } from "./sendClaims";
 import { clampQueueLimit, decodeUpdatedAtCursor, encodeUpdatedAtCursor, buildUpdatedAtRange, QueuePage } from "../shared/pagination";
 import { expandCanonicalStatusFilter } from "../shared/statusFilter";
-import { CreateProposalAllowanceInput, CreateProposalInput, CreateProposalSelectionInput, ProposalAllowanceDTO, ProposalDTO, ProposalDeliveryDTO, ProposalDraftPreviewDTO, ProposalQueueFilters, ProposalQueueItemDTO, ProposalSelectionDTO, ProposalSelectionStatus, UpdateProposalAllowanceInput, UpdateProposalInput, UpdateProposalSelectionInput } from "./types";
+import { CreateProposalAllowanceInput, CreateProposalInput, CreateProposalSelectionInput, ProposalAllowanceDTO, ProposalChildDeleteResult, ProposalDTO, ProposalDeliveryDTO, ProposalDraftPreviewDTO, ProposalQueueFilters, ProposalQueueItemDTO, ProposalSelectionDTO, ProposalSelectionStatus, UpdateProposalAllowanceInput, UpdateProposalInput, UpdateProposalSelectionInput } from "./types";
 import { isValidSignatureDataUrl } from "./signatureValidation";
 import {
   assertDocumentEmailConfigured,
@@ -406,8 +406,37 @@ export class ProposalsService {
    * with, and a child-only change left updatedAt untouched. Runs inside
    * the same transaction as the child write, under the parent row lock.
    */
-  private async bumpProposalRevision(proposalId: string): Promise<void> {
-    await prisma.proposal.update({ where: { id: proposalId }, data: { updatedAt: new Date() } });
+  private async bumpProposalRevision(proposalId: string): Promise<string> {
+    const updatedAt = new Date();
+    await prisma.proposal.update({ where: { id: proposalId }, data: { updatedAt } });
+    return updatedAt.toISOString();
+  }
+
+  /**
+   * Optimistic-concurrency guard for child mutations, checked under the
+   * parent row lock before the child write. The staff editor sends the
+   * revision it rendered; if another writer advanced the proposal first,
+   * the child write refuses instead of bumping past that edit — so the
+   * editor can adopt the returned revision after its own child change
+   * (preserving unsaved fields) without ever adopting a revision that
+   * contains someone else's unsaved-over edit. Omitted token (older
+   * clients) keeps the previous unguarded behavior.
+   */
+  private async assertChildMutationRevision(
+    proposalId: string,
+    expectedUpdatedAt: string | undefined,
+    orgId?: string
+  ): Promise<void> {
+    const expected = parseExpectedUpdatedAt(expectedUpdatedAt);
+    if (!expected) return;
+    const row = await prisma.proposal.findFirst({
+      where: { id: proposalId, project: orgId ? { orgId } : undefined },
+      select: { updatedAt: true },
+    });
+    if (!row) throw new ApiError(404, `Proposal ${proposalId} not found`);
+    if (row.updatedAt.getTime() !== expected.getTime()) {
+      throw new ApiError(409, "This proposal changed since you opened it — reload the page to see the latest version before saving.", { code: "proposal_revision_conflict" });
+    }
   }
 
   /**
@@ -439,6 +468,7 @@ export class ProposalsService {
   private async createSelectionInTransaction(proposalId: string, input: CreateProposalSelectionInput, orgId?: string): Promise<ProposalSelectionDTO> {
     await this.lockProposalForMutation(proposalId);
     const parent = await this.findEditableProposal(proposalId, orgId);
+    await this.assertChildMutationRevision(proposalId, input.expectedUpdatedAt, orgId);
     const validated = validateSelectionInput(input);
     if (validated.label === undefined) throw new ApiError(400, "Selection label must be 1-120 characters");
     const childOrgId = parent.project.orgId ?? orgId;
@@ -460,8 +490,8 @@ export class ProposalsService {
         dueDate: validated.dueDate ?? null,
       },
     });
-    await this.bumpProposalRevision(proposalId);
-    return toSelectionDTO(row);
+    const proposalUpdatedAt = await this.bumpProposalRevision(proposalId);
+    return { ...toSelectionDTO(row), proposalUpdatedAt };
   }
 
   async updateSelection(selectionId: string, proposalId: string, input: UpdateProposalSelectionInput, orgId?: string): Promise<ProposalSelectionDTO> {
@@ -470,6 +500,7 @@ export class ProposalsService {
 
   private async updateSelectionInTransaction(selectionId: string, proposalId: string, input: UpdateProposalSelectionInput, orgId?: string): Promise<ProposalSelectionDTO> {
     await this.lockProposalForMutation(proposalId);
+    await this.assertChildMutationRevision(proposalId, input.expectedUpdatedAt, orgId);
     const validated = validateSelectionInput(input, true);
     const updated = await prisma.proposalSelection.updateMany({
       where: {
@@ -489,17 +520,30 @@ export class ProposalsService {
       },
     });
     if (updated.count !== 1) throw await this.selectionWriteError(selectionId, proposalId, orgId);
-    await this.bumpProposalRevision(proposalId);
+    const proposalUpdatedAt = await this.bumpProposalRevision(proposalId);
     const row = await prisma.proposalSelection.findFirstOrThrow({ where: { id: selectionId } });
-    return toSelectionDTO(row);
+    return { ...toSelectionDTO(row), proposalUpdatedAt };
   }
 
-  async deleteSelection(selectionId: string, proposalId: string, orgId?: string): Promise<void> {
-    return this.inProposalMutationTransaction(() => this.deleteSelectionInTransaction(selectionId, proposalId, orgId));
+  async deleteSelection(
+    selectionId: string,
+    proposalId: string,
+    orgId?: string,
+    expectedUpdatedAt?: string
+  ): Promise<ProposalChildDeleteResult> {
+    return this.inProposalMutationTransaction(() =>
+      this.deleteSelectionInTransaction(selectionId, proposalId, orgId, expectedUpdatedAt)
+    );
   }
 
-  private async deleteSelectionInTransaction(selectionId: string, proposalId: string, orgId?: string): Promise<void> {
+  private async deleteSelectionInTransaction(
+    selectionId: string,
+    proposalId: string,
+    orgId?: string,
+    expectedUpdatedAt?: string
+  ): Promise<ProposalChildDeleteResult> {
     await this.lockProposalForMutation(proposalId);
+    await this.assertChildMutationRevision(proposalId, expectedUpdatedAt, orgId);
     const deleted = await prisma.proposalSelection.deleteMany({
       where: {
         id: selectionId,
@@ -512,7 +556,7 @@ export class ProposalsService {
       },
     });
     if (deleted.count !== 1) throw await this.selectionWriteError(selectionId, proposalId, orgId);
-    await this.bumpProposalRevision(proposalId);
+    return { proposalUpdatedAt: await this.bumpProposalRevision(proposalId) };
   }
 
   // --- DES-10-F8: proposal allowances (Copperline section 04) ---
@@ -533,6 +577,7 @@ export class ProposalsService {
   private async createAllowanceInTransaction(proposalId: string, input: CreateProposalAllowanceInput, orgId?: string): Promise<ProposalAllowanceDTO> {
     await this.lockProposalForMutation(proposalId);
     const parent = await this.findEditableProposal(proposalId, orgId);
+    await this.assertChildMutationRevision(proposalId, input.expectedUpdatedAt, orgId);
     const validated = validateAllowanceInput(input);
     if (validated.description === undefined || validated.amount === undefined) {
       throw new ApiError(400, "Allowance description and amount are required");
@@ -554,8 +599,8 @@ export class ProposalsService {
         amount: validated.amount,
       },
     });
-    await this.bumpProposalRevision(proposalId);
-    return toAllowanceDTO(row);
+    const proposalUpdatedAt = await this.bumpProposalRevision(proposalId);
+    return { ...toAllowanceDTO(row), proposalUpdatedAt };
   }
 
   async updateAllowance(allowanceId: string, proposalId: string, input: UpdateProposalAllowanceInput, orgId?: string): Promise<ProposalAllowanceDTO> {
@@ -564,6 +609,7 @@ export class ProposalsService {
 
   private async updateAllowanceInTransaction(allowanceId: string, proposalId: string, input: UpdateProposalAllowanceInput, orgId?: string): Promise<ProposalAllowanceDTO> {
     await this.lockProposalForMutation(proposalId);
+    await this.assertChildMutationRevision(proposalId, input.expectedUpdatedAt, orgId);
     const validated = validateAllowanceInput(input, true);
     const updated = await prisma.proposalAllowance.updateMany({
       where: {
@@ -581,17 +627,30 @@ export class ProposalsService {
       },
     });
     if (updated.count !== 1) throw await this.allowanceWriteError(allowanceId, proposalId, orgId);
-    await this.bumpProposalRevision(proposalId);
+    const proposalUpdatedAt = await this.bumpProposalRevision(proposalId);
     const row = await prisma.proposalAllowance.findFirstOrThrow({ where: { id: allowanceId } });
-    return toAllowanceDTO(row);
+    return { ...toAllowanceDTO(row), proposalUpdatedAt };
   }
 
-  async deleteAllowance(allowanceId: string, proposalId: string, orgId?: string): Promise<void> {
-    return this.inProposalMutationTransaction(() => this.deleteAllowanceInTransaction(allowanceId, proposalId, orgId));
+  async deleteAllowance(
+    allowanceId: string,
+    proposalId: string,
+    orgId?: string,
+    expectedUpdatedAt?: string
+  ): Promise<ProposalChildDeleteResult> {
+    return this.inProposalMutationTransaction(() =>
+      this.deleteAllowanceInTransaction(allowanceId, proposalId, orgId, expectedUpdatedAt)
+    );
   }
 
-  private async deleteAllowanceInTransaction(allowanceId: string, proposalId: string, orgId?: string): Promise<void> {
+  private async deleteAllowanceInTransaction(
+    allowanceId: string,
+    proposalId: string,
+    orgId?: string,
+    expectedUpdatedAt?: string
+  ): Promise<ProposalChildDeleteResult> {
     await this.lockProposalForMutation(proposalId);
+    await this.assertChildMutationRevision(proposalId, expectedUpdatedAt, orgId);
     const deleted = await prisma.proposalAllowance.deleteMany({
       where: {
         id: allowanceId,
@@ -604,7 +663,7 @@ export class ProposalsService {
       },
     });
     if (deleted.count !== 1) throw await this.allowanceWriteError(allowanceId, proposalId, orgId);
-    await this.bumpProposalRevision(proposalId);
+    return { proposalUpdatedAt: await this.bumpProposalRevision(proposalId) };
   }
 
   /**

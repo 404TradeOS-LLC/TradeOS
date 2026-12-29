@@ -1,8 +1,8 @@
 "use client";
 
-import { useActionState, useState } from "react";
 import { updateProposalAction } from "@/app/actions/proposals";
 import { PaymentScheduleFields } from "@/components/proposals/payment-schedule-fields";
+import { useProposalRevision, useReconcilingProposalAction } from "@/components/proposals/proposal-revision";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -10,12 +10,15 @@ import { Textarea } from "@/components/ui/textarea";
 import type { Proposal } from "@/lib/api";
 
 export function ProposalReviewForm({ projectId, proposal }: { projectId: string; proposal: Proposal }) {
-  const [state, formAction, isPending] = useActionState(updateProposalAction, undefined);
-  // Pin the revision token to the values this editor rendered: page
-  // revalidation (e.g. adding a selection) must not silently adopt a
-  // newer revision under stale uncontrolled field values. A successful
-  // save redirects and remounts with the fresh revision.
-  const [renderedUpdatedAt] = useState(proposal.updatedAt);
+  const [state, formAction, isPending] = useReconcilingProposalAction(updateProposalAction);
+  // The revision token is pinned by ProposalRevisionProvider to the
+  // values this editor rendered: page revalidation must not silently
+  // adopt a newer revision under stale uncontrolled field values. It
+  // advances only after this page's own successful save or
+  // selection/allowance change, adopting the exact revision that
+  // guarded write returned — so a second save works, unsaved fields
+  // survive a child change, and another writer's edit still 409s.
+  const { revision: renderedUpdatedAt } = useProposalRevision();
 
   return (
     <form action={formAction} className="grid gap-5" onReset={(event) => event.preventDefault()}>

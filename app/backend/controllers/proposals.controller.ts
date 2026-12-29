@@ -109,11 +109,18 @@ const acceptProposalSchema = z.object({
 // date-picker value before sending.
 const selectionStatusSchema = z.enum(["action_required", "confirmed"]);
 
+// Optimistic concurrency for child writes: the proposal revision the
+// staff editor rendered. A stale token refuses with 409
+// proposal_revision_conflict; the response carries proposalUpdatedAt
+// (the parent revision after the bump) for the editor to adopt.
+const childExpectedUpdatedAt = z.string().datetime().optional();
+
 const createSelectionSchema = z.object({
   label: z.string().trim().min(1).max(120),
   detail: z.string().trim().max(500).nullable().optional(),
   status: selectionStatusSchema.optional(),
   dueDate: z.string().datetime().nullable().optional(),
+  expectedUpdatedAt: childExpectedUpdatedAt,
 }).strict();
 
 const updateSelectionSchema = z.object({
@@ -121,16 +128,23 @@ const updateSelectionSchema = z.object({
   detail: z.string().trim().max(500).nullable().optional(),
   status: selectionStatusSchema.optional(),
   dueDate: z.string().datetime().nullable().optional(),
+  expectedUpdatedAt: childExpectedUpdatedAt,
+}).strict();
+
+const deleteChildSchema = z.object({
+  expectedUpdatedAt: childExpectedUpdatedAt,
 }).strict();
 
 export const proposalCreateAllowanceSchema = z.object({
   description: z.string().trim().min(1).max(200),
   amount: nonnegativeMoney,
+  expectedUpdatedAt: childExpectedUpdatedAt,
 }).strict();
 
 export const proposalUpdateAllowanceSchema = z.object({
   description: z.string().trim().min(1).max(200).optional(),
   amount: nonnegativeMoney.optional(),
+  expectedUpdatedAt: childExpectedUpdatedAt,
 }).strict();
 
 export const proposalsController = {
@@ -208,8 +222,10 @@ export const proposalsController = {
   },
   async deleteSelection(req: Request, res: Response) {
     requirePermissions(req, ["documents.manage"]);
-    await service.deleteSelection(req.params.selectionId, req.params.id, requireOrgId(req));
-    res.status(204).send();
+    const { expectedUpdatedAt } = deleteChildSchema.parse(req.body ?? {});
+    // 200 (not 204): the body carries the parent proposal's new revision
+    // so the staff editor can adopt it after its own child change.
+    res.json(await service.deleteSelection(req.params.selectionId, req.params.id, requireOrgId(req), expectedUpdatedAt));
   },
   async listAllowances(req: Request, res: Response) {
     requirePermissions(req, ["billing.read"]);
@@ -227,8 +243,8 @@ export const proposalsController = {
   },
   async deleteAllowance(req: Request, res: Response) {
     requirePermissions(req, ["documents.manage"]);
-    await service.deleteAllowance(req.params.allowanceId, req.params.id, requireOrgId(req));
-    res.status(204).send();
+    const { expectedUpdatedAt } = deleteChildSchema.parse(req.body ?? {});
+    res.json(await service.deleteAllowance(req.params.allowanceId, req.params.id, requireOrgId(req), expectedUpdatedAt));
   },
   async send(req: Request, res: Response) {
     requirePermissions(req, ["documents.manage"]);
