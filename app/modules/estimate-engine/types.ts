@@ -217,6 +217,10 @@ export interface EstimateDTO {
  * evidence". The `null` state keeps its existing meaning for other
  * custom lines.
  */
+import type { EstimateLineRecipeSnapshot } from "./recipeSnapshot";
+
+export type { EstimateLineRecipeSnapshot };
+
 export type LinePriceReadiness =
   | "missing"
   | "current"
@@ -251,6 +255,12 @@ export interface EstimateLineItemDTO {
    * backs the line.
    */
   priceReadiness?: LinePriceReadiness;
+  /**
+   * Historical recipe/version/mapping snapshot captured when an
+   * assembly-backed line was created (#518). Null for cost-item/custom
+   * lines and for assembly lines written before snapshots existed.
+   */
+  recipeSnapshot?: EstimateLineRecipeSnapshot | null;
 }
 
 export interface EstimateComparisonSideDTO {

@@ -342,3 +342,11 @@ the variance gate passes. Zeroing a layer or resending current values
 stays allowed so a previously polluted draft can be repaired; the
 builder Price panel mirrors the gate with an explanation instead of a
 submit-time failure.
+<!-- ci-fix-dec27-draft-train -->
+## Pending draft changes affecting this document (2026-12-27)
+
+As of 2026-12-27, the following draft PRs were `status:do-not-merge` — not merged, deployed, or enabled — and would affect the subject of this document if they later pass review/CI and merge. Until then, implementation status on `main` is unchanged; each merging PR must update this document to record its shipped behavior.
+
+| Draft PR | Title |
+| --- | --- |
+| #1638 | feat(518): catalog price-freshness surfacing + estimate-line recipe snapshots |

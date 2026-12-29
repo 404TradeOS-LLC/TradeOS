@@ -1,4 +1,5 @@
 import type { CostDataProvenanceStatus } from "../costbook/provenance";
+import type { CatalogPriceFreshness } from "../costbook/catalogPriceFreshness";
 
 export interface CreateDivisionInput {
   orgId?: string;
@@ -72,6 +73,14 @@ export interface CostItemDTO {
   provenanceStatus?: CostDataProvenanceStatus;
   /** Knowledge Engine total unit cost for a reference row; null when the corpus carries no usable price. */
   referenceUnitCost?: number | null;
+  /**
+   * D1/D2 price-freshness signal (issue #518), present on search results
+   * (the assembly-catalog mapping source): supplier price current 90
+   * days, labor rate 12 months; stale/unverified carry the D2
+   * confirm-before-quoting label. Null when no dated price backs the
+   * item; absent on paths that do not evaluate it.
+   */
+  priceFreshness?: CatalogPriceFreshness | null;
 }
 
 export interface UnitCostBreakdown {

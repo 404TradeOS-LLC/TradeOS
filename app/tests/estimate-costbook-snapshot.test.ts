@@ -2,6 +2,7 @@ const mockPrisma = {
   estimate: { findFirst: jest.fn(), update: jest.fn(), count: jest.fn(), create: jest.fn() },
   costItem: { findFirst: jest.fn() },
   assembly: { findFirst: jest.fn() },
+  assemblyItem: { findMany: jest.fn() },
   estimateLineItem: {
     aggregate: jest.fn(),
     create: jest.fn(),
@@ -217,8 +218,17 @@ describe("Estimate Costbook historical pricing contract", () => {
         totalPrice: 0,
         lineItems: [{ lineCost: 90 }],
       });
-    mockPrisma.assembly.findFirst.mockResolvedValue({ id: "assembly-1", orgId: "org-1", name: "Wall Assembly", unitOfMeasure: "EA" });
+    mockPrisma.assembly.findFirst.mockResolvedValue({
+      id: "assembly-1", orgId: "org-1", code: "06 10 00-TOS-001", name: "Wall Assembly", unitOfMeasure: "EA",
+      installedRecipeId: "wall-framing", installedRecipeVersion: 2, wasteOverridePct: null, productionRateFactor: null,
+    });
     mockAssembliesDatabase.getAssemblyUnitCost.mockResolvedValue({ unitCost: 45, componentCount: 3 });
+    mockPrisma.assemblyItem.findMany.mockResolvedValue([
+      {
+        recipeComponentKey: "studs", costItemId: "cost-item-studs", childAssemblyId: null, quantityPerUnit: 0.75,
+        costItem: { code: "STUD-2X4", name: "2x4 stud", unitOfMeasure: "EA" }, childAssembly: null,
+      },
+    ]);
     mockPrisma.estimateLineItem.aggregate.mockResolvedValue({ _max: { sortOrder: 0 } });
     mockPrisma.estimateLineItem.create.mockResolvedValue({
       id: "line-assembly",
@@ -257,6 +267,23 @@ describe("Estimate Costbook historical pricing contract", () => {
     expect(line.assemblyId).toBe("assembly-1");
     expect(line.unitCost).toBe(45);
     expect(line.lineCost).toBe(90);
+    // #518: the recipe/version/mapping behind the unitCost is pinned on
+    // the line at creation, org-scoped.
+    expect(mockPrisma.assemblyItem.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { assemblyId: "assembly-1", assembly: { orgId: "org-1" } } }),
+    );
+    expect(mockPrisma.estimateLineItem.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        recipeSnapshotJson: expect.objectContaining({
+          assemblyId: "assembly-1",
+          recipeId: "wall-framing",
+          recipeVersion: 2,
+          components: [
+            expect.objectContaining({ componentKey: "studs", costItemId: "cost-item-studs", quantityPerUnit: 0.75 }),
+          ],
+        }),
+      }),
+    });
   });
 
   it("rejects recalculating a foreign-organization estimate before any write", async () => {
