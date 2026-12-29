@@ -51,7 +51,7 @@ interface NavLink {
 const PRIMARY_NAV_LINKS: NavLink[] = [
   { href: "/dashboard", label: "Today", shortLabel: "Today", icon: LayoutGrid },
   { href: "/crm", label: "CRM", shortLabel: "CRM", icon: Users },
-  { href: "/dispatch", label: "Dispatch", shortLabel: "Dispatch", icon: CalendarDays },
+  { href: "/dispatch", label: "Schedule", shortLabel: "Schedule", icon: CalendarDays },
   { href: "/projects", label: "Projects", shortLabel: "Projects", icon: BriefcaseBusiness },
   { href: "/estimates", label: "Estimates", shortLabel: "Estimates", icon: FileText },
 ];
@@ -107,7 +107,7 @@ const CREATE_OPTIONS: Array<{
 ];
 
 // The 404TradeOS Control Dock keeps five thumb-reachable slots on mobile:
-// Today, Dispatch, Create, Work, and More (everything else, unchanged routes).
+// Today, Schedule, Create, Work, and More (everything else, unchanged routes).
 // It is the only primary navigation below 1900px — the header Primary nav
 // only renders at min-[1900px] — so the dock hides exactly there
 // (min-[1900px]:hidden on the <nav> below), never at md: hiding it at md
@@ -115,7 +115,7 @@ const CREATE_OPTIONS: Array<{
 // Walkthrough P3 (Dec 9, 2026): the dock rendered at 1920px desktop width.
 const DOCK_LEFT_LINKS: NavLink[] = [
   { href: "/dashboard", label: "Today", shortLabel: "Today", icon: LayoutGrid },
-  { href: "/dispatch", label: "Dispatch", shortLabel: "Dispatch", icon: CalendarDays },
+  { href: "/dispatch", label: "Schedule", shortLabel: "Schedule", icon: CalendarDays },
 ];
 const DOCK_RIGHT_LINK: NavLink = { href: "/projects", label: "Work", shortLabel: "Work", icon: BriefcaseBusiness };
 // One bounded client retry for a transient capability failure. 5000ms,

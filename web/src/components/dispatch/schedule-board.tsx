@@ -28,6 +28,7 @@ interface ScheduleBoardProps {
   unscheduledTotal: number;
   timezone: string;
   canManageInvoiceReadiness: boolean;
+  canManageSchedule: boolean;
   canCaptureSiteVisits: boolean;
 }
 
@@ -98,12 +99,14 @@ function ScheduleJobCard({
   job,
   timezone,
   canManageInvoiceReadiness,
+  canManageSchedule,
   canCaptureSiteVisits,
   spanEntry,
 }: {
   job: DispatchJob;
   timezone: string;
   canManageInvoiceReadiness: boolean;
+  canManageSchedule: boolean;
   canCaptureSiteVisits: boolean;
   spanEntry?: JobDayEntry<DispatchJob>;
 }) {
@@ -148,7 +151,7 @@ function ScheduleJobCard({
       </div>
 
       <div className="mt-3 flex flex-wrap items-center gap-2">
-        <DispatchJobActions job={job} canManageInvoiceReadiness={canManageInvoiceReadiness} />
+        <DispatchJobActions job={job} canManageInvoiceReadiness={canManageInvoiceReadiness} canManageSchedule={canManageSchedule} timezone={timezone} />
         {canCaptureSiteVisits && job.project && !job.archivedAt ? (
           <Link
             href={buildSiteVisitCaptureHref(job.project.id, job.id)}
@@ -247,11 +250,13 @@ function ScheduleSiteVisitCard({
 }
 
 export function ScheduleModeNav({ mode }: { mode: ScheduleMode | "attention" | "queue" }) {
+  // Two screens, four tabs: the board (Day / Week / Week by crew) and
+  // the Queue (attention/all/invoice-ready live in its View filter).
   const links = [
     { label: "Day", href: "/dispatch", active: mode === "day" },
     { label: "Week", href: "/dispatch?mode=week", active: mode === "week" },
-    { label: "Crew", href: "/dispatch?mode=crew", active: mode === "crew" },
-    { label: "Attention queue", href: "/dispatch?view=attention", active: mode === "attention" },
+    { label: "Week by crew", href: "/dispatch?mode=crew", active: mode === "crew" },
+    { label: "Queue", href: "/dispatch?view=attention", active: mode === "attention" || mode === "queue" },
   ];
 
   return (
@@ -287,6 +292,7 @@ export function ScheduleBoard({
   unscheduledTotal,
   timezone,
   canManageInvoiceReadiness,
+  canManageSchedule,
   canCaptureSiteVisits,
 }: ScheduleBoardProps) {
   const groups = groupJobs(scheduledJobs, mode, timezone);
@@ -298,11 +304,11 @@ export function ScheduleBoard({
       : null;
   const weekEntryCount = weekGroups?.reduce((sum, group) => sum + group.entries.length, 0) ?? 0;
   const visibleUnscheduledJobs = unscheduledJobs.slice(0, 6);
-  const rangeLabel = mode === "day" ? "Today" : mode === "week" ? "This week" : "Crew schedule";
+  const rangeLabel = mode === "day" ? "Today" : "This week";
 
   return (
     <div className="grid gap-6 lg:grid-cols-[240px_minmax(0,1fr)]">
-      <aside className="min-w-0 border-b border-border/70 pb-5 lg:sticky lg:top-20 lg:self-start lg:border-b-0 lg:border-r lg:pb-0 lg:pr-5" aria-labelledby="unscheduled-heading">
+      <aside className="order-2 min-w-0 border-b border-border/70 lg:order-1 pb-5 lg:sticky lg:top-20 lg:self-start lg:border-b-0 lg:border-r lg:pb-0 lg:pr-5" aria-labelledby="unscheduled-heading">
         <div className="flex items-end justify-between gap-3">
           <div>
             <p className="text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">Planning tray</p>
@@ -323,7 +329,7 @@ export function ScheduleBoard({
                   {job.customer?.name ?? "No customer linked"} · #{job.jobNumber}
                 </div>
                 <div className="mt-2">
-                  <DispatchJobActions job={job} canManageInvoiceReadiness={canManageInvoiceReadiness} />
+                  <DispatchJobActions job={job} canManageInvoiceReadiness={canManageInvoiceReadiness} canManageSchedule={canManageSchedule} timezone={timezone} />
                 </div>
               </div>
             ))
@@ -341,21 +347,21 @@ export function ScheduleBoard({
         </Link>
       </aside>
 
-      <section className="min-w-0 space-y-4" aria-labelledby="schedule-board-heading">
+      <section className="order-1 min-w-0 space-y-4 lg:order-2" aria-labelledby="schedule-board-heading">
         <header className="flex flex-wrap items-end justify-between gap-3 border-b border-border/70 pb-3">
           <div>
             <p className="text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">{rangeLabel}</p>
             <h2 id="schedule-board-heading" className="mt-1 font-heading text-xl font-semibold">
-              {mode === "week" ? "Scheduled work by day" : mode === "crew" ? "Scheduled work by crew" : "Scheduled work by crew"}
+              {mode === "week" ? "Scheduled work by day" : mode === "crew" ? "This week by crew" : "Today by crew"}
             </h2>
           </div>
           <div className="text-right text-xs text-muted-foreground">
             <div>
               {scheduledTotal} scheduled job{scheduledTotal === 1 ? "" : "s"}
-              {mode === "week" && datedTasks.length > 0
+              {datedTasks.length > 0
                 ? ` · ${datedTasks.length} dated task${datedTasks.length === 1 ? "" : "s"}`
                 : ""}
-              {mode === "week" && scheduledSiteVisits.length > 0
+              {scheduledSiteVisits.length > 0
                 ? ` · ${scheduledSiteVisits.length} site visit${scheduledSiteVisits.length === 1 ? "" : "s"}`
                 : ""}
             </div>
@@ -363,7 +369,7 @@ export function ScheduleBoard({
           </div>
         </header>
 
-        {scheduledJobs.length === 0 && weekEntryCount === 0 ? (
+        {scheduledJobs.length === 0 && weekEntryCount === 0 && datedTasks.length === 0 && scheduledSiteVisits.length === 0 ? (
           <EmptyState
             icon={CalendarClock}
             title={mode === "day" ? "Nothing scheduled today" : "No scheduled work in this view"}
@@ -387,6 +393,7 @@ export function ScheduleBoard({
                         job={entry.job}
                         timezone={timezone}
                         canManageInvoiceReadiness={canManageInvoiceReadiness}
+                        canManageSchedule={canManageSchedule}
                         canCaptureSiteVisits={canCaptureSiteVisits}
                         spanEntry={entry}
                       />
@@ -419,6 +426,7 @@ export function ScheduleBoard({
                       job={job}
                       timezone={timezone}
                       canManageInvoiceReadiness={canManageInvoiceReadiness}
+                      canManageSchedule={canManageSchedule}
                       canCaptureSiteVisits={canCaptureSiteVisits}
                     />
                   ))}
@@ -427,6 +435,20 @@ export function ScheduleBoard({
             ))}
           </div>
         )}
+
+        {mode !== "week" && (datedTasks.length > 0 || scheduledSiteVisits.length > 0) ? (
+          <section className="min-w-0 border-t border-border/70 pt-4" aria-label="Tasks and site visits">
+            <h3 className="font-heading text-base font-semibold">Tasks &amp; site visits</h3>
+            <div className="mt-1">
+              {scheduledSiteVisits.map((visit) => (
+                <ScheduleSiteVisitCard key={visit.id} visit={visit} timezone={timezone} />
+              ))}
+              {datedTasks.map((task) => (
+                <ScheduleTaskCard key={task.id} task={task} />
+              ))}
+            </div>
+          </section>
+        ) : null}
 
         {scheduledTotal > scheduledJobs.length ? (
           <p className="text-xs text-muted-foreground">
