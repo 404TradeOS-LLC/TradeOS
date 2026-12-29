@@ -1,11 +1,12 @@
 import { loadPDFDocument } from "../documents/pdfkit-loader";
-import { drawValidatedPdfLogo } from "../documents/pdf-logo";
 import type { DocumentFrameBrand } from "../documents/frame";
-import { formatDocumentCurrency, formatDocumentDate, formatDocumentStatus } from "../documents/format";
+import { formatDocumentDate, formatDocumentStatus, formatDocumentWholeDollars } from "../documents/format";
 import {
   COPPERLINE_INK,
   COPPERLINE_MUTED,
   bounds,
+  copperlineD2Label,
+  drawCopperlinePrintHeader,
   drawMetaGrid,
   drawSectionHeading,
   drawStageLine,
@@ -38,7 +39,19 @@ interface ContractForPdf {
   project: { name: string; siteAddress: string | null; customer: { name: string } | null };
 }
 
-export async function renderContractPdf(contract: ContractForPdf, opts: { brand: DocumentFrameBrand; logoImage?: Buffer | null }): Promise<Buffer> {
+export async function renderContractPdf(
+  contract: ContractForPdf,
+  opts: {
+    brand: DocumentFrameBrand;
+    logoImage?: Buffer | null;
+    /**
+     * Frozen claim tag for the agreed amount, when the caller knows the
+     * amount rests on unverified/stale reference data. Absent = no label
+     * is invented; present = the verbatim D2 label prints with the amount.
+     */
+    amountClaimLabel?: string | null;
+  },
+): Promise<Buffer> {
   const PDFDocument = await loadPDFDocument();
   return new Promise((resolve, reject) => {
     // bufferPages: true so page numbers (PAGE 01 / 03) can be stamped
@@ -60,7 +73,7 @@ export async function renderContractPdf(contract: ContractForPdf, opts: { brand:
       { label: "Project", value: contract.project.name },
       { label: "Customer", value: contract.project.customer?.name ?? "Customer" },
       { label: "Contract Date", value: formatDocumentDate(contract.createdAt) },
-      { label: "Agreed Amount", value: contract.contractAmount != null ? formatDocumentCurrency(contract.contractAmount) : "Amount unavailable" },
+      { label: "Agreed Amount", value: contract.contractAmount != null ? formatDocumentWholeDollars(contract.contractAmount) : "Amount unavailable" },
     ]);
     if (contract.project.siteAddress) {
       // drawMetaGrid leaves doc.x inside the right card; anchor here.
@@ -69,7 +82,7 @@ export async function renderContractPdf(contract: ContractForPdf, opts: { brand:
       doc.moveDown(0.6);
     }
     drawDatumNavigation(doc, fonts, contract);
-    drawScopeAndFinancial(doc, fonts, contract);
+    drawScopeAndFinancial(doc, fonts, contract, opts.amountClaimLabel);
     drawPaymentSchedule(doc, fonts, contract);
     drawTermsAndAction(doc, fonts, contract);
     drawSignatureBlocks(doc, brand, fonts, contract);
@@ -82,17 +95,13 @@ export async function renderContractPdf(contract: ContractForPdf, opts: { brand:
 
 function drawContractHeader(doc: any, brand: DocumentFrameBrand, fonts: CopperlineFonts, logoImage?: Buffer | null): void {
   const contact = [brand.phone, brand.email, brand.websiteUrl].filter(Boolean).join("   •   ");
-  doc.save();
-  doc.roundedRect(50, 38, doc.page.width - 100, 74, 14).fill(brand.colors.primary);
-  doc.restore();
-  drawValidatedPdfLogo(doc, logoImage, { x: doc.page.width - 116, y: 49, width: 50, height: 50 });
-  const headerForeground = getHeaderForeground(brand.colors.primary);
-  doc.fillColor(headerForeground).font(fonts.displayBold).fontSize(20).text(brand.companyName, 66, 54, { width: 300 });
-  if (brand.tagline) doc.font(fonts.body).fontSize(9).text(brand.tagline, 66, 80, { width: 300 });
-  if (contact) doc.font(fonts.body).fontSize(8).text(contact, 66, 96, { width: doc.page.width - 132 });
-  doc.moveDown(0.5);
-  doc.font(fonts.body).fontSize(14).fillColor(brand.colors.accent);
-  doc.y = 132;
+  drawCopperlinePrintHeader(doc, fonts, {
+    companyName: brand.companyName,
+    subtitle: brand.tagline || null,
+    contact: contact || null,
+    accent: brand.colors.accent,
+    logoImage,
+  });
 }
 
 /** Document title row with status (contract body `430:5041`). */
@@ -129,7 +138,7 @@ function drawDatumNavigation(doc: any, fonts: CopperlineFonts, contract: Contrac
  * Financial section beside it. The financial panel is fixed-height, so
  * the section ends below whichever column is taller.
  */
-function drawScopeAndFinancial(doc: any, fonts: CopperlineFonts, contract: ContractForPdf): void {
+function drawScopeAndFinancial(doc: any, fonts: CopperlineFonts, contract: ContractForPdf, amountClaimLabel?: string | null): void {
   const { left, right } = bounds(doc);
   const gap = 12;
   const scopeWidth = Math.floor((right - left - gap) * 0.62);
@@ -140,7 +149,8 @@ function drawScopeAndFinancial(doc: any, fonts: CopperlineFonts, contract: Contr
     doc.font(fonts.displayBold).fontSize(12).heightOfString("Scope of work") +
     14 +
     doc.font(fonts.body).fontSize(10).heightOfString(scopeText, { width: scopeWidth, lineGap: 3 });
-  const financialHeight = 96;
+  const d2Label = copperlineD2Label(amountClaimLabel);
+  const financialHeight = d2Label ? 124 : 96;
   const blockHeight = Math.max(scopeHeight, financialHeight);
   ensureSpace(doc, blockHeight + 16);
   const top = doc.y;
@@ -162,7 +172,7 @@ function drawScopeAndFinancial(doc: any, fonts: CopperlineFonts, contract: Contr
     .fontSize(16)
     .fillColor(COPPERLINE_INK)
     .text(
-      contract.contractAmount != null ? formatDocumentCurrency(contract.contractAmount) : "Amount unavailable",
+      contract.contractAmount != null ? formatDocumentWholeDollars(contract.contractAmount) : "Amount unavailable",
       financialX + 14,
       top + 34,
       { width: financialWidth - 28 },
@@ -172,6 +182,13 @@ function drawScopeAndFinancial(doc: any, fonts: CopperlineFonts, contract: Contr
     .fontSize(9)
     .fillColor(COPPERLINE_MUTED)
     .text("Agreed amount", financialX + 14, top + 66, { width: financialWidth - 28 });
+  if (d2Label) {
+    doc
+      .font(fonts.body)
+      .fontSize(8.5)
+      .fillColor(COPPERLINE_MUTED)
+      .text(d2Label, financialX + 14, top + 84, { width: financialWidth - 28 });
+  }
 
   doc.fillColor(COPPERLINE_INK);
   // A long scope flows across pages: continue after the scope text. A
@@ -319,13 +336,4 @@ function drawTrustFooter(doc: any, brand: DocumentFrameBrand, fonts: CopperlineF
       { align: "center", width: right - left }
     );
   }
-}
-
-function getHeaderForeground(color: string): string {
-  const match = /^#([0-9a-f]{6})$/i.exec(color);
-  if (!match) return "white";
-  const red = Number.parseInt(match[1].slice(0, 2), 16);
-  const green = Number.parseInt(match[1].slice(2, 4), 16);
-  const blue = Number.parseInt(match[1].slice(4, 6), 16);
-  return (red * 299 + green * 587 + blue * 114) / 1000 >= 150 ? COPPERLINE_INK : "white";
 }

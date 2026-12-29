@@ -158,3 +158,13 @@ S102 (prep, local only, 2026-12-21): contract creation references the frozen bil
 ## Frozen accepted text — 2026-12-28
 
 Contract creation copies the customer-visible text frozen at the gated proposal send (company name, scope, assumptions, exclusions, timeline — frozen nulls included) into the contract snapshot, never unsent live edits. Terms follow the same frozen source, except a frozen null terms value falls back to the default contract terms (not the live edited terms), and an explicit `termsText` input takes precedence over both. Legacy snapshots without text fields fall back to the live proposal fields.
+S102 (prep, local only, 2026-12-21): contract creation references the frozen billing plan (`billingPlanId` + cent-exact milestone snapshot) instead of keeping a second schedule copy to drift; the legacy `paymentSchedule` snapshot field remains for continuity. Contract lifecycle, signing, and immutability rules are unchanged.
+
+<!-- ci-fix-dec27-draft-train -->
+## Pending draft changes affecting this document (2026-12-27)
+
+As of 2026-12-27, the following draft PRs were `status:do-not-merge` — not merged, deployed, or enabled — and would affect the subject of this document if they later pass review/CI and merge. Until then, implementation status on `main` is unchanged; each merging PR must update this document to record its shipped behavior.
+
+| Draft PR | Title |
+| --- | --- |
+| #1641 | feat(documents): Copperline print/style/remaining + Brand Studio document settings (dark) |

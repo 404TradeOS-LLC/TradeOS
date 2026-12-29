@@ -22,6 +22,7 @@
  */
 import fs from "node:fs";
 import path from "node:path";
+import { drawValidatedPdfLogo } from "./pdf-logo";
 
 export const COPPERLINE_MARGIN = 48; // 0.67 in safe margin (48.24 pt)
 export const COPPERLINE_INK = "#0f172a";
@@ -30,6 +31,47 @@ export const COPPERLINE_RULE = "#cbd5e1";
 export const COPPERLINE_RULE_LIGHT = "#e2e8f0";
 export const COPPERLINE_PANEL = "#f8fafc";
 export const COPPERLINE_SOFT = "#fff7ed";
+/**
+ * Burnished copper (brand package). Print rules only, never a fill: the
+ * approved paper style is a white page with copper rules and no large
+ * dark fills (Dec 26 print-fix; replaces the full-width near-black
+ * header band repeated on every page).
+ */
+export const COPPERLINE_COPPER = "#C98460";
+/** D2 label, verbatim. Never paraphrase. */
+export const COPPERLINE_UNVERIFIED_LABEL =
+  "unverified — reference data, confirm before quoting";
+
+/**
+ * The D2 label owed by a frozen claim tag, or null. Snapshot labels are
+ * claim tags (`[claim: unverified — …]` / `[claim: stale — …]`); paper
+ * carries the verbatim D2 wording beside the tag so a printed proposal
+ * labels unverified/stale prices exactly as the portal does (label,
+ * never block). A verified or absent label owes nothing — renderers must
+ * not invent a label where no claim state exists.
+ */
+export function copperlineD2Label(claimLabel: string | null | undefined): string | null {
+  if (!claimLabel) return null;
+  return /unverified|stale/i.test(claimLabel) ? COPPERLINE_UNVERIFIED_LABEL : null;
+}
+
+
+export interface CopperlineAccent { accent: string; tint: string; textOnAccent: string }
+/** Header/line color (Billy Dec 26, Settings-changeable; default copper).
+ * Refuses near-black (print rule: no large dark fills) and near-white
+ * (invisible on paper); derives light tint + contrast-safe bar text. */
+export function resolveCopperlineAccent(input?: string | null): CopperlineAccent | null {
+  const m = /^#([0-9a-f]{6})$/i.exec((input ?? "").trim());
+  if (!m) return null;
+  const [r,g,b] = [0,2,4].map(i=>parseInt(m[1].slice(i,i+2),16));
+  const lum = (0.299*r+0.587*g+0.114*b)/255;
+  if (lum < 0.12 || lum > 0.92) return null;
+  const mix = (c:number)=>Math.round(c+(255-c)*0.85).toString(16).padStart(2,"0");
+  return { accent:`#${m[1].toUpperCase()}`, tint:`#${mix(r)}${mix(g)}${mix(b)}`.toUpperCase(),
+    textOnAccent: lum > 0.55 ? "#1a1a1a" : "#FFFFFF" };
+}
+export const copperlineAccentOrDefault = (input?: string|null): CopperlineAccent =>
+  resolveCopperlineAccent(input) ?? resolveCopperlineAccent(COPPERLINE_COPPER)!;
 
 /**
  * Accent color safe to render as title text on the white page (D-870-2).
@@ -164,6 +206,91 @@ export function repeatHeaderOnNewPages(doc: any, redraw: () => void): void {
       doc.fillColor(fillColor[0], fillColor[1]);
     }
   });
+}
+
+export interface CopperlinePrintHeader {
+  companyName: string;
+  /** Document label under the company name, e.g. "CLIENT PROPOSAL". */
+  subtitle?: string | null;
+  /** Tagline/contact line under the subtitle, muted. */
+  contact?: string | null;
+  /** Right-aligned text (e.g. tagline) shown only when no logo draws. */
+  rightText?: string | null;
+  /** Accent for the subtitle; guarded for readability on white. */
+  accent?: string | null;
+  /**
+   * Logo bytes resolved by the caller from the tenant's storage
+   * reference (#870). Never a URL: this module fetches nothing, and
+   * missing/invalid bytes (including SVG, rejected for PDF v1) fall
+   * back to the company name in text.
+   */
+  logoImage?: Buffer | null;
+}
+
+/**
+ * The Copperline print header (Dec 26 print-fix): white page, ink
+ * company name, accent subtitle, muted contact, and a 2 pt copper rule
+ * across the content width. No filled band — the previous full-width
+ * near-black header repeated on every page was the family's largest
+ * ink cost and contradicted the cited print spec (80/15/5 paper
+ * variant). Leaves `doc.y` below the rule, `doc.x` at the left margin.
+ * Safe to redraw on continuation pages via `repeatHeaderOnNewPages`.
+ */
+export function drawCopperlinePrintHeader(
+  doc: any,
+  fonts: CopperlineFonts,
+  header: CopperlinePrintHeader,
+): void {
+  const { left, right } = bounds(doc);
+  const top = doc.page.margins.top - 10;
+  const textWidth = right - left - 64;
+  // Logo sits right when valid storage-reference bytes were supplied;
+  // otherwise the company name alone carries identity.
+  const hasLogo = drawValidatedPdfLogo(doc, header.logoImage, {
+    x: right - 52,
+    y: top,
+    width: 52,
+    height: 52,
+  });
+  // Name column stays 300 pt (the pre-print-fix header geometry): long
+  // company names wrap above the subtitle instead of running under the
+  // logo, and the rule sits below the measured text either way.
+  doc
+    .font(fonts.displayBold)
+    .fontSize(22)
+    .fillColor(COPPERLINE_INK)
+    .text(header.companyName, left, top, { width: Math.min(300, textWidth) });
+  let cursorY = doc.y + 2;
+  if (header.subtitle) {
+    doc
+      .font(fonts.body)
+      .fontSize(11)
+      .fillColor(readableAccentTitleColor(header.accent ?? COPPERLINE_COPPER))
+      .text(header.subtitle, left, cursorY, { characterSpacing: 1.4, width: textWidth });
+    cursorY = doc.y + 2;
+  }
+  if (header.contact) {
+    doc
+      .font(fonts.body)
+      .fontSize(8.5)
+      .fillColor(COPPERLINE_MUTED)
+      .text(header.contact, left, cursorY, { width: textWidth });
+    cursorY = doc.y + 2;
+  }
+  if (!hasLogo && header.rightText) {
+    doc
+      .font(fonts.body)
+      .fontSize(10)
+      .fillColor(COPPERLINE_MUTED)
+      .text(header.rightText, right - 180, top + 4, { width: 180, align: "right" });
+  }
+  const ruleY = Math.max(cursorY + 6, top + 58);
+  doc.save();
+  doc.strokeColor(copperlineAccentOrDefault(header.accent).accent).lineWidth(2).moveTo(left, ruleY).lineTo(right, ruleY).stroke();
+  doc.restore();
+  doc.fillColor(COPPERLINE_INK);
+  doc.x = left;
+  doc.y = ruleY + 18;
 }
 
 /**
@@ -411,10 +538,9 @@ export function drawSectionHeading(doc: any, fonts: CopperlineFonts, title: stri
   doc.font(fonts.displayBold).fontSize(12).fillColor(COPPERLINE_INK).text(title, left, doc.y);
   doc.x = left;
   doc.moveDown(0.35);
+  // Copper rule (print style: rules carry the accent, never fills).
   doc.save();
-  doc
-    .roundedRect(left, doc.y, right - left, 2, 1)
-    .fill(COPPERLINE_RULE);
+  doc.strokeColor(COPPERLINE_COPPER).lineWidth(1.5).moveTo(left, doc.y).lineTo(right, doc.y).stroke();
   doc.restore();
   doc.moveDown(0.55);
 }
@@ -454,5 +580,96 @@ export function drawStageLine(doc: any, fonts: CopperlineFonts, stages: string[]
 function drawRule(doc: any, left: number, right: number, color: string = COPPERLINE_RULE): void {
   doc.save();
   doc.strokeColor(color).lineWidth(0.5).moveTo(left, doc.y).lineTo(right, doc.y).stroke();
+  doc.restore();
+}
+
+/** Stored project photo/blueprint reference for the cover picture.
+ * Bytes are resolved by the caller from tenant storage by this
+ * {projectId, fileId} pair only — never a user-supplied URL (#870). */
+export interface CopperlineCoverImageRef { projectId: string; fileId: string }
+
+export function isCopperlineCoverImageRef(v: unknown): v is CopperlineCoverImageRef {
+  if (!v || typeof v !== "object") return false;
+  const r = v as Record<string, unknown>;
+  return typeof r.projectId === "string" && r.projectId.length > 0 &&
+    typeof r.fileId === "string" && r.fileId.length > 0 &&
+    !("url" in r) && !("path" in r);
+}
+
+export interface CopperlineCover {
+  /** Billy Dec 26: keep the cover, option to leave it out. Default ON. */
+  includeCover?: boolean;
+  jobName: string;
+  jobNumber?: string | null;
+  companyName: string;
+  submittedByLines?: string[];
+  logoImage?: Buffer | null;
+  /** Cover picture bytes (project photo/blueprint) resolved from storage
+   * via coverImageRef. PNG/JPEG only; SVG rejected per PDF v1 rules.
+   * Missing/invalid -> house-sketch placeholder panel. Never fetched. */
+  coverImage?: Buffer | null;
+  coverImageRef?: CopperlineCoverImageRef | null;
+  /** Header/line color from Settings; default copper #C98460. */
+  accent?: string | null;
+}
+
+/** Draw cover as current page; returns false when left out. Caller adds next page. */
+export function drawCopperlineCover(doc: any, fonts: CopperlineFonts, cover: CopperlineCover): boolean {
+  if (cover.includeCover === false) return false;
+  const { left, right } = bounds(doc);
+  const width = right - left;
+  const cx = left + width / 2;
+  let y = doc.page.margins.top + 16;
+  const hasLogo = drawValidatedPdfLogo(doc, cover.logoImage, { x: cx - 90, y, width: 180, height: 64 });
+  if (!hasLogo) {
+    doc.font(fonts.displayBold).fontSize(20).fillColor(COPPERLINE_INK)
+      .text(cover.companyName, left, y + 14, { width, align: "center" });
+  }
+  y += 92;
+  // Picture panel: fit (no distortion/crop) inside print-safe box.
+  const panelH = 220;
+  doc.save();
+  doc.roundedRect(left, y, width, panelH, 4).fill("#FAF6F1");
+  doc.roundedRect(left, y, width, panelH, 4).stroke(copperlineAccentOrDefault(cover.accent).tint);
+  doc.restore();
+  const drewPicture = drawValidatedPdfLogo(doc, cover.coverImage, {
+    x: left + 12, y: y + 12, width: width - 24, height: panelH - 24,
+  });
+  if (!drewPicture) drawHouseSketch(doc, left, y, width, panelH, copperlineAccentOrDefault(cover.accent).accent);
+  y += panelH + 48;
+  doc.font(fonts.displayBold).fontSize(19).fillColor(COPPERLINE_INK)
+    .text(cover.jobName, left, y, { width, align: "center" });
+  y = doc.y + 20;
+  doc.font(fonts.body).fontSize(12).text("Submitted By:", left, y, { width, align: "center" });
+  y = doc.y + 8;
+  doc.font(fonts.bodyBold).fontSize(15).text(cover.companyName, left, y, { width, align: "center" });
+  doc.font(fonts.body).fontSize(11.5);
+  for (const line of cover.submittedByLines ?? []) {
+    doc.text(line, left, doc.y + 2, { width, align: "center" });
+  }
+  if (cover.jobNumber) {
+    doc.font(fonts.body).fontSize(8.5).fillColor(COPPERLINE_MUTED)
+      .text(`${cover.jobNumber} - ${cover.jobName}`, left, doc.page.height - doc.page.margins.bottom - 14, { width: width - 40 });
+  }
+  doc.fillColor(COPPERLINE_INK);
+  doc.x = left;
+  return true;
+}
+
+function drawHouseSketch(doc: any, x: number, y: number, w: number, h: number, accent: string = COPPERLINE_COPPER): void {
+  doc.save();
+  const base = y + h - 34, wallTop = y + 84, cx = x + w / 2;
+  doc.strokeColor("#3a3a3a").lineWidth(1.6);
+  doc.rect(x + 52, wallTop, w - 104, base - wallTop).stroke();
+  doc.moveTo(x + 52, base - 22).lineTo(x + w - 52, base - 22).stroke();
+  doc.lineWidth(1.3).fillColor("#FFFFFF");
+  const win = (wx: number, wy: number, ww: number, wh: number) => {
+    doc.rect(wx, wy, ww, wh).fillAndStroke();
+    doc.moveTo(wx + ww / 2, wy).lineTo(wx + ww / 2, wy + wh).stroke();
+  };
+  win(x + 84, wallTop + 22, 62, 52); win(x + w - 146, wallTop + 22, 62, 52);
+  doc.rect(cx - 17, wallTop + 20, 34, base - 22 - wallTop - 20).fillAndStroke();
+  doc.strokeColor(accent).lineWidth(2.4);
+  doc.moveTo(x + 40, wallTop).lineTo(x + 110, y + 36).lineTo(x + w - 110, y + 36).lineTo(x + w - 40, wallTop).stroke();
   doc.restore();
 }

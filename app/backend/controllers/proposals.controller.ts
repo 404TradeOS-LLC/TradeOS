@@ -200,7 +200,23 @@ export const proposalsController = {
   },
   async getPdf(req: Request, res: Response) {
     requirePermissions(req, ["billing.read"]);
-    const doc = await service.getPdf(req.params.id, requireOrgId(req));
+    // Staff cover options: includeCover=true|false and a stored
+    // reference coverProjectId+coverFileId only — never a URL (#870).
+    const coverQuery = z.object({
+      disposition: z.string().optional(),
+      includeCover: z.enum(["true", "false"]).optional(),
+      coverProjectId: z.string().min(1).max(200).optional(),
+      coverFileId: z.string().min(1).max(200).optional(),
+    }).strict().parse(req.query);
+    if (Boolean(coverQuery.coverProjectId) !== Boolean(coverQuery.coverFileId)) {
+      throw new z.ZodError([{ code: "custom", path: ["coverFileId"], message: "coverProjectId and coverFileId must be sent together" }]);
+    }
+    const doc = await service.getPdf(req.params.id, requireOrgId(req), {
+      includeCover: coverQuery.includeCover === undefined ? undefined : coverQuery.includeCover === "true",
+      coverImageRef: coverQuery.coverProjectId && coverQuery.coverFileId
+        ? { projectId: coverQuery.coverProjectId, fileId: coverQuery.coverFileId }
+        : undefined,
+    });
     res.setHeader("Content-Type", doc.contentType);
     const disposition = req.query.disposition === "inline" ? "inline" : "attachment";
     res.setHeader("Content-Disposition", `${disposition}; filename="${sanitizeDownloadFilename(doc.filename)}"`);

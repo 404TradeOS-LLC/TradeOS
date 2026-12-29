@@ -313,7 +313,8 @@ describe("Copperline invoice and contract sections (F9)", () => {
     expect(text).toContain("PROJECT");
     expect(text).toContain("Main Street");
     expect(text).toContain("AGREED AMOUNT");
-    expect(text).toContain("$8,500.00");
+    expect(text).toContain("$8,500");
+    expect(text).not.toContain("$8,500.00");
     expect(text).toContain("Created");
     expect(text).toContain("Pending signature");
     expect(text).toContain("Scope of work");

@@ -2,15 +2,19 @@ import { loadPDFDocument } from "../documents/pdfkit-loader";
 import { drawValidatedPdfLogo, isDecodablePngImage, validatePdfLogoBytes } from "../documents/pdf-logo";
 import { prisma } from "../../db/client";
 import { ApiError } from "../../backend/middleware/errorHandler";
-import { getDocumentBrand } from "../documents/branding";
+import { getDocumentBrand, resolveIncludeCover } from "../documents/branding";
 import { loadOrganizationPdfLogo } from "../documents/pdf-logo-storage";
+import { loadCoverImageBytes } from "../documents/pdf-cover-image-storage";
 import { isValidSignatureDataUrl } from "../proposals/signatureValidation";
 import { frozenSnapshotTextState, type SendSnapshot } from "../proposals/sendClaims";
 import type { DocumentFrameBrand } from "../documents/frame";
-import { formatDocumentCurrency, formatDocumentDate, formatDocumentNumber } from "../documents/format";
+import { formatDocumentCurrency, formatDocumentDate, formatDocumentNumber, formatDocumentWholeDollars } from "../documents/format";
 import {
   COPPERLINE_MARGIN,
   bounds,
+  copperlineD2Label,
+  drawCopperlineCover,
+  drawCopperlinePrintHeader,
   drawFinancialSummary,
   drawInfoCard,
   drawLineItemTable,
@@ -19,6 +23,7 @@ import {
   registerCopperlineFonts,
   repeatHeaderOnNewPages,
   stampPageNumbers,
+  type CopperlineCoverImageRef,
   type CopperlineFonts,
 } from "../documents/pdf-copperline";
 import { GenerateProjectProposalInput, GenerateProposalInput, ProposalAcceptance, ProposalDocument } from "./types";
@@ -60,11 +65,18 @@ export class ProposalGeneratorService {
     const frozenCompanyName = frozenSnapshotTextState(input.verifiedSnapshot, "companyName", undefined);
     if (frozenCompanyName !== undefined) brand.companyName = frozenCompanyName ?? "";
     const logoImage = await loadOrganizationPdfLogo(input.orgId);
+    // Cover picture: {projectId, fileId} only, bytes resolved from tenant
+    // storage pinned to this estimate's project (#870; never a URL).
+    const coverImage = input.coverImage
+      ?? await loadCoverImageBytes(input.orgId, input.coverImageRef, estimate.projectId);
     const snapshot = input.verifiedSnapshot;
     const buffer = await renderEstimateProposalPdf(estimate, {
       brand,
       logoImage,
       showLineItemDetail: input.showLineItemDetail ?? false,
+      includeCover: input.includeCover,
+      coverImage,
+      coverImageRef: input.coverImageRef,
       termsAndConditions: input.termsAndConditions === null ? "" : input.termsAndConditions ?? DEFAULT_TERMS,
       scopeOfWork: input.scopeOfWork,
       assumptions: input.assumptions,
@@ -111,6 +123,8 @@ export class ProposalGeneratorService {
     const frozenCompanyName = frozenSnapshotTextState(input.verifiedSnapshot, "companyName", undefined);
     if (frozenCompanyName !== undefined) brand.companyName = frozenCompanyName ?? "";
     const logoImage = await loadOrganizationPdfLogo(input.orgId);
+    const coverImage = input.coverImage
+      ?? await loadCoverImageBytes(input.orgId, input.coverImageRef, proposal.projectId);
     // A caller-supplied schedule is the S102 frozen package (possibly []
     // for frozen-no-terms); only legacy/no-freeze renders read live terms.
     let paymentScheduleJson = input.paymentScheduleJson;
@@ -133,6 +147,9 @@ export class ProposalGeneratorService {
       verifiedSnapshot: input.verifiedSnapshot,
       paymentScheduleJson,
       paymentTermsNote,
+      includeCover: input.includeCover,
+      coverImage,
+      coverImageRef: input.coverImageRef,
     });
     return {
       buffer,
@@ -201,7 +218,7 @@ interface ProposalWithRelations {
 
 export async function renderEstimateProposalPdf(
   estimate: EstimateWithRelations,
-  opts: { brand: DocumentFrameBrand; showLineItemDetail: boolean; termsAndConditions: string; scopeOfWork?: string | null; assumptions?: string | null; exclusions?: string | null; timeline?: string | null; priceLow?: number | null; priceHigh?: number | null; finalPrice?: number | null; paymentScheduleJson?: unknown; paymentTermsNote?: string | null; logoImage?: Buffer | null; acceptance?: ProposalAcceptance; projectImages?: Buffer[] | null; verifiedSnapshot?: SendSnapshot }
+  opts: { brand: DocumentFrameBrand; showLineItemDetail: boolean; termsAndConditions: string; scopeOfWork?: string | null; assumptions?: string | null; exclusions?: string | null; timeline?: string | null; priceLow?: number | null; priceHigh?: number | null; finalPrice?: number | null; paymentScheduleJson?: unknown; paymentTermsNote?: string | null; logoImage?: Buffer | null; includeCover?: boolean; coverImage?: Buffer | null; coverImageRef?: CopperlineCoverImageRef | null; acceptance?: ProposalAcceptance; projectImages?: Buffer[] | null; verifiedSnapshot?: SendSnapshot }
 ): Promise<Buffer> {
   const PDFDocument = await loadPDFDocument();
   return new Promise((resolve, reject) => {
@@ -224,14 +241,16 @@ export async function renderEstimateProposalPdf(
     const snapshotLines = opts.verifiedSnapshot?.lines;
     const scopeLineItems = snapshotLines
       ? snapshotLines.map((li) => ({
-          description: li.label ? `${li.description} ${li.label}` : li.description,
+          description: withClaimLabel(li.description, li.label),
           quantity: li.quantity,
           unitOfMeasure: li.unitOfMeasure,
           lineCost: li.lineCost,
         }))
       : estimate.lineItems;
 
-    drawHeader(doc, fonts, opts.brand, "Client Proposal", opts.logoImage);
+    if (!drawCoverPage(doc, fonts, opts.brand, estimate.project.name, opts)) {
+      drawHeader(doc, fonts, opts.brand, "Client Proposal", opts.logoImage);
+    }
     writeContactRail(doc, fonts, opts.brand);
     drawProjectMetaGrid(doc, fonts, {
       customerName: estimate.project.customer?.name ?? "Customer",
@@ -244,11 +263,11 @@ export async function renderEstimateProposalPdf(
     writeCaptionedProjectImage(doc, fonts, estimate.project, opts.projectImages);
     const priceRange = opts.finalPrice == null && (opts.priceLow != null || opts.priceHigh != null) ? formatPriceRange(opts.priceLow, opts.priceHigh) : null;
     const primaryPrice = opts.finalPrice != null ? formatCurrency(opts.finalPrice) : priceRange ?? "Pricing in progress";
-    const totalLabel = opts.verifiedSnapshot?.totalLabel;
     drawMoneyPanel(doc, fonts, {
       title: "Investment",
       primary: primaryPrice,
-      secondary: `${opts.finalPrice != null ? "Proposal price" : priceRange ? "Proposal price range" : "Lump-sum project price"}${totalLabel ? ` ${totalLabel}` : ""}`,
+      secondary: opts.finalPrice != null ? "Proposal price" : priceRange ? "Proposal price range" : "Lump-sum project price",
+      note: snapshotPriceNote(opts.verifiedSnapshot),
     });
     drawFinancialSummary(doc, fonts, [
       { label: "SUBTOTAL", amount: summaryAmount(estimate.subtotalCost) },
@@ -289,7 +308,7 @@ export async function renderProjectProposalPdf(
   proposal: ProposalWithRelations,
   brand: DocumentFrameBrand,
   logoImage?: Buffer | null,
-  opts?: { projectImages?: Buffer[] | null; verifiedSnapshot?: SendSnapshot; paymentScheduleJson?: unknown; paymentTermsNote?: string | null },
+  opts?: { projectImages?: Buffer[] | null; verifiedSnapshot?: SendSnapshot; paymentScheduleJson?: unknown; paymentTermsNote?: string | null; includeCover?: boolean; coverImage?: Buffer | null; coverImageRef?: CopperlineCoverImageRef | null },
 ): Promise<Buffer> {
   const PDFDocument = await loadPDFDocument();
   return new Promise((resolve, reject) => {
@@ -305,7 +324,9 @@ export async function renderProjectProposalPdf(
     // F9-G7: the brand header repeats on every page added after the first.
     repeatHeaderOnNewPages(doc, () => drawHeader(doc, fonts, brand, "Client Proposal Draft", logoImage));
 
-    drawHeader(doc, fonts, brand, "Client Proposal Draft", logoImage);
+    if (!drawCoverPage(doc, fonts, brand, proposal.project.name, { ...opts, logoImage })) {
+      drawHeader(doc, fonts, brand, "Client Proposal Draft", logoImage);
+    }
     writeContactRail(doc, fonts, brand);
     drawProjectMetaGrid(doc, fonts, {
       customerName: proposal.project.customer?.name ?? "Customer",
@@ -319,13 +340,21 @@ export async function renderProjectProposalPdf(
     drawMoneyPanel(doc, fonts, {
       title: "Investment Snapshot",
       primary: opts?.verifiedSnapshot ? snapshotPrimaryPrice(opts.verifiedSnapshot) : choosePrimaryPrice(proposal),
-      secondary: `${chooseSecondaryPrice(proposal)}${opts?.verifiedSnapshot?.totalLabel ? ` ${opts.verifiedSnapshot.totalLabel}` : ""}`,
+      secondary: chooseSecondaryPrice(proposal),
+      note: snapshotPriceNote(opts?.verifiedSnapshot),
     });
-    const allowanceTotal = (proposal.allowances ?? []).reduce((sum, item) => sum + (toNullableNumber(item.amount) ?? 0), 0);
-    const hasAllowances = (proposal.allowances ?? []).length > 0;
+    // A frozen snapshot wins entirely (send-path design §5): its
+    // allowances and lines render with their labels, not the live rows
+    // a post-send edit may have changed.
+    const snapshotAllowances = opts?.verifiedSnapshot?.allowances;
+    const allowanceRows = snapshotAllowances
+      ? snapshotAllowances.map((item) => ({ description: item.description, amount: item.amount, label: item.label }))
+      : (proposal.allowances ?? []).map((item) => ({ description: item.description, amount: item.amount, label: null }));
+    const allowanceTotal = allowanceRows.reduce((sum, item) => sum + (toNullableNumber(item.amount) ?? 0), 0);
+    const hasAllowances = allowanceRows.length > 0;
     drawFinancialSummary(doc, fonts, [
       { label: "SUBTOTAL", amount: summaryAmount(proposal.estimate?.subtotalCost) },
-      { label: "ALLOWANCE", amount: hasAllowances ? formatDocumentCurrency(allowanceTotal) : "—" },
+      { label: "ALLOWANCE", amount: hasAllowances ? formatDocumentWholeDollars(allowanceTotal) : "—" },
       { label: "DISCOUNT", amount: "—" },
       { label: "TAX", amount: summaryAmount(proposal.estimate?.taxAmount) },
       {
@@ -345,9 +374,22 @@ export async function renderProjectProposalPdf(
     ]);
     // Frozen snapshot text wins over the live row (pages audit §5.3):
     // a post-send scope edit is invisible until a re-gated resend.
-    writeScopeSection(doc, fonts, frozenSnapshotTextState(opts?.verifiedSnapshot, "scopeOfWork", proposal.scopeOfWork), proposal.estimate?.lineItems ?? null, opts?.verifiedSnapshot?.showLineItemDetail ?? proposal.showLineItemDetail ?? false);
+    writeScopeSection(
+      doc,
+      fonts,
+      frozenSnapshotTextState(opts?.verifiedSnapshot, "scopeOfWork", proposal.scopeOfWork),
+      opts?.verifiedSnapshot
+        ? opts.verifiedSnapshot.lines.map((li) => ({
+            description: withClaimLabel(li.description, li.label),
+            quantity: li.quantity,
+            unitOfMeasure: li.unitOfMeasure,
+            lineCost: li.lineCost,
+          }))
+        : proposal.estimate?.lineItems ?? null,
+      opts?.verifiedSnapshot?.showLineItemDetail ?? proposal.showLineItemDetail ?? false,
+    );
     writePhotoBlock(doc, fonts, opts?.projectImages);
-    writeSelectionsAndAllowances(doc, fonts, proposal.selections ?? [], proposal.allowances ?? []);
+    writeSelectionsAndAllowances(doc, fonts, proposal.selections ?? [], allowanceRows);
     writeTextSection(doc, fonts, "Assumptions", frozenTextOrDefault(opts?.verifiedSnapshot, "assumptions", proposal.assumptions, "This draft assumes currently documented site conditions and available access."));
     writeTextSection(doc, fonts, "Exclusions", frozenTextOrDefault(opts?.verifiedSnapshot, "exclusions", proposal.exclusions, "Exclusions will be finalized before issue."));
     writeTextSection(doc, fonts, "Estimated Timeline", frozenTextOrDefault(opts?.verifiedSnapshot, "timeline", proposal.timeline, "Scheduling to be confirmed after scope approval."));
@@ -370,35 +412,62 @@ export async function renderProjectProposalPdf(
  *  never an invented $0.00. */
 function summaryAmount(value: unknown): string {
   const number = toNullableNumber(value);
-  return number === null ? "—" : formatDocumentCurrency(number);
+  return number === null ? "—" : formatDocumentWholeDollars(number);
+}
+
+/**
+ * A line description carrying its frozen claim tag plus, for
+ * unverified/stale claims, the verbatim D2 label — paper labels what
+ * the portal labels. No label on the claim = nothing invented.
+ */
+function withClaimLabel(description: string, label: string | null | undefined): string {
+  if (!label) return description;
+  const d2Label = copperlineD2Label(label);
+  return d2Label ? `${description} ${label} — ${d2Label}` : `${description} ${label}`;
+}
+
+/**
+ * The note under the money panel for a frozen snapshot price: the total
+ * claim tag and/or range tags, each with the verbatim D2 label when the
+ * claim is unverified/stale. Null when the snapshot carries no label.
+ */
+function snapshotPriceNote(snapshot: SendSnapshot | undefined): string | null {
+  if (!snapshot) return null;
+  const tags = [snapshot.totalLabel, snapshot.rangeLabels?.low, snapshot.rangeLabels?.high].filter(
+    (tag, index, all): tag is string => Boolean(tag) && all.indexOf(tag) === index,
+  );
+  if (tags.length === 0) return null;
+  const d2Label = tags.map((tag) => copperlineD2Label(tag)).find(Boolean);
+  return d2Label ? `${tags.join(" · ")} — ${d2Label}` : tags.join(" · ");
+}
+
+/** Cover (default ON, Billy Dec 26) then page break; header listener draws page 2 header. */
+function drawCoverPage(doc: any, fonts: CopperlineFonts, brand: DocumentFrameBrand, jobName: string,
+  opts?: { includeCover?: boolean; coverImage?: Buffer | null; coverImageRef?: CopperlineCoverImageRef | null; logoImage?: Buffer | null }): boolean {
+  const drew = drawCopperlineCover(doc, fonts, {
+    // Precedence: explicit per-document input > org default
+    // (Brand Studio defaultCoverMode via getDocumentBrand) > ON.
+    includeCover: resolveIncludeCover(opts?.includeCover, brand),
+    jobName,
+    companyName: brand.companyName,
+    submittedByLines: [brand.addressLine1, brand.addressLine2, brand.phone, brand.email].filter(Boolean) as string[],
+    logoImage: opts?.logoImage,
+    coverImage: opts?.coverImage,
+    coverImageRef: opts?.coverImageRef,
+    accent: brand.colors.accent,
+  });
+  if (drew) doc.addPage();
+  return drew;
 }
 
 function drawHeader(doc: any, fonts: CopperlineFonts, brand: DocumentFrameBrand, title: string, logoImage?: Buffer | null) {
-  const { left, right } = bounds(doc);
-  const headerTop = 34;
-  const nameY = 54;
-  const taglineY = 58;
-  const nameOptions = { width: 300 };
-  const titleOptions = { characterSpacing: 1.4, width: 250 };
-  const taglineOptions = { width: 160, align: "right" as const };
-  const label = title.toUpperCase();
-  const titleY = nameY + doc.font(fonts.displayBold).fontSize(22).heightOfString(brand.companyName, nameOptions) + 4;
-  const titleBottom = titleY + doc.font(fonts.body).fontSize(11).heightOfString(label, titleOptions);
-  const taglineBottom = brand.tagline
-    ? taglineY + doc.fontSize(10).heightOfString(brand.tagline, taglineOptions)
-    : taglineY;
-  const headerBottom = Math.max(122, titleBottom + 18, taglineBottom + 18);
-
-  doc.save();
-  doc.roundedRect(left, headerTop, right - left, headerBottom - headerTop, 20).fill(brand.colors.primary);
-  doc.restore();
-  doc.fillColor("white").fontSize(22).font(fonts.displayBold).text(brand.companyName, left + 18, nameY, nameOptions);
-  doc.fontSize(11).font(fonts.body).fillColor(brand.colors.secondary).text(label, left + 18, titleY, titleOptions);
-  const hasLogo = drawValidatedPdfLogo(doc, logoImage, { x: right - 83, y: 49, width: 52, height: 52 });
-  if (!hasLogo && brand.tagline) doc.fillColor("white").fontSize(10).text(brand.tagline, right - 180, taglineY, taglineOptions);
-  doc.fillColor(BRAND.ink).font(fonts.body);
-  doc.x = left;
-  doc.y = headerBottom + 24;
+  drawCopperlinePrintHeader(doc, fonts, {
+    companyName: brand.companyName,
+    subtitle: title.toUpperCase(),
+    rightText: brand.tagline || null,
+    accent: brand.colors.accent,
+    logoImage,
+  });
 }
 
 function writeContactRail(doc: any, fonts: CopperlineFonts, brand: DocumentFrameBrand) {
@@ -445,7 +514,7 @@ function drawProjectMetaGrid(
   doc.moveDown(1.2);
 }
 
-function drawMoneyPanel(doc: any, fonts: CopperlineFonts, input: { title: string; primary: string; secondary: string }) {
+function drawMoneyPanel(doc: any, fonts: CopperlineFonts, input: { title: string; primary: string; secondary: string; note?: string | null }) {
   const { left, right } = bounds(doc);
   const y = doc.y;
   doc.save();
@@ -459,6 +528,13 @@ function drawMoneyPanel(doc: any, fonts: CopperlineFonts, input: { title: string
   doc.font(fonts.body).fontSize(10).fillColor(BRAND.muted).text(input.secondary, left + 16, y + 58);
   doc.fillColor(BRAND.ink);
   doc.y = y + 92;
+  if (input.note) {
+    // D2/claim note under the panel: wraps instead of overflowing the
+    // fixed-height panel, and the section below starts after it.
+    doc.font(fonts.body).fontSize(8.5).fillColor(BRAND.muted).text(input.note, left, doc.y, { width: right - left });
+    doc.fillColor(BRAND.ink);
+    doc.moveDown(0.8);
+  }
 }
 
 /**
@@ -564,7 +640,7 @@ function writeSelectionsAndAllowances(
   doc: any,
   fonts: CopperlineFonts,
   selections: { label: string; detail: string | null; status: string; dueDate: Date | null }[],
-  allowances: { description: string; amount: unknown }[],
+  allowances: { description: string; amount: unknown; label?: string | null }[],
 ) {
   if (selections.length === 0 && allowances.length === 0) return;
   drawSectionHeading(doc, fonts, "Selections and Allowances", 40);
@@ -579,16 +655,21 @@ function writeSelectionsAndAllowances(
     doc.moveDown(0.7);
   }
   for (const allowance of allowances) {
-    ensureSpace(doc, 24);
+    const description = withClaimLabel(allowance.description, allowance.label);
     const { left, right } = bounds(doc);
+    const descriptionHeight = doc
+      .font(fonts.body)
+      .fontSize(10)
+      .heightOfString(description, { width: (right - left) * 0.7 });
+    ensureSpace(doc, descriptionHeight + 8);
     const y = doc.y;
-    doc.font(fonts.body).fontSize(10).fillColor(BRAND.ink).text(allowance.description, left, y, { width: (right - left) * 0.7 });
+    doc.font(fonts.body).fontSize(10).fillColor(BRAND.ink).text(description, left, y, { width: (right - left) * 0.7 });
     doc
       .font(fonts.body)
       .fontSize(10)
       .fillColor(BRAND.ink)
-      .text(formatDocumentCurrency(allowance.amount), left, y, { align: "right", width: right - left });
-    doc.y = y + 18;
+      .text(formatDocumentWholeDollars(allowance.amount), left, y, { align: "right", width: right - left });
+    doc.y = y + descriptionHeight + 8;
   }
   doc.moveDown(0.6);
 }
@@ -830,7 +911,12 @@ function toNullableNumber(value: unknown) {
   return null;
 }
 
+/**
+ * Headline proposal prices (final price, price range, frozen snapshot
+ * price): rounded whole dollars per Billy's Dec 21 proposal/portal
+ * rule. Line-item detail in the scope table stays cent-exact.
+ */
 function formatCurrency(value: number | null) {
   if (value === null || Number.isNaN(value)) return "Not set";
-  return formatDocumentCurrency(value);
+  return formatDocumentWholeDollars(value);
 }

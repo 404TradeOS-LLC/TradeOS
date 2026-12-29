@@ -117,8 +117,9 @@ describe("Proposal PDF verified-snapshot labels", () => {
     });
     const pdf = await renderProjectProposalPdf(projectProposal, brand, null, { verifiedSnapshot: frozen });
     const text = pdfText(pdf);
-    expect(text).toContain("$9,000.00");
-    expect(text).not.toContain("$8,500.00");
+    expect(text).toContain("$9,000");
+    expect(text).not.toContain("$9,000.00");
+    expect(text).not.toContain("$8,500");
     expect(text).toContain("contractor-stated");
     expect(text).toContain("confirm before quoting");
   });
