@@ -15,10 +15,9 @@ function readSource(relativePath: string): string {
   return fs.readFileSync(path.join(here, relativePath), "utf8");
 }
 
-test("Settings links to the knowledge-coverage operator page", () => {
+test("Settings does not link to the deleted knowledge-coverage page (#1673)", () => {
   const source = readSource("settings/page.tsx");
-  assert.match(source, /href="\/dashboard\/knowledge-coverage"/);
-  assert.match(source, /Knowledge coverage/);
+  assert.doesNotMatch(source, /knowledge-coverage/);
 });
 
 test("Codes & Permits links to permit tasks when the Permits topic is selected", () => {

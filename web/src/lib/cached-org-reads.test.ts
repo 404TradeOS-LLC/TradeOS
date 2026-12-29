@@ -67,7 +67,6 @@ test("app pages share the shell's cached org reads instead of re-fetching", asyn
   const pages = [
     "../app/(app)/beta-readiness/page.tsx",
     "../app/(app)/customers/[id]/page.tsx",
-    "../app/(app)/dashboard/overdue-tasks/page.tsx",
     "../app/(app)/dispatch/page.tsx",
     "../app/(app)/field/page.tsx",
     "../app/(app)/projects/[id]/intake/page.tsx",
@@ -80,7 +79,6 @@ test("app pages share the shell's cached org reads instead of re-fetching", asyn
     "../app/(app)/projects/[id]/proposals/[proposalId]/preview/page.tsx",
     "../app/(app)/settings/billing/page.tsx",
     "../app/(app)/settings/page.tsx",
-    "../components/dashboard/owner-briefing-panel.tsx",
   ];
   for (const page of pages) {
     const source = await readSource(page);
