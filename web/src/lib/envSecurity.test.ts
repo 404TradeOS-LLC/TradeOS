@@ -141,8 +141,10 @@ test("Supabase auth/session {error} results are logged server-side (audit findin
   assert.match(teamTimeSource, /console\.error\([^)]*getSession/);
 });
 
-test("intake cleanup checks the storage-remove {error} and logs it (audit finding 11)", () => {
+test("photo cleanup checks the storage-remove {error} and logs it (audit finding 11)", () => {
   const source = readSource(path.join(srcRoot, "app", "actions", "projects.ts"));
-  assert.match(source, /const \{ error: removeError \} = await supabase\.storage\.from\(bucket\)\.remove\(\[\.\.\.storagePathsToRemove\]\)/);
-  assert.match(source, /console\.error\([^)]*intake[^)]*removeError|console\.error\([^)]*removeError[^)]*\)/);
+  // Per-photo upload (audit Dec 27 night F1): compensation removes the one
+  // failed photo's object, still checking remove()'s { error }.
+  assert.match(source, /const \{ error: removeError \} = await supabase\.storage\.from\(bucket\)\.remove\(\[storagePath\]\)/);
+  assert.match(source, /console\.error\("uploadSiteVisitPhotoAction: photo cleanup remove failed", removeError\)/);
 });

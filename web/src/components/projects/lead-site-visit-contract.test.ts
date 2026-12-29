@@ -90,7 +90,14 @@ test("Site Visit capture is simplified to photos plus exactly two note boxes", a
   assert.doesNotMatch(source, /More visit details/);
   // Photo-failure retry reuses the saved visit, never duplicates it.
   assert.match(source, /name="captureRequestKey"/);
-  assert.match(source, /state\?\.savedSiteVisitId/);
+  assert.match(source, /savedSiteVisitId/);
+  // Per-photo transport: visit saves first, photos downscale and upload
+  // one bounded request at a time; the impossible 4x6MB promise is gone.
+  assert.match(source, /saveSiteVisitAction/);
+  assert.match(source, /prepareSiteVisitPhoto/);
+  assert.match(source, /uploadSiteVisitPhotoAction/);
+  assert.match(source, /resized on your phone/);
+  assert.doesNotMatch(source, /6MB each/);
   // Editing the latest visit prefills scope + punch/materials in place.
   assert.match(source, /editingVisit/);
   assert.match(source, /Edit last visit/);

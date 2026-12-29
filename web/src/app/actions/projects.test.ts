@@ -17,12 +17,16 @@ function readActionSource(action: string): string {
   return source.slice(start, next === -1 ? undefined : next);
 }
 
-function readCreateSiteVisitActionSource(): string {
-  return readActionSource("createSiteVisitAction");
+function readSaveSiteVisitActionSource(): string {
+  return readActionSource("saveSiteVisitAction");
+}
+
+function readUploadSiteVisitPhotoActionSource(): string {
+  return readActionSource("uploadSiteVisitPhotoAction");
 }
 
 test("storage-mutating project actions require a server-side session before side effects", () => {
-  for (const action of ["createSiteVisitAction", "uploadProjectDocumentAction", "deleteProjectFileAction"]) {
+  for (const action of ["uploadSiteVisitPhotoAction", "uploadProjectDocumentAction", "deleteProjectFileAction"]) {
     const actionSource = readActionSource(action);
     assert.match(actionSource, /const token = await getSessionToken\(\);/);
     assert.match(actionSource, /if \(!token\)/);
@@ -30,56 +34,87 @@ test("storage-mutating project actions require a server-side session before side
   }
 });
 
-test("Site Visit action forwards optional Job context and preserves it after save", () => {
-  const source = readCreateSiteVisitActionSource();
+test("Site Visit save forwards optional Job context and revalidates field surfaces", () => {
+  const source = readSaveSiteVisitActionSource();
 
   assert.match(source, /const jobId = String\(formData\.get\("jobId"\) \?\? ""\)\.trim\(\)/);
   assert.match(source, /jobId: jobId \|\| undefined/);
   assert.match(source, /revalidatePath\("\/dashboard"\)/);
   assert.match(source, /revalidatePath\("\/dispatch"\)/);
   assert.match(source, /revalidatePath\("\/field"\)/);
-  assert.match(source, /redirect\(jobId \? \`\/projects\/\$\{projectId\}\/intake\?job=\$\{encodeURIComponent\(jobId\)\}\`/);
+  // No redirect: the form uploads photos next, then navigates preserving
+  // the Job context itself.
+  assert.doesNotMatch(source, /redirect\(/);
+  assert.match(source, /return \{ savedSiteVisitId \};/);
 });
 
-test("site-photo intake tracks persisted metadata ids so partial writes can be compensated", () => {
-  const source = readCreateSiteVisitActionSource();
+test("Site Visit save refuses bundled photos so notes never die on the body limit", () => {
+  const source = readSaveSiteVisitActionSource();
+  // The 4.25MB server-action cap rejected the old 4x6MB single request
+  // before validation; photos now upload one per request after the save.
+  assert.match(source, /bundledPhotos\.length > 0/);
+  assert.match(source, /Photos upload one at a time after the visit saves/);
+  assert.doesNotMatch(source, /storage\.from\(bucket\)\.upload/);
+});
 
-  assert.match(source, /const persistedPhotoFiles: Array<\{ id: string; path: string \}> = \[\]/);
+test("Site Visit photo upload accepts exactly one bounded photo per request", () => {
+  const source = readUploadSiteVisitPhotoActionSource();
+  assert.match(source, /photos\.length !== 1/);
+  assert.match(source, /Upload one photo per request\./);
+  assert.match(source, /isAcceptedSiteVisitPhotoType\(file\.type\)/);
+  assert.match(source, /file\.size > MAX_SITE_VISIT_PHOTO_UPLOAD_BYTES/);
+  assert.match(source, /Each photo must be 4MB or smaller after resizing\./);
+  assert.doesNotMatch(source, /6MB/);
+});
+
+test("Site Visit photo upload authorizes project, crm.write, and visit before Storage", () => {
+  const source = readUploadSiteVisitPhotoActionSource();
+  const uploadIndex = source.indexOf("supabase.storage.from(bucket).upload");
+  assert.notEqual(uploadIndex, -1, "expected storage upload");
+  for (const gate of [
+    "apiFetch<ProjectFile[]>",
+    'hasPermission(currentRole, "crm.write")',
+    "visits.some((visit) => visit.id === siteVisitId)",
+  ]) {
+    const gateIndex = source.indexOf(gate);
+    assert.notEqual(gateIndex, -1, `expected gate: ${gate}`);
+    assert.ok(gateIndex < uploadIndex, `${gate} must run before the privileged Storage upload`);
+  }
+});
+test("site-photo upload tracks the persisted metadata id so a link failure can be compensated", () => {
+  const source = readUploadSiteVisitPhotoActionSource();
+
+  assert.match(source, /let persistedFileId: string \| undefined;/);
   assert.match(source, /apiFetch<ProjectFile>\(`\/api\/v1\/projects\/\$\{projectId\}\/files`/);
-  assert.match(source, /persistedPhotoFiles\.push\(\{ id: persistedFile\.id, path: entry\.path \}\)/);
+  assert.match(source, /persistedFileId = persistedFile\.id;/);
+  assert.match(source, /photoFileIds: \[persistedFileId\]/);
 });
-
-test("site-photo intake deletes persisted metadata before removing its storage object", () => {
-  const source = readCreateSiteVisitActionSource();
-  const catchIndex = source.indexOf("} catch (err) {", source.indexOf("persistedPhotoFiles.push"));
+test("site-photo upload deletes persisted metadata before removing its storage object", () => {
+  const source = readUploadSiteVisitPhotoActionSource();
+  const catchIndex = source.indexOf("} catch (err) {", source.indexOf("persistedFileId = persistedFile.id"));
   assert.notEqual(catchIndex, -1, "expected a failure compensation block");
 
   const catchSource = source.slice(catchIndex);
-  const metadataDeleteIndex = catchSource.indexOf("method: \"DELETE\"");
+  const metadataDeleteIndex = catchSource.indexOf('method: "DELETE"');
   const storageRemoveIndex = catchSource.indexOf("supabase.storage.from(bucket).remove");
 
   assert.notEqual(metadataDeleteIndex, -1, "expected metadata compensation delete");
   assert.notEqual(storageRemoveIndex, -1, "expected storage cleanup");
   assert.ok(metadataDeleteIndex < storageRemoveIndex, "metadata must be compensated before its storage object is removed");
 });
-
-test("site-photo intake preserves storage when metadata compensation fails", () => {
-  const source = readCreateSiteVisitActionSource();
-  assert.match(source, /storagePathsToRemove\.delete\(persistedFile\.path\)/);
+test("site-photo upload preserves storage when metadata compensation fails", () => {
+  const source = readUploadSiteVisitPhotoActionSource();
+  assert.match(source, /preserveStorage = true;/);
+  assert.match(source, /if \(storagePath && !preserveStorage\)/);
 });
-
-test("cleanup failures cannot replace the original intake error", () => {
-  const source = readCreateSiteVisitActionSource();
-  const catchIndex = source.indexOf("} catch (err) {", source.indexOf("persistedPhotoFiles.push"));
+test("cleanup failures cannot replace the original photo upload error", () => {
+  const source = readUploadSiteVisitPhotoActionSource();
+  const catchIndex = source.indexOf("} catch (err) {", source.indexOf("persistedFileId = persistedFile.id"));
   const catchSource = source.slice(catchIndex);
 
-  assert.match(catchSource, /try \{[\s\S]*const \{ error: removeError \} = await supabase\.storage\.from\(bucket\)\.remove\(\[\.\.\.storagePathsToRemove\]\)[\s\S]*\} catch \(cleanupError\) \{/);
-  // The original error is preserved verbatim in the returned message; when
-  // the visit already saved, its id rides along so the retry reuses it.
-  assert.match(catchSource, /const message = actionErrorMessage\(err, \{ action: "createSiteVisitAction", projectId \}\)/);
-  assert.match(catchSource, /savedSiteVisitId,/);
+  assert.match(catchSource, /try \{[\s\S]*const \{ error: removeError \} = await supabase\.storage\.from\(bucket\)\.remove\(\[storagePath\]\)[\s\S]*\} catch \(cleanupError\) \{/);
+  assert.match(catchSource, /actionErrorMessage\(err, \{ action: "uploadSiteVisitPhotoAction", projectId \}\)/);
 });
-
 test("document upload proves project visibility before creating a storage object", () => {
   const source = readActionSource("uploadProjectDocumentAction");
   const preflightIndex = source.indexOf("apiFetch<ProjectFile[]>");
@@ -152,11 +187,11 @@ test("site visit scheduling validates future org-timezone input and reschedules 
 });
 
 test("Finish Visit submits explicit completion so notes-only capture completes the visit", () => {
-  assert.match(readCreateSiteVisitActionSource(), /complete: true/);
+  assert.match(readSaveSiteVisitActionSource(), /complete: true/);
 });
 
 test("simplified capture sends two note boxes and reuses the visit on photo-failure retry", () => {
-  const source = readCreateSiteVisitActionSource();
+  const source = readSaveSiteVisitActionSource();
   // Exactly two note boxes: scope notes + punch/materials. Arrival/departure
   // and the other cut fields are no longer parsed or sent (stored values
   // stay readable; the backend merges detailsJson).
@@ -164,15 +199,13 @@ test("simplified capture sends two note boxes and reuses the visit on photo-fail
   assert.match(source, /splitTextareaLines\(String\(formData\.get\("punchMaterials"\)/);
   assert.doesNotMatch(source, /arrivalAt|departureAt|formData\.get\("gps"\)|formData\.get\("transcript"\)/);
   assert.match(source, /visitId \? "PATCH" : "POST"/);
-  // Photo failure after the visit saved hands the id back for reuse, and
-  // the captureRequestKey covers a lost response.
+  // The saved id hands back for per-photo uploads and retries, and the
+  // captureRequestKey covers a lost response.
   assert.match(source, /savedSiteVisitId/);
   assert.match(source, /captureRequestKey/);
-  assert.match(source, /won’t create a duplicate/);
-  // Uploaded photos link to the visit.
-  assert.match(source, /photoFileIds: persistedPhotoFiles\.map/);
+  // Uploaded photos link to the visit, one request at a time.
+  assert.match(readUploadSiteVisitPhotoActionSource(), /photoFileIds: \[persistedFileId\]/);
 });
-
 test("project-file storage mutations use the service-role admin client, not the user-token client", () => {
   // The project-files bucket is private and carries no Storage RLS policies
   // granting authenticated inserts/deletes (Dec 18, 2026 dogfooding: every
@@ -184,7 +217,7 @@ test("project-file storage mutations use the service-role admin client, not the 
   assert.match(source, /import \{ createSupabaseAdminClient \} from "@\/lib\/supabase\/admin";/);
   assert.doesNotMatch(source, /createClient as createSupabaseClient/);
   assert.doesNotMatch(source, /await createSupabaseClient\(\)/);
-  for (const action of ["createSiteVisitAction", "uploadProjectDocumentAction", "deleteProjectFileAction"]) {
+  for (const action of ["uploadSiteVisitPhotoAction", "uploadProjectDocumentAction", "deleteProjectFileAction"]) {
     assert.match(readActionSource(action), /createSupabaseAdminClient\(\)/, `${action} must use the admin storage client`);
   }
 });
@@ -197,13 +230,12 @@ test("document upload requires crm.write before the privileged storage upload", 
   assert.ok(gateIndex < uploadIndex, "write permission must be proven before the admin Storage upload");
 });
 
-test("intake cleanup preserves photos whose metadata outcome is uncertain", () => {
-  const source = readCreateSiteVisitActionSource();
-  assert.match(source, /uncertainMetadataPaths\.add\(entry\.path\)/);
-  assert.match(source, /uncertainMetadataPaths\.delete\(entry\.path\)/);
-  assert.match(source, /filter\(\(path\) => !uncertainMetadataPaths\.has\(path\)\)/);
+test("photo cleanup preserves the object when the metadata outcome is uncertain", () => {
+  const source = readUploadSiteVisitPhotoActionSource();
+  assert.match(source, /metadataOutcomeUncertain = true;/);
+  assert.match(source, /metadataOutcomeUncertain = false;/);
+  assert.match(source, /let preserveStorage = metadataOutcomeUncertain && !persistedFileId;/);
 });
-
 test("document upload accepts a multi-file selection and reports per-file results", () => {
   const source = readActionSource("uploadProjectDocumentAction");
   assert.match(source, /formData\.getAll\("file"\)/);

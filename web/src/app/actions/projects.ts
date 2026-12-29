@@ -29,9 +29,11 @@ import {
   summarizeDocumentUploadResults,
   type DocumentUploadResult,
 } from "@/lib/project-document-upload-batch";
+import {
+  isAcceptedSiteVisitPhotoType,
+  MAX_SITE_VISIT_PHOTO_UPLOAD_BYTES,
+} from "@/lib/site-visit-photo-upload";
 
-const MAX_PROJECT_PHOTOS = 4;
-const MAX_STANDARD_UPLOAD_BYTES = 6 * 1024 * 1024;
 // Bounded by the server-action request limit (web/next.config.ts
 // bodySizeLimit 4.25mb, under the hosted function payload cap): the client
 // sends one file per request, so each document must fit that request.
@@ -382,7 +384,16 @@ export async function rescheduleSiteVisitAction(_prev: FormActionState, formData
   );
 }
 
-export async function createSiteVisitAction(_prev: FormActionState, formData: FormData): Promise<FormActionState> {
+/**
+ * Save the visit itself (notes only, no photos, no redirect). Photos upload
+ * afterwards, one bounded request per photo via uploadSiteVisitPhotoAction:
+ * the server-action body limit is 4.25MB (web/next.config.ts), so the old
+ * single-FormData promise of 4 photos x 6MB was rejected before validation
+ * could run (whole-app audit Dec 27, 2026, finding 1). The form navigates
+ * once every photo has landed; a photo failure keeps the saved visit and
+ * retries only the failed photos against it.
+ */
+export async function saveSiteVisitAction(_prev: FormActionState, formData: FormData): Promise<FormActionState> {
   const token = await getSessionToken();
   if (!token) return { error: "Authentication is required." };
   const projectId = String(formData.get("projectId") ?? "");
@@ -403,38 +414,21 @@ export async function createSiteVisitAction(_prev: FormActionState, formData: Fo
   const notes = String(formData.get("notes") ?? "").trim();
   const punchList = splitTextareaLines(String(formData.get("punchMaterials") ?? ""));
 
-  const photoFiles = formData
+  // Defense in depth: photos must never ride this request again. A stale
+  // client bundling them gets a named error, not a body-limit rejection
+  // that also loses the notes.
+  const bundledPhotos = formData
     .getAll("photos")
     .filter((entry): entry is File => entry instanceof File)
     .filter((file) => file.size > 0);
-
-  if (photoFiles.length > MAX_PROJECT_PHOTOS) {
-    return { error: `Upload up to ${MAX_PROJECT_PHOTOS} project photos per intake save.` };
+  if (bundledPhotos.length > 0) {
+    return { error: "Photos upload one at a time after the visit saves. Refresh the page and finish the visit again." };
+  }
+  if (!isSafeProjectId(projectId) || (visitId && !isSafeProjectId(visitId))) {
+    return { error: "Invalid project or site visit." };
   }
 
-  for (const file of photoFiles) {
-    if (!file.type.startsWith("image/")) {
-      return { error: "Project photo uploads must be image files." };
-    }
-    if (file.size > MAX_STANDARD_UPLOAD_BYTES) {
-      return { error: `Each photo must be 6MB or smaller for this upload flow.` };
-    }
-  }
-
-  const bucket = PROJECT_FILES_BUCKET;
-  const uploadedEntries: Array<{ path: string; fileName: string }> = [];
-  const persistedPhotoFiles: Array<{ id: string; path: string }> = [];
-  // Paths whose metadata POST was attempted but whose outcome is unknown
-  // (the POST may have committed before its response was lost). Their
-  // objects must be preserved: deleting one would leave committed metadata
-  // pointing at missing bytes. Same rule as
-  // cleanupUploadedProjectFileAfterMetadataFailure.
-  const uncertainMetadataPaths = new Set<string>();
-  // Set once the visit itself is saved. From then on a failure (photos,
-  // photo linking) must hand the id back so the retry reuses this visit —
-  // the captureRequestKey gives the same guarantee if the response is lost.
-  let savedSiteVisitId: string | undefined;
-
+  let savedSiteVisitId: string;
   try {
     const savedVisit = await apiFetch<{ id: string }>(
       visitId
@@ -442,7 +436,7 @@ export async function createSiteVisitAction(_prev: FormActionState, formData: Fo
         : `/api/v1/projects/${projectId}/site-visits`,
       {
         method: visitId ? "PATCH" : "POST",
-        token: token ?? undefined,
+        token,
         body: JSON.stringify({
           jobId: jobId || undefined,
           // Finish Visit is an explicit completion, even notes/photos only;
@@ -464,106 +458,153 @@ export async function createSiteVisitAction(_prev: FormActionState, formData: Fo
       }
     );
     savedSiteVisitId = savedVisit.id;
-
-    if (photoFiles.length > 0) {
-      const supabase = createSupabaseAdminClient();
-
-      for (const file of photoFiles) {
-        const filePath = buildProjectFilePath(projectId, file.name);
-        const fileBuffer = await file.arrayBuffer();
-        const { error: uploadError } = await supabase.storage.from(bucket).upload(filePath, fileBuffer, {
-          contentType: file.type || undefined,
-          upsert: false,
-        });
-
-        if (uploadError) {
-          // No inner log: the outer catch logs once via actionErrorMessage.
-          throw new Error(uploadError.message);
-        }
-
-        uploadedEntries.push({ path: filePath, fileName: file.name });
-      }
-    }
-
-    for (const entry of uploadedEntries) {
-      const fileUrl = buildStorageObjectUrl(bucket, entry.path, isPublicStorageBucket());
-      uncertainMetadataPaths.add(entry.path);
-      const persistedFile = await apiFetch<ProjectFile>(`/api/v1/projects/${projectId}/files`, {
-        method: "POST",
-        token: token ?? undefined,
-        body: JSON.stringify({
-          fileType: "photo",
-          fileUrl,
-          fileName: entry.fileName,
-          storagePath: entry.path,
-        }),
-      });
-      uncertainMetadataPaths.delete(entry.path);
-      persistedPhotoFiles.push({ id: persistedFile.id, path: entry.path });
-    }
-
-    if (persistedPhotoFiles.length > 0) {
-      // Link the photos to this visit (detailsJson.photoFileIds, union-merged
-      // server-side) so "photos from this visit" is answerable. Inside the
-      // try on purpose: if linking fails, the rollback below removes the
-      // just-uploaded photos and the retry re-uploads them against the same
-      // saved visit instead of leaving unlinked duplicates behind.
-      await apiFetch(`/api/v1/projects/${projectId}/site-visits/${savedSiteVisitId}`, {
-        method: "PATCH",
-        token: token ?? undefined,
-        body: JSON.stringify({
-          detailsJson: { photoFileIds: persistedPhotoFiles.map((file) => file.id) },
-        }),
-      });
-    }
   } catch (err) {
-    const storagePathsToRemove = new Set(
-      uploadedEntries.map((entry) => entry.path).filter((path) => !uncertainMetadataPaths.has(path))
-    );
-
-    for (const persistedFile of persistedPhotoFiles) {
-      try {
-        await apiFetch(`/api/v1/projects/${projectId}/files/${persistedFile.id}`, {
-          method: "DELETE",
-          token: token ?? undefined,
-        });
-      } catch (deleteErr) {
-        logActionError(deleteErr, { action: "createSiteVisitAction.persistedPhotoDelete", projectId, fileId: persistedFile.id }, { level: "warn", logDomainErrors: true });
-        storagePathsToRemove.delete(persistedFile.path);
-      }
-    }
-
-    if (storagePathsToRemove.size > 0) {
-      try {
-        const supabase = createSupabaseAdminClient();
-        // remove() resolves with { error } instead of throwing (audit
-        // finding 11): check it, or a failed cleanup orphans objects
-        // invisibly. Uncertain-outcome paths are already excluded above;
-        // that preservation must not regress.
-        const { error: removeError } = await supabase.storage.from(bucket).remove([...storagePathsToRemove]);
-        if (removeError) {
-          console.error("createSiteVisitAction: intake photo cleanup remove failed", removeError);
-        }
-      } catch (cleanupError) {
-        // Cleanup is best-effort and must never mask the original intake error.
-        console.error("createSiteVisitAction: intake photo cleanup failed", cleanupError);
-      }
-    }
-
-    const message = actionErrorMessage(err, { action: "createSiteVisitAction", projectId });
-    return savedSiteVisitId
-      ? {
-          error: `Visit saved, but the photos didn’t finish: ${message} Retry to add the photos to the same visit — it won’t create a duplicate.`,
-          savedSiteVisitId,
-        }
-      : { error: message };
+    return { error: actionErrorMessage(err, { action: "saveSiteVisitAction", projectId }) };
   }
 
   revalidatePath(`/projects/${projectId}`);
   revalidatePath("/dashboard");
   revalidatePath("/dispatch");
   revalidatePath("/field");
-  redirect(jobId ? `/projects/${projectId}/intake?job=${encodeURIComponent(jobId)}` : `/projects/${projectId}/intake`);
+  return { savedSiteVisitId };
+}
+
+export type SiteVisitPhotoUploadState =
+  | { error?: string; uploadedFileId?: string }
+  | undefined;
+
+/**
+ * Upload ONE site-visit photo (already downscaled by the client) and link
+ * it to the saved visit. Exactly one file per request keeps every request
+ * under the 4.25MB server-action body limit; the form runs these
+ * sequentially and reports a result per photo, so a failure keeps the
+ * visit and the photos that already landed (no all-or-nothing rollback).
+ */
+export async function uploadSiteVisitPhotoAction(
+  _prev: SiteVisitPhotoUploadState,
+  formData: FormData,
+): Promise<SiteVisitPhotoUploadState> {
+  const token = await getSessionToken();
+  if (!token) return { error: "Authentication is required." };
+  const projectId = String(formData.get("projectId") ?? "");
+  const siteVisitId = String(formData.get("siteVisitId") ?? "").trim();
+  const photos = formData
+    .getAll("photo")
+    .filter((entry): entry is File => entry instanceof File)
+    .filter((file) => file.size > 0);
+
+  if (!isSafeProjectId(projectId) || !isSafeProjectId(siteVisitId)) {
+    return { error: "Invalid project or site visit." };
+  }
+  if (photos.length !== 1) {
+    return { error: "Upload one photo per request." };
+  }
+  const file = photos[0];
+  if (!isAcceptedSiteVisitPhotoType(file.type)) {
+    return { error: "Project photo uploads must be image files (JPEG, PNG, WebP, or HEIC)." };
+  }
+  if (file.size > MAX_SITE_VISIT_PHOTO_UPLOAD_BYTES) {
+    return { error: "Each photo must be 4MB or smaller after resizing." };
+  }
+
+  const bucket = PROJECT_FILES_BUCKET;
+  let storagePath: string | undefined;
+  let persistedFileId: string | undefined;
+  // True once the metadata POST is attempted: its outcome may be unknown
+  // (committed, response lost), so the object must be preserved rather
+  // than deleted from under committed metadata.
+  let metadataOutcomeUncertain = false;
+
+  try {
+    // Authorize BEFORE the privileged (service-role) Storage upload, the
+    // same gates the Documents uploader proves: tenant-scoped project
+    // visibility, crm.write, and that this visit belongs to this project.
+    await apiFetch<ProjectFile[]>(`/api/v1/projects/${projectId}/files`, { token });
+    const { currentRole } = await getOrganizationSettings(token);
+    if (!hasPermission(currentRole, "crm.write")) {
+      return { error: "You do not have permission to upload project photos." };
+    }
+    const visits = await apiFetch<Array<{ id: string }>>(
+      `/api/v1/projects/${projectId}/site-visits`,
+      { token },
+    );
+    if (!visits.some((visit) => visit.id === siteVisitId)) {
+      return { error: "That site visit was not found on this project." };
+    }
+
+    const supabase = createSupabaseAdminClient();
+    storagePath = buildProjectFilePath(projectId, file.name);
+    const fileBuffer = await file.arrayBuffer();
+    const { error: uploadError } = await supabase.storage.from(bucket).upload(storagePath, fileBuffer, {
+      contentType: file.type || undefined,
+      upsert: false,
+    });
+    if (uploadError) {
+      throw new Error(uploadError.message);
+    }
+
+    const fileUrl = buildStorageObjectUrl(bucket, storagePath, isPublicStorageBucket());
+    metadataOutcomeUncertain = true;
+    const persistedFile = await apiFetch<ProjectFile>(`/api/v1/projects/${projectId}/files`, {
+      method: "POST",
+      token,
+      body: JSON.stringify({
+        fileType: "photo",
+        fileUrl,
+        fileName: file.name,
+        storagePath,
+      }),
+    });
+    metadataOutcomeUncertain = false;
+    persistedFileId = persistedFile.id;
+
+    // Link the photo to this visit (detailsJson.photoFileIds, union-merged
+    // server-side) so "photos from this visit" is answerable. If linking
+    // fails, compensation below removes just this photo; photos already
+    // linked by earlier requests stay linked.
+    await apiFetch(`/api/v1/projects/${projectId}/site-visits/${siteVisitId}`, {
+      method: "PATCH",
+      token,
+      body: JSON.stringify({
+        detailsJson: { photoFileIds: [persistedFileId] },
+      }),
+    });
+  } catch (err) {
+    // Compensate this photo only: metadata first, then its storage object.
+    // If metadata deletion fails, preserve the object (deleting it would
+    // leave committed metadata pointing at missing bytes).
+    let preserveStorage = metadataOutcomeUncertain && !persistedFileId;
+    if (persistedFileId) {
+      try {
+        await apiFetch(`/api/v1/projects/${projectId}/files/${persistedFileId}`, {
+          method: "DELETE",
+          token,
+        });
+      } catch (deleteErr) {
+        logActionError(deleteErr, { action: "uploadSiteVisitPhotoAction.persistedPhotoDelete", projectId, fileId: persistedFileId }, { level: "warn", logDomainErrors: true });
+        preserveStorage = true;
+      }
+    }
+    if (storagePath && !preserveStorage) {
+      try {
+        const supabase = createSupabaseAdminClient();
+        // remove() resolves with { error } instead of throwing: check it,
+        // or a failed cleanup orphans the object invisibly.
+        const { error: removeError } = await supabase.storage.from(bucket).remove([storagePath]);
+        if (removeError) {
+          console.error("uploadSiteVisitPhotoAction: photo cleanup remove failed", removeError);
+        }
+      } catch (cleanupError) {
+        // Cleanup is best-effort and must never mask the original error.
+        console.error("uploadSiteVisitPhotoAction: photo cleanup failed", cleanupError);
+      }
+    }
+    return { error: actionErrorMessage(err, { action: "uploadSiteVisitPhotoAction", projectId }) };
+  }
+
+  revalidatePath(`/projects/${projectId}`);
+  revalidatePath(`/projects/${projectId}/intake`);
+  return { uploadedFileId: persistedFileId };
 }
 
 export type ProjectDocumentUploadState =
