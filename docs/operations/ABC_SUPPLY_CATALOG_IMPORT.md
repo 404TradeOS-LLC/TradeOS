@@ -94,7 +94,7 @@ second pass takes ~3 h of provider time; the job timeout is 360 minutes.
 
 ```bash
 cd app
-npx ts-node scripts/run-abc-catalog-import.ts [--dry-run] [--max-pages N] \
+npx ts-node scripts/run-abc-catalog-import.ts [--delta] [--dry-run] [--max-pages N] \
   [--resume <run-id>] [--correlation-id <id>] [--db-capacity-bytes N]
 ```
 
@@ -116,6 +116,82 @@ run showed nothing until it was cancelled (run 45926477998 stalled
 the workflow's validation now fails with the CLI's exit code and points
 at the `ABC shared-catalog import failed: <code>` line instead of a
 bare JSON SyntaxError.
+
+## Delta sync (acceptance item 5) — built, not yet scheduled
+
+`--delta` pages `GET items?sinceLastModifiedDateTime=<since>` at
+1000 items/page, where `since` is the last successful sync watermark
+minus a 1 h overlap. The watermark is `abc_catalog_sync_state.last_delta_at`,
+or — for the first delta after a full import — the full run's
+`started_at` (items modified during the multi-hour full import, after
+their page was fetched, must still be caught). The provider only
+accepts a `since` within the last 7 days and returns `Inactive`
+tombstones in the delta set.
+
+Delta rules, all fail-closed:
+
+- **No baseline / future baseline / gap over 7 days:** refused before
+  any provider call or run row
+  (`catalog_import_delta_no_baseline`,
+  `catalog_import_delta_baseline_in_future`,
+  `catalog_import_delta_gap_too_large`). A gap over 7 days requires a
+  full-reconciliation reload; delta then resumes from that baseline.
+  Note the live consequence: the staging full import landed
+  2026-12-14, so a delta attempted more than 7 days after the last
+  successful sync is refused until a full reload lands.
+- **Watermark moves only on success, to the run's start instant** (the
+  original start on a resume), so an item modified mid-run after its
+  page was fetched falls inside the next delta's window. Partial,
+  failed, bounded, short-page, and per-item-failure deltas leave
+  `last_delta_at` untouched and the next delta re-fetches the same
+  window (hash-idempotent). A delta never tolerates the documented
+  3-item final-page drift and never succeeds with failed items —
+  either would advance the watermark past an unstored change.
+- **Empty delta is success** (0 changed items), watermark included —
+  unlike the full import's empty-provider failure.
+- **Tombstones are upserts, never deletes:** `Active -> Inactive`
+  stores `is_displayable = false` (browse already filters on that plus
+  `status = 'active'`), so tenant mappings/snapshots referencing the
+  item are untouched and a later reactivation is a hash update. Items
+  the provider does not return are never fabricated into tombstones.
+- **No hierarchy seed** (the full import seeded it; delta item
+  payloads upsert their paths in-page), and delta success updates
+  `last_delta_at` + `last_successful_run_id` only — never
+  `last_seen_total_*` or `last_full_sync_at`.
+- **Checkpoint/resume parity with full:** same `checkpoint_page`,
+  pinned provider totals, drift/short-page partials. Resume with
+  `--delta --resume <run-id>`; resuming a delta as full (or vice
+  versa) is refused (`catalog_import_wrong_run_kind`), a resume after
+  a later sync advanced the baseline is refused
+  (`catalog_import_delta_baseline_moved` — start a fresh delta), and
+  one sync at a time is enforced across both kinds
+  (`catalog_import_already_running`).
+
+Not yet wired (deliberate; each needs its own reviewed step):
+
+1. **Sandbox probe of the `sinceLastModifiedDateTime` format.** The
+   client sends ISO-8601 UTC (`2026-12-23T11:00:00.000Z`); the exact
+   format the provider accepts, its empty-delta pagination shape
+   (`totalPages` 0 vs 1 — both are accepted), and its ordering
+   stability across pages are unprobed. Run a bounded
+   `--delta --dry-run` dispatch against the sandbox before any
+   schedule; do not widen the client validation to guess.
+2. **Workflow input + schedule.** Both ABC import workflows are still
+   `workflow_dispatch`-only with no delta input. Wiring means: a
+   `delta` boolean input on the persistent Layerbase workflow passing
+   `--delta`, report reconciliation accepting `kind: "delta"` with
+   `deltaSince`/`deltaWatermarkAt` (delta totals are delta-set totals,
+   not catalog totals), then a daily `schedule:` cron with the same
+   concurrency group, alerting on
+   `catalog_import_delta_gap_too_large` (full reload required) and on
+   repeated `catalog_import_delta_items_failed` partials. The
+   disposable-DB workflow should not get a schedule — its database
+   does not persist a baseline.
+3. **First live delta needs a fresh baseline.** Because the Dec 14
+   full import is outside the 7-day window, the sequence is: full
+   reload → bounded delta dry-run probe → first write delta within
+   7 days → daily schedule. Until the schedule exists, every week
+   without a sync costs another full reload.
 
 ## The recommended sequence for a first full import
 
@@ -290,11 +366,16 @@ ingestion flag, which only the importer sets inside its own transactions.
 |---|---|---|
 | `catalog_import_bounded_stop` (`partial`) | Operator-bounded run stopped at `max_pages`. A bounded dry run also ends `partial` (no run row is created). | Resume a write run with `--resume <run-id>`; re-dispatch a dry run without the bound to count everything. |
 | `catalog_import_pagination_drift` (`partial`) | Provider `totalItems`/`totalPages` changed mid-run. | Resume can continue only if the provider's original totals return — the run keeps its saved baseline and compares each page against it. If the totals remain changed, start a fresh full run instead (hash upsert makes it safe); do not keep resuming against the drifted totals. |
-| `catalog_import_short_page` (`partial`) | A page returned fewer items than the provider's own totals say it should hold — except a final-page shortfall within the documented 3-item provider drift (#735), which is tolerated and recorded as `providerDriftItems`. | Checkpoint preserved; resume with `--resume <run-id>`. (Skipped when the totals do not fit the 1000-item page contract at all — then there is no baseline to check against.) |
+| `catalog_import_short_page` (`partial`) | A page returned fewer items than the provider's own totals say it should hold — except a final-page shortfall within the documented 3-item provider drift (#735), which is tolerated and recorded as `providerDriftItems` on a full run only; a delta never tolerates it. | Checkpoint preserved; resume with `--resume <run-id>` (plus `--delta` for a delta run). (Skipped when the totals do not fit the 1000-item page contract at all — then there is no baseline to check against.) |
 | `catalog_import_empty_provider_response` (`failed`) | First page returned 0 items — treated as provider outage, not withdrawal. | Stored data is untouched. Re-run when the provider is back, or resume the failed run — a checkpoint-0 resume revalidates page 1 under the same run id instead of restoring the failed attempt's empty totals. |
 | `catalog_import_insufficient_headroom` (`failed`) | < ~2 GB free. | Free space or record a larger plan capacity from the dashboard; re-run. |
 | `catalog_import_headroom_unconfigured` (`failed`) | No capacity figure supplied. | Supply `ABC_CATALOG_DB_CAPACITY_BYTES` from the dashboard; re-run. |
-| `catalog_import_already_running` | A `full` run is still `running`. | Resume that run (`--resume <id>`) instead of starting a new one. A killed run stays `running` with its checkpoint — resuming it is the recovery path; never hand-edit the row. |
+| `catalog_import_already_running` | A run of either kind is still `running`. | Resume that run (`--resume <id>`, plus `--delta` for a delta run) instead of starting a new one. A killed run stays `running` with its checkpoint — resuming it is the recovery path; never hand-edit the row. |
+| `catalog_import_delta_no_baseline` / `catalog_import_delta_baseline_in_future` | Delta attempted with no successful sync to delta against, or a watermark ahead of the clock. No run row is created. | Run a full import first; investigate clock/state corruption for a future watermark. |
+| `catalog_import_delta_gap_too_large` | The watermark is more than 7 days old, outside the provider's `sinceLastModifiedDateTime` window. No run row is created. | Full-reconciliation reload, then delta resumes from the new baseline. |
+| `catalog_import_delta_baseline_moved` | `--delta --resume` on a run started before a later sync succeeded; its checkpoint describes a stale page set. | Do not resume that run; start a fresh delta. |
+| `catalog_import_delta_items_failed` (`partial`) | A delta stored some items but at least one failed; the watermark was not advanced. | Fix the per-item cause (item numbers are in the run row's `error`), then start a **fresh** delta — resuming cannot re-read the failed items. |
+| `catalog_import_wrong_run_kind` | `--resume` kind mismatch (delta run resumed as full or vice versa). | Re-run with the matching kind flag (`--delta` for delta runs). |
 | `catalog_import_run_already_succeeded` | `--resume` on a finished run. | Start a new run (a second identical run must be 0/0). |
 | `provider_denied` / `provider_unavailable_http_*` / `provider_request_failed` | ABC sandbox auth/availability. | Check the `abc-sandbox` credentials and the provider; re-run or resume. |
 | `catalog_import_price_key_found` (per-item) | One item carried a price-like key; counted in `items_failed`, the item number listed in the run row's `error` field (the stdout report carries the count only, never item numbers). | The sync continues. Investigate the item; it is skipped, never stored. |

@@ -564,3 +564,13 @@ Billy approved both Forge recommendations on December 25, 2026 (packet:
   scopes a push build (trigger: outside beta / crew on phones); then
   re-enabling is removing the disabled flag once delivery is
   staging-proved.
+<!-- ci-fix-dec27-draft-train -->
+## Pending draft changes affecting this document (2026-12-27)
+
+As of 2026-12-27, the following draft PRs were `status:do-not-merge` — not merged, deployed, or enabled — and would affect the subject of this document if they later pass review/CI and merge. Until then, implementation status on `main` is unchanged; each merging PR must update this document to record its shipped behavior.
+
+| Draft PR | Title |
+| --- | --- |
+| #1631 | feat(athena): formula planner routing + consolidated enablement proof dispatch, dark (Lane 6) |
+| #1648 | feat(abc-catalog): delta sync leg for #735 acceptance item 5 |
+| #1660 | feat(abc): fail-closed production environment gate, sandbox default (#719) |
