@@ -3,6 +3,7 @@ import recipeHistory from "./recipeHistory.json";
 export const CSI_DIVISIONS = [
   { code: "02", name: "Existing Conditions" },
   { code: "03", name: "Concrete" },
+  { code: "04", name: "Masonry" },
   { code: "06", name: "Wood, Plastics, and Composites" },
   { code: "07", name: "Thermal and Moisture Protection" },
   { code: "08", name: "Openings" },

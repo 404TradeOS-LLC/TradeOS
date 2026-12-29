@@ -40,9 +40,14 @@ describe("Proposal PDF saved-input layout", () => {
       createdAt: fixture.createdAt, signerName: null, signerEmail: null, signatureDataUrl: null, signedAt: null,
       project: fixture.project,
     };
+    // Header geometry only: with the cover on (the default), the cover's
+    // centered company/phone runs precede the header runs in the stream
+    // and the find() calls below would measure the cover, not the header.
+    // Cover-default behavior is covered by copperline-cover-accent and
+    // copperline-document-settings tests.
     const examples = [
-      { pdf: await renderEstimateProposalPdf(fixture, { ...options, brand: wrappedBrand, logoImage }), title: "CLIENT PROPOSAL" },
-      { pdf: await renderProjectProposalPdf(projectProposal, wrappedBrand, logoImage), title: "CLIENT PROPOSAL DRAFT" },
+      { pdf: await renderEstimateProposalPdf(fixture, { ...options, brand: wrappedBrand, logoImage, includeCover: false }), title: "CLIENT PROPOSAL" },
+      { pdf: await renderProjectProposalPdf(projectProposal, wrappedBrand, logoImage, { includeCover: false }), title: "CLIENT PROPOSAL DRAFT" },
     ];
     for (const { pdf, title } of examples) {
       const text = runs(pdf);
@@ -110,9 +115,12 @@ describe("Proposal PDF Copperline sections (F9)", () => {
     expect(text).toContain("1 job");
     expect(text).toContain("$7,105.07");
     expect(text).toContain("SUBTOTAL");
-    expect(text).toContain("$6,500.00");
+    // Subtotal foots to displayed lines (7105.07 -> whole $7,105), not stale subtotalCost.
+    expect(text).toContain("$7,105");
+    expect(text).not.toContain("$6,500");
+    expect(text).not.toContain("$6,500.00");
     expect(text).toContain("TAX");
-    expect(text).toContain("$605.07");
+    expect(text).toContain("$605");
     expect(text).toContain("TOTAL");
     // No estimate-level allowance or discount data: both rows render
     // "—", not an invented $0.00.
@@ -165,14 +173,15 @@ describe("Proposal PDF Copperline sections (F9)", () => {
     expect(text).toContain("Choose by 2026-10-09");
     expect(text).toContain("ACTION REQUIRED");
     expect(text).toContain("PENDANT LIGHTING");
-    expect(text).toContain("$850.00");
+    expect(text).toContain("$850");
+    expect(text).not.toContain("$850.00");
     expect(text).toContain("Warranty and Next Steps");
     expect(text).toContain("Workmanship warranty");
     expect(text).toContain("Two-year workmanship coverage.");
     expect(text).toContain("Project Photos");
     expect(pdf.toString("latin1")).toContain("/Subtype /Image");
     expect(text).toContain("SUBTOTAL");
-    expect(text).toContain("$6,255.07");
+    expect(text).not.toContain("$6,255.07");
     // Regression: the heading must sit at the left margin (48 pt), not
     // at the Line Item Table's AMOUNT column — PDFKit's text() with no
     // x inherits doc.x, and the table leaves it mid-page.

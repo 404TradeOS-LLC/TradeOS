@@ -1,6 +1,7 @@
 import { NextFunction, Request, Response, Router } from "express";
 import { z } from "zod";
 import { athenaApprovalsController } from "../controllers/athenaApprovals.controller";
+import { athenaAssemblyAdvisoryController } from "../controllers/athenaAssemblyAdvisory.controller";
 import { athenaController } from "../controllers/athena.controller";
 import { athenaConversationsController } from "../controllers/athenaConversations.controller";
 import { athenaMaterialIntakeController } from "../controllers/athenaMaterialIntake.controller";
@@ -74,3 +75,10 @@ athenaRouter.get("/conversations/:conversationId", asyncHandler(athenaConversati
 athenaRouter.post("/conversations/:conversationId/turns", asyncHandler(athenaConversationsController.appendTurn));
 athenaRouter.post("/conversations/:conversationId/archive", asyncHandler(athenaConversationsController.archive));
 athenaRouter.delete("/conversations/:conversationId", asyncHandler(athenaConversationsController.remove));
+// Issue #518 assembly advisory: ask-first catalog suggestions for a stored
+// takeoff line. Dark behind ATHENA_ASSEMBLY_ADVISORY_ENABLED (controller
+// 404s when off); read-only, behind databaseSession RLS like this router.
+athenaRouter.post(
+  "/assembly-advisory/takeoff-line",
+  asyncHandler(athenaAssemblyAdvisoryController.takeoffLineSuggestions),
+);

@@ -450,3 +450,13 @@ the project to `estimating` only from a pre-award status (lead/
 estimating spellings and `on_hold`, org-scoped, predicate inside the
 UPDATE): an awarded/active/completed/archived project is never reset to
 `estimating` by a proposal action.
+<!-- ci-fix-dec27-draft-train -->
+## Pending draft changes affecting this document (2026-12-27)
+
+As of 2026-12-27, the following draft PRs were `status:do-not-merge` — not merged, deployed, or enabled — and would affect the subject of this document if they later pass review/CI and merge. Until then, implementation status on `main` is unchanged; each merging PR must update this document to record its shipped behavior.
+
+| Draft PR | Title |
+| --- | --- |
+| #1631 | feat(athena): formula planner routing + consolidated enablement proof dispatch, dark (Lane 6) |
+| #1641 | feat(documents): Copperline print/style/remaining + Brand Studio document settings (dark) |
+Draft note (2026-12-27, Copperline pixel-pass defects, stacked on #1669, status:do-not-merge): proposal/contract PDFs omit placeholder terms/payment-schedule sections when unsupplied, proposal subtotal foots to displayed lines, D2 label prints once, invoice PDFs drop raw UUID with Progress/Final titles. Not merged/deployed/enabled.

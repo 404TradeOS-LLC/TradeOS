@@ -292,14 +292,29 @@ body {
 }
 
 @media print {
+  /* Paper variant (Dec 26 print-fix): white page, copper rule, no
+     forced background printing — the screen gradient bar/header must
+     not lay heavy color on a jobsite printer. */
+  html,
   body {
     padding: 0;
     background: white;
+    print-color-adjust: economy;
+    -webkit-print-color-adjust: economy;
   }
 
   .frame-page {
     max-width: none;
     box-shadow: none;
     border: 0;
+  }
+
+  .frame-shell::before {
+    background: white;
+    border-bottom: 2px solid #c98460;
+  }
+
+  .frame-header {
+    background: white;
   }
 }

@@ -157,3 +157,32 @@ PDF rendering loads pdfkit lazily at render time (`app/modules/documents/pdfkit-
 ## Repeated-header text-style preservation — 2026-12-28
 
 `repeatHeaderOnNewPages` (`app/modules/documents/pdf-copperline.ts`) now saves/restores the PDF graphics state around the repeated brand header and explicitly reapplies PDFKit's JS font, size, and fill-color state (which save/restore does not cover), so content interrupted by a page break (e.g. a multiline payment-terms note) continues in its original style instead of inheriting the header's. The cursor below the header is preserved explicitly.
+## Copperline print-fix — white header, whole-dollar totals, D2 on paper (2026-12-26, branch `copperline-printfix-dec26`, local/unpushed)
+
+The proposal, contract, and progress/final invoice PDFs no longer draw the full-width near-black header band repeated on every page. All three share `drawCopperlinePrintHeader` (`app/modules/documents/pdf-copperline.ts`): white page, ink company name, accent subtitle (guarded for readability on white), muted contact, 2 pt copper (`#C98460`) rule; section headings carry the same copper rule. Brand `primary` is no longer a PDF fill. HTML document frames get the same paper variant under `@media print` (`print-color-adjust: economy`, white header, copper rule instead of the screen gradient bar). Logo handling is unchanged #870: storage-reference bytes only via `drawValidatedPdfLogo`, never a fetched URL, SVG rejected, company-name fallback.
+
+Money presentation follows Billy's Dec 21 rule on paper as in the portal: proposal headline/summary/allowance amounts and the contract agreed amount render rounded whole dollars (`formatDocumentWholeDollars`); proposal line-item detail stays cent-exact (totals round, lines are not silently rounded); invoice surfaces stay cent-exact everywhere. Unverified/stale claim tags from the frozen send snapshot now print with the verbatim D2 label ("unverified — reference data, confirm before quoting") on proposal lines, allowances, and the price note under the investment panel; the project-proposal path renders the snapshot's lines/allowances (not live post-send edits) like the estimate path already did. Contract/invoice renderers accept an optional claim label and print the same verbatim D2 wording only when a caller supplies one — no label is invented where no claim state exists. Pinned by `app/tests/pdf-copperline-printfix.test.ts` (content-stream no-large-dark-fill, copper rules, whole-dollar/cent-exact, D2, logo). Local and unpushed at writing; merge order is print-fix first, then the field-document lane, so field renderers rebase onto the shared print header.
+<!-- ci-fix-dec27-draft-train -->
+## Pending draft changes affecting this document (2026-12-27)
+
+As of 2026-12-27, the following draft PRs were `status:do-not-merge` — not merged, deployed, or enabled — and would affect the subject of this document if they later pass review/CI and merge. Until then, implementation status on `main` is unchanged; each merging PR must update this document to record its shipped behavior.
+
+| Draft PR | Title |
+| --- | --- |
+| #1643 | feat(documents): dark Copperline field renderers — scope, work order, site visit, handover |
+| #1645 | feat(documents): dark Copperline money renderers — payment receipt, account statement |
+| #1669 | feat(documents): dark Copperline credit note renderer, synthetic only |
+
+Draft #1669 extends the Copperline money-document renderers with
+`renderCreditNotePdf` (`app/modules/documents/pdf-copperline-money.ts`),
+a dark, synthetic-only credit note presentation following Billy's
+Dec 27, 2026 decisions in `docs/copperline-credit-note-spec-dec26.md`
+(invoice-linked; positive "Credit" with ledger-supplied balances; tax
+mirrors the original invoice; fixed reasons plus note;
+credit-on-account only; CN numbering with void-and-reissue). Brand
+Studio remains the single branding/document-settings source for the
+renderer. No model, migration, route, send path, or ledger effect is
+wired — those stay separately gated, so no customer-facing credit note
+can be issued from this draft.
+
+Draft note (2026-12-27, Copperline pixel-pass defects, stacked on #1669, status:do-not-merge): proposal/contract PDFs omit placeholder terms/payment-schedule sections when unsupplied, proposal subtotal foots to displayed lines, D2 label prints once, invoice PDFs drop raw UUID with Progress/Final titles. Not merged/deployed/enabled.

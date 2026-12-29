@@ -4,7 +4,14 @@ const mockPrisma = { estimate: { findFirst: jest.fn() } };
 const mockGetDocumentBrand = jest.fn();
 
 jest.mock("../db/client", () => ({ prisma: mockPrisma }));
-jest.mock("../modules/documents/branding", () => ({ getDocumentBrand: mockGetDocumentBrand }));
+// Only getDocumentBrand (the DB-backed brand load) is mocked. The pure
+// helpers the proposal service also imports from this module
+// (resolveIncludeCover) must stay real, or the service crashes with
+// "resolveIncludeCover is not a function".
+jest.mock("../modules/documents/branding", () => ({
+  ...jest.requireActual("../modules/documents/branding"),
+  getDocumentBrand: mockGetDocumentBrand,
+}));
 
 import { ProposalGeneratorService, renderEstimateProposalPdf } from "../modules/proposal-generator/service";
 

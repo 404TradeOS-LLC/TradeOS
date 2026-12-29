@@ -3440,3 +3440,27 @@ un-set pending a measured baseline (an unmeasured threshold would be
 another vacuous gate).
 Audit finding 17 — data integrity + schema drift (2026-12-27, held draft PR #1707, `status:do-not-merge`, not merged/deployed): polymorphic Comment/Attachment/Notification/Activity/TagAssignment writes resolve the `entityType`/`entityId` subject against its owning table with the caller's org in the predicate before inserting (`app/modules/intelligence/entityOwnership.ts`; foreign subject, parent comment, or activity-event link = 404, nothing written), and attachment storage references must be generated objects under `organizations/<orgId>/` (or the subject project's generated prefix) with matching Supabase object URLs (400 otherwise, mirroring finding 9). Schema drift is frozen in `app/prisma/schema-drift-baseline.json` (14 migration tables with no Prisma model; 14 partial unique indexes incl. `uq_portal_payment_attempts_one_active_per_invoice`; measured migrate-diff drops: 13 tables, 45 indexes, 1 column (49 at measurement; 4 tenant indexes modelled on main since, baseline shrunk in integration batch 2)) and `app/scripts/schema-drift-guard.cjs` fails migration-safety CI on any new drop, statically and against a real migrated PostgreSQL 16. No schema change, no migration staged or applied. Follow-up: model the 14 tables, shrinking the baseline each time.
 Role coherence (audit findings 7/8/19, Dec 27, 2026, held draft): dispatcher is scheduler-only — `company.manage`/`settings.manage` are owner/admin only, so `requireOrgAdmin()` no longer admits dispatcher/estimator to billing checkout/portal, Athena organization policy, feature flags, settings update, Brand Studio writes, or company-profile update; `dispatch.manage` scheduling is retained. Admin passes every CRM role gate (equipment, service agreements, import, company read, notes, payments). `requireRoles()` normalizes estimator→dispatcher; viewer is never normalized to technician on write gates (read-only, proven by closeout/project-task tests). Expenses: reads `billing.read`, create/update/receipt owner/admin/dispatcher/technician (estimator denied, matching jobs-RLS visibility), void owner/admin only. Technicians capture photos (image only) and site visits only on actively assigned jobs (no scheduling/rescheduling, no deletes), backed by policy-only migration `20261227120000_role_coherence_technician_capture` (manifest 117). DB residue: `current_app_can_administer()` still admits dispatcher for tables that use it directly; the API gate above is the enforced boundary until a follow-up RLS narrowing.
+Copperline print-fix (2026-12-26, branch `copperline-printfix-dec26`, local/unpushed, zero deploys): proposal/contract/progress+final invoice PDFs drop the full-width near-black header band repeated every page for the shared white header + copper `#C98460` rule (`drawCopperlinePrintHeader`); HTML frames get the paper variant in print CSS. Proposal/contract totals render rounded whole dollars (Billy Dec 21, matching portal; proposal line detail stays cent-exact), invoices stay cent-exact, and frozen-snapshot unverified/stale claims print the verbatim D2 label on proposal lines/allowances/price note (project path now renders snapshot lines/allowances, not live post-send edits). Logo stays #870 storage-reference only. Pinned by `app/tests/pdf-copperline-printfix.test.ts`; synthetic captures in `~/workspace/your_files/copperline-printfix-dec26/`. Merges first in the Copperline order, before the field-document lane; nothing shipped or enabled.
+| #1669 | feat(documents): dark Copperline credit note renderer, synthetic only |
+
+Draft #1669 (stacked on `copperline-money-dec26`) adds the dark,
+synthetic-only Copperline credit note renderer
+(`renderCreditNotePdf` in `app/modules/documents/pdf-copperline-money.ts`)
+per Billy's Dec 27, 2026 approval of all 7 credit-note recommendations
+in `docs/copperline-credit-note-spec-dec26.md`: invoice-linked, positive
+"Credit" presentation with ledger-supplied balances, tax mirroring the
+original invoice, fixed reasons plus note, credit-on-account only
+(refunds separate), and CN numbering with void-and-reissue. It is
+presentation only — no credit-note model, migration, route, send path,
+or ledger effect exists; each remains separately gated, and accountant
+confirmation of the tax treatment is still owed before first real use.
+
+Draft stacked on #1669 (`copperline-defects-dec27`, Dec 27 pixel-pass
+defects): proposal/contract PDFs omit terms and payment-schedule
+placeholder sections when no real content is supplied (supplied content
+renders; contract terms verbatim only), proposal subtotal foots to the
+displayed lines, the D2 unverified label prints exactly once with claim
+tags stripped, and invoice PDFs drop the raw UUID with Progress/Final
+title split. Dark/draft only — not merged, deployed, or enabled; Billy's
+Dec 27 no-terms-for-now decision stands.
+Note (2026-12-24, issue #518 assembly advisory, dark): `POST /athena/assembly-advisory/takeoff-line` behind `ATHENA_ASSEMBLY_ADVISORY_ENABLED` (404 while off, not enabled in any environment) connects a stored S065 takeoff line to compatible Assembly Catalog recipes — ask-first, D2-labelled, phase 6000 excluded (out of scope v1 per Billy 2026-12-24), read-only; it installs/maps/prices/applies nothing. Staging proof + UI surface still owed before enablement.
