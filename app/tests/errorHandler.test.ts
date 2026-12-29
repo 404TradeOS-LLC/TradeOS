@@ -2,6 +2,7 @@ import { Request, Response } from "express";
 import { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { ApiError, errorHandler } from "../backend/middleware/errorHandler";
+import { EmailOutboxSealingError } from "../modules/email/outbox";
 
 function mockResponse() {
   const res = { status: jest.fn(), json: jest.fn() } as unknown as Response;
@@ -78,6 +79,16 @@ describe("errorHandler", () => {
     expect(res.status).toHaveBeenCalledWith(500);
     expect(res.json).toHaveBeenCalledWith({ error: "Internal server error", requestId: "req-6" });
     consoleSpy.mockRestore();
+  });
+
+  it("maps email outbox sealing failure to actionable 503, not opaque 500", () => {
+    const res = mockResponse();
+    res.locals = { requestId: "req-seal" };
+    const spy = jest.spyOn(console, "error").mockImplementation();
+    errorHandler(new EmailOutboxSealingError("sealing_key_missing"), { method: "POST", originalUrl: "/api/v1/customer-portal/access-tokens", path: "/api/v1/customer-portal/access-tokens" } as Request, res, jest.fn());
+    expect(res.status).toHaveBeenCalledWith(503);
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ error: expect.stringContaining("EMAIL_OUTBOX_SEALING_KEY") }));
+    spy.mockRestore();
   });
 
   it("falls back to a generic 500 for unrecognized errors", () => {

@@ -2,6 +2,7 @@ import { NextFunction, Request, Response } from "express";
 import { Prisma } from "@prisma/client";
 import { ZodError } from "zod";
 import { logError } from "../logging";
+import { EmailOutboxSealingError } from "../../modules/email/outbox";
 
 export class ApiError extends Error {
   constructor(
@@ -97,6 +98,18 @@ export function errorHandler(err: unknown, req: Request, res: Response, _next: N
     res.status(err.statusCode).json({
       error: err.message,
       ...(err.details !== undefined ? { details: err.details } : {}),
+      ...(requestId ? { requestId } : {}),
+    });
+    return;
+  }
+  if (err instanceof EmailOutboxSealingError) {
+    // Fail-closed by design (S074): no link is issued without a durable
+    // sealed delivery record. Surface the missing configuration as an
+    // actionable 503 instead of an opaque 500 (Render staging Dec 29:
+    // EMAIL_OUTBOX_SEALING_KEY absent, portal link creation 500ed).
+    logServerError(err, req, requestId, 503);
+    res.status(503).json({
+      error: "Email delivery is not configured on this environment (EMAIL_OUTBOX_SEALING_KEY missing or invalid); nothing was issued or sent",
       ...(requestId ? { requestId } : {}),
     });
     return;

@@ -100,6 +100,15 @@ related_code:
   - .github/workflows/verify-repository.yml
 ---
 
+## Portal link sealing 503 + login redirect origin (2026-12-29)
+
+Render staging portal-link creation failed closed with an opaque 500
+because `EMAIL_OUTBOX_SEALING_KEY` is absent there (S074: agents never
+generate/place that key; Billy places it). `EmailOutboxSealingError`
+now maps to an actionable 503 naming the missing configuration, and
+the web auth proxy builds login redirects on the public origin
+(relative fallback, never localhost). Flags OFF, nothing sent.
+
 ## Dec 29 state — merge trains complete, Render staging live, queue 2 held (2026-12-29)
 
 This section supersedes the branch-status claims in the dated sections
