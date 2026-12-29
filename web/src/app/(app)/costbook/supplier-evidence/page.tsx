@@ -2,6 +2,10 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { ArrowRight, CheckCircle2, Search, ShieldCheck } from "lucide-react";
 import { reviewSupplierCanonicalMatchAction } from "@/app/actions/costbook-supplier-evidence";
+import {
+  CATALOG_STALE_PRICE_LABEL,
+  catalogPriceAge,
+} from "@/components/costbook/research-review-model";
 import { PageHeader } from "@/components/shared/page-header";
 import { EmptyState } from "@/components/ui/empty-state";
 import { buttonVariants } from "@/components/ui/button";
@@ -245,6 +249,7 @@ export default async function SupplierEvidencePage({
                     <div className="md:text-right">
                       <p className="text-xs text-muted-foreground">Observed</p>
                       <p className="mt-1 text-sm text-foreground">{formatDate(row.observedAt)}</p>
+                      <ObservedStaleBadge observedAt={row.observedAt} hasPrice={row.normalizedUnitPrice !== null} />
                       <p className="mt-1 text-xs text-muted-foreground">
                         {row.sourceFile ? sourceLabel(row.sourceFile, row.sourceRow) : "Source file unavailable"}
                       </p>
@@ -368,6 +373,31 @@ function EvidenceStatus({ status }: { status: string }) {
     <span className="inline-flex rounded-full border border-border/70 bg-background px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
       {label}
     </span>
+  );
+}
+
+/**
+ * AIE-003 D1/D2 downgrade for a priced observation, reusing the catalog
+ * helper from #1678: an observed date past the 90-day material window (or
+ * with no usable date) carries the stale label so aged evidence never reads
+ * identically to fresh evidence. Display only — no price is changed,
+ * promoted, or invented, and a current observation gets no trust upgrade.
+ */
+function ObservedStaleBadge({ observedAt, hasPrice }: { observedAt: string; hasPrice: boolean }) {
+  if (!hasPrice) return null;
+  const priceAge = catalogPriceAge(observedAt);
+  if (priceAge.state === "current") return null;
+  return (
+    <p className="mt-1">
+      <span
+        role="status"
+        className="inline-flex rounded-full border border-warning/40 bg-warning/10 px-2 py-0.5 text-left text-[11px] font-medium text-warning"
+      >
+        {priceAge.state === "stale"
+          ? `${CATALOG_STALE_PRICE_LABEL} (${priceAge.ageDays} days since observed)`
+          : `${CATALOG_STALE_PRICE_LABEL} (no usable observed date)`}
+      </span>
+    </p>
   );
 }
 

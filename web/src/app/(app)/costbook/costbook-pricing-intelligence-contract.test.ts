@@ -139,6 +139,16 @@ test("Supplier Evidence exposes truthful paged observations without price promot
   assert.match(page, /cursor,/);
   assert.match(page, /row\.id === observationId/);
   assert.match(page, /money\(row\.normalizedUnitPrice, row\.currency\)/);
+  // AIE-003 D1/D2 downgrade: priced observations past the 90-day material
+  // window (or with no usable observed date) carry the stale badge, reusing
+  // the catalog helper; unpriced rows and current observations get no badge
+  // and no trust upgrade. Display only — the price itself is untouched.
+  assert.match(page, /catalogPriceAge\(observedAt\)/);
+  assert.match(page, /CATALOG_STALE_PRICE_LABEL/);
+  assert.match(page, /days since observed/);
+  assert.match(page, /no usable observed date/);
+  assert.match(page, /hasPrice=\{row\.normalizedUnitPrice !== null\}/);
+  assert.match(page, /if \(priceAge\.state === "current"\) return null/);
   assert.match(page, /Next page/);
   assert.match(page, /previewRegionalSupplierCanonicalMatch/);
   assert.match(page, /form action=\{reviewSupplierCanonicalMatchAction\}/);
