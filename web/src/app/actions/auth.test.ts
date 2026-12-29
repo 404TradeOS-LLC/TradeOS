@@ -253,7 +253,7 @@ test("/auth/confirm redirects to a generic invalid-link error, with server-side 
   assert.match(coreSource, /stage: "missing-parameters"/);
   assert.match(routeSource, /verification\.stage === "missing-parameters"/);
   assert.match(routeSource, /console\.error\("Password recovery callback missing recognized recovery parameters"\)/);
-  assert.match(routeSource, /resetRedirect\(request, "invalid-link"\)/);
+  assert.match(routeSource, /resetRedirect\(publicOrigin, "invalid-link"\)/);
 });
 
 test("/auth/confirm logs the Supabase error server-side but redirects with a generic invalid-link error (expired or reused links included)", () => {
@@ -263,7 +263,7 @@ test("/auth/confirm logs the Supabase error server-side but redirects with a gen
   assert.match(coreSource, /stage: "exchange", message: error\.message/);
   assert.match(routeSource, /verification\.stage === "exchange"/);
   assert.match(routeSource, /console\.error\("Password recovery exchange failed:", verification\.message \?\? "unknown error"\)/);
-  assert.match(routeSource, /resetRedirect\(request, "invalid-link"\)/);
+  assert.match(routeSource, /resetRedirect\(publicOrigin, "invalid-link"\)/);
   assert.doesNotMatch(routeSource, /searchParams\.set\(["']error["'],\s*verification\.message\)/);
 });
 

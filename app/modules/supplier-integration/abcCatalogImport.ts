@@ -37,6 +37,11 @@ import { resolveAbcEnvironment } from "./abcEnvironment";
  *   the watermark past a change that was not stored.
  * - An empty delta (0 items) is a legitimate success, not the
  *   empty-provider failure the full import guards against.
+ * - Delta totals are reconciled before success (#1731): totals that
+ *   exceed the 1000-item page contract (e.g. 1001 items / 1 page)
+ *   fail as partial, and the cumulative itemsSeen must equal
+ *   providerTotalItems — otherwise the watermark would advance past
+ *   changed items that were never stored.
  * - Tombstones are upserts, never deletes: an `Active -> Inactive`
  *   item is stored with `is_displayable = false` (browse already filters
  *   on that plus `status`), so tenant mappings/snapshots referencing it
@@ -418,6 +423,26 @@ export function expectedPageItemCount(
   // baseline is inconsistent with the page contract and the check is skipped.
   if (pageNumber < totalPages && expected !== perPage) return null;
   return expected;
+}
+
+/**
+ * Delta pagination totals must be possible under the page contract
+ * (#1731 late-bot P2): the client enforces at most
+ * ABC_CATALOG_IMPORT_ITEMS_PER_PAGE items per page, so a delta
+ * reporting more items than its pages can hold (e.g. totalItems=1001
+ * with totalPages=1) can never deliver every changed item —
+ * expectedPageItemCount caps the final page at 1000 and the missing
+ * item would fall behind the advanced watermark. Totals claiming
+ * MORE pages than the minimum (smaller provider pages) stay allowed;
+ * the cumulative itemsSeen reconciliation before success is the
+ * second bar for those. An empty delta (0 items, 0–1 pages) is
+ * consistent.
+ */
+export function isDeltaPaginationConsistent(totalItems: number, totalPages: number): boolean {
+  if (!Number.isInteger(totalItems) || !Number.isInteger(totalPages)) return false;
+  if (totalItems === 0) return totalPages === 0 || totalPages === 1;
+  if (totalItems < 0 || totalPages < 1) return false;
+  return totalItems <= totalPages * ABC_CATALOG_IMPORT_ITEMS_PER_PAGE;
 }
 
 /**
@@ -1076,6 +1101,21 @@ async function runCatalogImport(
         );
         return report;
       }
+      if (isDelta && !isDeltaPaginationConsistent(
+        report.providerTotalItems ?? pagination.totalItems,
+        report.providerTotalPages ?? pagination.totalPages,
+      )) {
+        // Impossible totals (more items than the pages can hold at
+        // 1000/page): paging to the end would still miss changed
+        // items, and succeeding would advance the watermark past
+        // them. Partial before storing this page; a fresh delta
+        // re-fetches the same window once totals are sane.
+        await finishRun(
+          "partial",
+          `catalog_import_pagination_drift: provider delta totals ${report.providerTotalItems}/${report.providerTotalPages} exceed the ${ABC_CATALOG_IMPORT_ITEMS_PER_PAGE}-item page contract on page ${pageNumber}; checkpoint ${report.checkpointPage} preserved, watermark not advanced`,
+        );
+        return report;
+      }
       if (page.items.length < 1) {
         await finishRun(
           "partial",
@@ -1239,6 +1279,21 @@ async function runCatalogImport(
     const driftNote = report.providerDriftItems > 0
       ? `provider_drift: ${report.providerDriftItems} item(s) short of provider totalItems (documented, #735)`
       : null;
+    if (isDelta && report.itemsSeen !== report.providerTotalItems) {
+      // Cumulative reconciliation (#1731 late-bot P2): per-page checks
+      // skip totals that do not fit the 1000-item contract (smaller
+      // provider pages), and a resumed run whose checkpoint already
+      // covers every page never re-enters the page loop — either way
+      // a short/over cumulative count means changed items were not
+      // stored, and succeeding would advance the watermark past
+      // them. Partial, watermark untouched; resuming cannot help
+      // (all pages are committed), a fresh delta re-fetches the window.
+      await finishRun(
+        "partial",
+        `catalog_import_delta_total_mismatch: saw ${report.itemsSeen} item(s) against provider totalItems ${report.providerTotalItems} (totalPages ${report.providerTotalPages}); watermark not advanced — start a fresh delta (do not resume run ${run.id})`,
+      );
+      return report;
+    }
     if (isDelta && report.itemsFailed > 0) {
       // A delta with unstored items must not advance the watermark:
       // the failed change (possibly a tombstone) would fall behind
@@ -1560,6 +1615,13 @@ async function runDryCount(
       report.error = `catalog_import_pagination_drift: provider totals changed ${providerTotalItems}/${providerTotalPages} -> ${pagination.totalItems}/${pagination.totalPages} on page ${pageNumber}; no writes performed`;
       return report;
     }
+    if (isDelta && !isDeltaPaginationConsistent(providerTotalItems, providerTotalPages)) {
+      // Mirror the write delta: impossible totals can never deliver
+      // every changed item, so the dry count must not read as success.
+      report.status = "partial";
+      report.error = `catalog_import_pagination_drift: provider delta totals ${providerTotalItems}/${providerTotalPages} exceed the ${ABC_CATALOG_IMPORT_ITEMS_PER_PAGE}-item page contract on page ${pageNumber}; no writes performed`;
+      return report;
+    }
     if (page.items.length < 1) {
       report.status = "partial";
       report.error = `catalog_import_pagination_drift: provider returned an empty page ${pageNumber} of ${providerTotalPages}; no writes performed`;
@@ -1623,6 +1685,13 @@ async function runDryCount(
     providerTotalPages !== null && pageNumber <= providerTotalPages) {
     report.status = "partial";
     report.error = `catalog_import_bounded_stop: counted ${report.pagesProcessed} page(s) of ${providerTotalPages}; dry run, no writes performed`;
+    return report;
+  }
+  if (isDelta && report.itemsSeen !== providerTotalItems) {
+    // Cumulative reconciliation, mirroring the write delta: a dry
+    // count short of (or over) the provider total is not a success.
+    report.status = "partial";
+    report.error = `catalog_import_delta_total_mismatch: saw ${report.itemsSeen} item(s) against provider totalItems ${providerTotalItems} (totalPages ${providerTotalPages}); dry run, no writes performed`;
     return report;
   }
   report.status = "succeeded";

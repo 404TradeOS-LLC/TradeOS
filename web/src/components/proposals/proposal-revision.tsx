@@ -18,7 +18,8 @@ const ProposalRevisionContext = createContext<ProposalRevisionContextValue | nul
  * field values, or another writer's edit would be overwritten instead of
  * refused with 409. The token advances only through
  * `useReconcilingProposalAction`, i.e. after this page's own successful
- * save or selection/allowance change — both are guarded server-side by
+ * save, selection/allowance change, or lifecycle transition
+ * (send/resend/decline/accept, #1728) — all are guarded server-side by
  * the pinned token, so the returned revision cannot contain an
  * intervening writer's edit. Fields are never remounted, so unsaved
  * editor text survives a child change.

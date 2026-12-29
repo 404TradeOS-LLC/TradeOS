@@ -19,6 +19,7 @@ import {
   type TourState,
 } from "@/lib/tour";
 import { cn } from "@/lib/utils";
+import { confirmProgrammaticNavigation } from "@/lib/navigation-guard";
 
 /**
  * S101 guided first-run tour (look mode).
@@ -117,6 +118,9 @@ export function GuidedTour() {
     (index: number) => {
       const target = steps[index];
       if (!target) return;
+      // Pre-dispatch unsaved-changes guard (#1736): refuse before
+      // advancing the step or dispatching router.push.
+      if (pathname !== target.route && !confirmProgrammaticNavigation(target.route)) return;
       setStepIndex(index);
       void saveTourProgressAction(target.id);
       if (pathname !== target.route) router.push(target.route);
@@ -127,7 +131,13 @@ export function GuidedTour() {
   // Navigate to the step's real surface when the overlay opens or the
   // route drifts (for example after a relaunch from Settings).
   useEffect(() => {
-    if (open && step && pathname !== step.route) router.push(step.route);
+    if (!open || !step || pathname === step.route) return;
+    // Pre-dispatch guard (#1736): if the current page refuses to leave
+    // (dirty Brand Studio draft), do not dispatch a navigation that
+    // would discard the draft; the overlay stays until the user closes
+    // it or the draft is saved.
+    if (!confirmProgrammaticNavigation(step.route)) return;
+    router.push(step.route);
   }, [open, step, pathname, router]);
 
   // Anchor highlight + focus management per step.
@@ -203,8 +213,10 @@ export function GuidedTour() {
   }, [open, pause]);
 
   const startTour = (fromStepId: string | null) => {
-    returnFocusRef.current = document.activeElement as HTMLElement | null;
     const index = tourStepIndex(fromStepId);
+    // Pre-dispatch unsaved-changes guard (#1736).
+    if (pathname !== steps[index].route && !confirmProgrammaticNavigation(steps[index].route)) return;
+    returnFocusRef.current = document.activeElement as HTMLElement | null;
     try {
       window.sessionStorage.setItem(TOUR_ACTIVE_SESSION_KEY, "1");
     } catch {

@@ -29,6 +29,16 @@ export function canCaptureSiteVisit(role: string): boolean {
   return hasPermission(role, "crm.write");
 }
 
-export function buildSiteVisitCaptureHref(projectId: string, jobId: string): string {
-  return `/projects/${encodeURIComponent(projectId)}/intake?job=${encodeURIComponent(jobId)}`;
+export function buildSiteVisitCaptureHref(projectId: string, jobId: string, visitId?: string): string {
+  const visit = visitId ? `&visit=${encodeURIComponent(visitId)}` : "";
+  return `/projects/${encodeURIComponent(projectId)}/intake?job=${encodeURIComponent(jobId)}${visit}`;
+}
+
+export interface SiteVisitCandidate { id: string; scheduledAt: string | null; capturedAt?: string | null; }
+
+/** Explicit ?visit= selection wins; caller passes pending scheduled candidates only. */
+export function resolveSelectedSiteVisit<T extends SiteVisitCandidate>(visits: ReadonlyArray<T>, value: string | string[] | undefined): T | null {
+  const visitId = firstSiteVisitSearchParam(value);
+  if (!visitId) return null;
+  return visits.find((v) => v.id === visitId) ?? null;
 }

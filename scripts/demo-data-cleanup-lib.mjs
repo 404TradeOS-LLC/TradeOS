@@ -89,7 +89,7 @@ export function classifyProject(project, customerVerdict) {
 /**
  * Build the deletion plan from a snapshot:
  *   { customers: [{id,name,email,phone,...}],
- *     projects:  [{id,customerId,name,status, childCounts?: {estimates,invoices,...}}] }
+ *     projects:  [{id,customerId,name,status, childCounts, children: {estimates:[...records],...}}] }
  *
  * Returns { ok, blockers, eligible: {customers, projects}, kept, logLines }.
  * ok=false (plan refused) when: any ambiguous record exists, counts exceed
@@ -125,6 +125,21 @@ export function buildPlan(snapshot) {
     else blockers.push(`project ${project.id} (${project.name ?? "?"}): ${reasons.join("; ")}`);
   }
 
+  for (const p of eligibleProjects) {
+    const children = p.children;
+    if (!children || typeof children !== "object" || Array.isArray(children)) {
+      blockers.push(`project ${p.id} (${p.name ?? "?"}): archive must include full child records (children), not counts only`);
+      continue;
+    }
+    for (const [kind, count] of Object.entries(p.childCounts ?? {})) {
+      if (!Array.isArray(children[kind]) || children[kind].length !== count) {
+        blockers.push(`project ${p.id} (${p.name ?? "?"}): archived ${kind} records do not match childCounts.${kind}=${count}`);
+      }
+    }
+    for (const [kind, records] of Object.entries(children)) {
+      if (!Array.isArray(records)) blockers.push(`project ${p.id} (${p.name ?? "?"}): children.${kind} is not a record array`);
+    }
+  }
   if (eligibleCustomers.length > EXPECTED.customers) {
     blockers.push(
       `eligible customers ${eligibleCustomers.length} exceed known demo inventory ${EXPECTED.customers} — re-audit before deleting`,

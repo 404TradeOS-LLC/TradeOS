@@ -1,4 +1,5 @@
 const mockPrisma = {
+  $queryRaw: jest.fn(),
   estimate: { findFirst: jest.fn(), update: jest.fn(), count: jest.fn(), create: jest.fn() },
   costItem: { findFirst: jest.fn() },
   assembly: { findFirst: jest.fn() },
@@ -222,7 +223,18 @@ describe("Estimate Costbook historical pricing contract", () => {
       id: "assembly-1", orgId: "org-1", code: "06 10 00-TOS-001", name: "Wall Assembly", unitOfMeasure: "EA",
       installedRecipeId: "wall-framing", installedRecipeVersion: 2, wasteOverridePct: null, productionRateFactor: null,
     });
-    mockAssembliesDatabase.getAssemblyUnitCost.mockResolvedValue({ unitCost: 45, componentCount: 3 });
+    // #1732 late-bot P2: pricing + snapshot capture must serialize
+    // with assembly mutations — the assembly tree lock (assembly
+    // FOR UPDATE, items FOR SHARE) is taken before pricing reads.
+    const order: string[] = [];
+    mockPrisma.$queryRaw.mockImplementation(async (sql: { strings?: string[] }) => {
+      order.push((sql.strings ?? []).join("?"));
+      return [{ id: "assembly-1" }];
+    });
+    mockAssembliesDatabase.getAssemblyUnitCost.mockImplementation(async () => {
+      order.push("price");
+      return { unitCost: 45, componentCount: 3 };
+    });
     mockPrisma.assemblyItem.findMany.mockResolvedValue([
       {
         recipeComponentKey: "studs", costItemId: "cost-item-studs", childAssemblyId: null, quantityPerUnit: 0.75,
@@ -264,6 +276,14 @@ describe("Estimate Costbook historical pricing contract", () => {
     });
 
     expect(mockAssembliesDatabase.getAssemblyUnitCost).toHaveBeenCalledTimes(1);
+    const priceAt = order.indexOf("price");
+    const assemblyLockAt = order.findIndex((entry) => entry.includes("FROM assemblies"));
+    const itemLockAt = order.findIndex((entry) => entry.includes("FROM assembly_items"));
+    expect(assemblyLockAt).toBeGreaterThanOrEqual(0);
+    expect(order[assemblyLockAt]).toContain("FOR UPDATE");
+    expect(itemLockAt).toBeGreaterThan(assemblyLockAt);
+    expect(order[itemLockAt]).toContain("FOR SHARE");
+    expect(priceAt).toBeGreaterThan(itemLockAt);
     expect(line.assemblyId).toBe("assembly-1");
     expect(line.unitCost).toBe(45);
     expect(line.lineCost).toBe(90);

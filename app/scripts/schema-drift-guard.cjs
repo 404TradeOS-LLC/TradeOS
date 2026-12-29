@@ -79,10 +79,26 @@ function parseDiffDrops(sql) {
   const tables = new Set();
   const indexes = new Set();
   const columns = new Set();
-  for (const match of sql.matchAll(/DROP TABLE "([^"]+)";/g)) tables.add(match[1]);
-  for (const match of sql.matchAll(/DROP INDEX "([^"]+)";/g)) indexes.add(match[1]);
-  for (const match of sql.matchAll(/ALTER TABLE "([^"]+)" DROP COLUMN "([^"]+)";/g)) {
-    columns.add(`${match[1]}.${match[2]}`);
+  // DROP TABLE / DROP INDEX may list several objects in one statement.
+  for (const match of sql.matchAll(/DROP TABLE (?:IF EXISTS )?([^;]+);/gi)) {
+    for (const name of match[1].matchAll(/"([^"]+)"/g)) tables.add(name[1]);
+  }
+  for (const match of sql.matchAll(/DROP INDEX (?:IF EXISTS )?([^;]+);/gi)) {
+    for (const name of match[1].matchAll(/"([^"]+)"/g)) indexes.add(name[1]);
+  }
+  // ALTER TABLE may carry several comma-separated actions in one
+  // statement (#1728): `ALTER TABLE "customers" DROP COLUMN "email",
+  // DROP COLUMN "phone";` or drops combined with other alterations.
+  // Parse every action of every ALTER TABLE statement, not just a
+  // lone DROP COLUMN immediately before the semicolon. DROP CONSTRAINT
+  // (FK churn) deliberately does not match DROP COLUMN.
+  for (const match of sql.matchAll(
+    /ALTER TABLE (?:ONLY )?(?:"[^"]+"\.)?"([^"]+)"\s+([^;]+);/gi
+  )) {
+    const table = match[1];
+    for (const drop of match[2].matchAll(/DROP COLUMN (?:IF EXISTS )?"([^"]+)"/gi)) {
+      columns.add(`${table}.${drop[1]}`);
+    }
   }
   return { tables, indexes, columns };
 }

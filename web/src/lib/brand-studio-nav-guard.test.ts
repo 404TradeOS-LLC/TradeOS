@@ -6,6 +6,7 @@ import {
   createBrandStudioNavGuard,
   type BrandStudioNavGuardEnv,
 } from "./brand-studio-nav-guard.ts";
+import { confirmProgrammaticNavigation } from "./navigation-guard.ts";
 
 // Minimal browser-history fake: a stack of {state, url} entries, a mutable
 // location, listener registries, and manual timers. back() moves the index
@@ -281,4 +282,35 @@ test("clean state: dispose removes the sentinel and restores unguarded navigatio
   browser.history.back();
   assert.equal(browser.pathname, "/brand-studio");
   assert.equal(browser.confirmMessages.length, 0);
+});
+
+test("dirty guard: programmatic navigation is refused pre-dispatch via the registry (#1736)", () => {
+  const browser = createFakeBrowser();
+  const guard = createBrandStudioNavGuard(browser.env);
+  guard.install();
+  const entriesBefore = browser.entries.length;
+
+  // Command-palette style navigation: the caller asks before
+  // router.push, so a cancel means no transition is ever dispatched —
+  // history is untouched and the draft stays mounted.
+  browser.setConfirm(false);
+  assert.equal(confirmProgrammaticNavigation("/dashboard"), false);
+  assert.deepEqual(browser.confirmMessages, [BRAND_STUDIO_LEAVE_MESSAGE]);
+  assert.equal(browser.pathname, "/brand-studio");
+  assert.equal(browser.entries.length, entriesBefore);
+
+  // Same-page programmatic targets never prompt.
+  assert.equal(confirmProgrammaticNavigation("/brand-studio#colors"), true);
+  assert.equal(browser.confirmMessages.length, 1);
+
+  // Confirming allows the caller to dispatch.
+  browser.setConfirm(true);
+  assert.equal(confirmProgrammaticNavigation("/dashboard"), true);
+  assert.equal(browser.confirmMessages.length, 2);
+
+  // Dispose unregisters: later programmatic navigation is unguarded.
+  guard.dispose();
+  browser.setConfirm(false);
+  assert.equal(confirmProgrammaticNavigation("/projects"), true);
+  assert.equal(browser.confirmMessages.length, 2);
 });

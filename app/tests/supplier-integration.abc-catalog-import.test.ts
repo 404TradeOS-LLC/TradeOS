@@ -7,6 +7,7 @@ import {
   AbcCatalogImportError,
   expectedPageItemCount,
   hierarchyPathKey,
+  isDeltaPaginationConsistent,
   mapCatalogItem,
   mapHierarchyLevels,
   resolveDeltaSince,
@@ -1396,6 +1397,55 @@ describe("abc catalog delta import (issue #735, acceptance item 5)", () => {
     expect(report.checkpointPage).toBe(1);
     expect(report.providerDriftItems).toBe(0);
     expect(fake.getState()?.lastDeltaAt).toEqual(DELTA_WATERMARK);
+  });
+
+  it("reconciles delta totals before advancing the watermark (#1731)", async () => {
+    // Consistency unit: more items than the pages can hold at
+    // 1000/page is impossible; smaller provider pages stay allowed.
+    expect(isDeltaPaginationConsistent(1001, 1)).toBe(false);
+    expect(isDeltaPaginationConsistent(1000, 1)).toBe(true);
+    expect(isDeltaPaginationConsistent(3, 2)).toBe(true);
+    expect(isDeltaPaginationConsistent(0, 0)).toBe(true);
+    expect(isDeltaPaginationConsistent(0, 1)).toBe(true);
+    expect(isDeltaPaginationConsistent(5, 0)).toBe(false);
+
+    // Bot repro: totalItems=1001, totalPages=1, 1000 returned. The
+    // per-page expectation caps at 1000, so without reconciliation
+    // this succeeded and advanced the watermark past the missing item.
+    const fake = createFakeDb();
+    seedDeltaBaseline(fake);
+    const page = Array.from({ length: 1000 }, (_, i) => rawItem(`ABC-G${String(i).padStart(4, "0")}`));
+    const report = await runDelta(fake, fakeCatalog([
+      { items: page, totalItems: 1001, totalPages: 1 },
+    ]));
+    expect(report.status).toBe("partial");
+    expect(report.error).toMatch(/catalog_import_pagination_drift/);
+    expect(fake.getState()?.lastDeltaAt).toEqual(DELTA_WATERMARK);
+    expect(fake.items.size).toBe(0);
+
+    // Cumulative bar: totals claiming smaller pages skip the per-page
+    // check, so 1+1 seen against totalItems=3 must still not succeed.
+    const fake2 = createFakeDb();
+    seedDeltaBaseline(fake2);
+    const short = await runDelta(fake2, fakeCatalog([
+      { items: [rawItem("ABC-H01")], totalItems: 3, totalPages: 2 },
+      { items: [rawItem("ABC-H02")], totalItems: 3, totalPages: 2 },
+    ]));
+    expect(short.status).toBe("partial");
+    expect(short.error).toMatch(/catalog_import_delta_total_mismatch/);
+    expect(short.itemsSeen).toBe(2);
+    expect(fake2.getState()?.lastDeltaAt).toEqual(DELTA_WATERMARK);
+
+    // Dry-run delta mirrors the reconciliation.
+    const fake3 = createFakeDb();
+    seedDeltaBaseline(fake3);
+    const dry = await runDelta(fake3, fakeCatalog([
+      { items: [rawItem("ABC-H03")], totalItems: 3, totalPages: 2 },
+      { items: [rawItem("ABC-H04")], totalItems: 3, totalPages: 2 },
+    ]), { dryRun: true });
+    expect(dry.status).toBe("partial");
+    expect(dry.error).toMatch(/catalog_import_delta_total_mismatch/);
+    expect(fake3.getState()?.lastDeltaAt).toEqual(DELTA_WATERMARK);
   });
 
   it("ends partial without advancing the watermark when an item fails to store", async () => {

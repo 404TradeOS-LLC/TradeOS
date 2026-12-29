@@ -19,9 +19,11 @@ import {
   provenanceLabel,
   reviewStatusBadgeToken,
   reviewStatusLabel,
+  selectResearchCandidate,
 } from "@/components/costbook/research-review-model";
 import { getCostbookWorkspace } from "@/lib/api";
 import {
+  getCostbookCandidate,
   getCostbookCandidateMatch,
   getCostbookCandidateSummary,
   getCostbookKnowledgeCorpusReport,
@@ -55,6 +57,8 @@ type ResearchReviewData = {
   summary: CostbookCandidateSummary;
   corpus: CostbookKnowledgeCorpusReport;
   selected: CostbookResearchCandidate | null;
+  /** True when ?candidateId= named a candidate that could not be loaded. */
+  requestedCandidateMissing: boolean;
   match: CostbookCandidateMatch | null;
 };
 
@@ -85,10 +89,23 @@ export default async function CostbookResearchReviewPage({
       getCostbookKnowledgeCorpusReport(token),
     ]);
 
-    // The detail panel follows ?candidateId=, defaulting to the first row so
-    // the page is useful without a click.
-    const selected =
-      page.items.find((candidate) => candidate.id === query.candidateId) ?? page.items[0] ?? null;
+    // The detail panel follows ?candidateId= (#1736): the merged
+    // evidence queue loads 50 candidates and may carry a search, while
+    // this page defaults to 25 — a deep-linked candidate beyond the
+    // loaded page is fetched by ID, and if it cannot be loaded the
+    // panel selects nothing rather than falling back to the first row
+    // (whose decision controls would act on the wrong candidate). Only
+    // with no candidateId does the panel default to the first row.
+    let fetchedById: CostbookResearchCandidate | null = null;
+    if (query.candidateId && !page.items.some((candidate) => candidate.id === query.candidateId)) {
+      try {
+        fetchedById = await getCostbookCandidate(token, query.candidateId);
+      } catch {
+        fetchedById = null;
+      }
+    }
+    const selected = selectResearchCandidate(page.items, query.candidateId, fetchedById);
+    const requestedCandidateMissing = Boolean(query.candidateId) && selected === null;
 
     let match: CostbookCandidateMatch | null = null;
     if (selected) {
@@ -110,6 +127,7 @@ export default async function CostbookResearchReviewPage({
       summary,
       corpus,
       selected,
+      requestedCandidateMissing,
       match,
     };
   } catch (error) {
@@ -199,14 +217,25 @@ export default async function CostbookResearchReviewPage({
         ]}
       />
 
-      {data.candidates.length === 0 ? (
+      {data.requestedCandidateMissing ? (
         <EmptyState
-          title="No research candidates yet"
-          description="Researched pricing appears here once it has been submitted with a cited source. Knowledge Engine items without a source cannot enter this queue."
+          title="That research candidate could not be loaded"
+          description="The linked candidate is not on this page and could not be fetched by ID, so no candidate is selected and no decision controls are shown. Pick a candidate from the list or return to the pricing evidence queue."
         />
+      ) : null}
+
+      {data.candidates.length === 0 && !selected ? (
+        data.requestedCandidateMissing ? null : (
+          <EmptyState
+            title="No research candidates yet"
+            description="Researched pricing appears here once it has been submitted with a cited source. Knowledge Engine items without a source cannot enter this queue."
+          />
+        )
       ) : (
         <div className="grid gap-6 lg:grid-cols-[minmax(280px,1fr)_minmax(0,1.4fr)]">
-          <CandidateTable candidates={data.candidates} selectedId={selected?.id ?? null} query={query} />
+          {data.candidates.length > 0 ? (
+            <CandidateTable candidates={data.candidates} selectedId={selected?.id ?? null} query={query} />
+          ) : null}
           {selected ? (
             <CandidateDetail candidate={selected} match={match} capabilities={capabilities} />
           ) : null}

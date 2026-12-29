@@ -701,3 +701,5 @@ required checks fail when scope detection produces no verdict instead of
 passing vacuously.
 
 Note (2026-12-29, integration C-M4): #1631 enable stack merged dark via integration batch; flags OFF, leads dark, staging proof post-merge, production click remains Billy's. Nothing enabled or sent.
+
+Note (2026-12-29, Tier 2 batch C, held draft): the dark backup workflow's restore-verify jobs list from the bucket root so `selectRestorePrefix` receives `<target>/...` paths (listing inside the target stripped the prefix and rejected every entry). Workflow remains dispatch-only and dark; nothing dispatched.

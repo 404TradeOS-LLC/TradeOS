@@ -181,6 +181,43 @@ Sec-Fetch-Site/cookie proofs. The same trusted-origin rule covers the staff
 proxy, customer-portal proxy/redeem, Costbook composite import, and
 Team & Time route. This branch is staging fallback only — not merged to
 main, not production.
+## Tier 2 batch A late-bot follow-ups — implemented on branch, draft held (2026-12-29)
+
+Branch `fix/tier2-a-dec29` (held draft, not merged/deployed/enabled) fixes
+seven late-bot P2s from integration batches #1727/#1728/#1736: Needs You
+field issues now map the Today loader's actual attention labels
+(Jobs/Tasks/Job tasks/Schedule, conflicts distinguished); customer-portal
+rate-limit identity keying is route-aware (redeem=body token, staff
+access-token routes=bearer, portal pay=portal session header; irrelevant
+rotating headers cannot mint buckets); proposal lifecycle transitions
+accept optional `expectedUpdatedAt` and the staff editor reconciles the
+post-transition revision; the schema-drift guard parses multi-action
+`ALTER TABLE` column drops; deletion audit events record for
+already-validated hard-deleted tasks/warranties; costbook research deep
+links fetch the requested candidate by ID instead of falling back to the
+first page row; and Brand Studio programmatic navigation is guarded
+pre-dispatch (command palette/guided tour ask `lib/navigation-guard.ts`)
+because history interception cannot cancel a Next router transition.
+## Auth confirm public-origin redirect — draft held (2026-12-29)
+
+Branch `fix/auth-confirm-origin-dec29` (draft, held
+`status:do-not-merge`, not merged or deployed) fixes the sibling of the
+Tier 1 portal-redemption redirect (#1743, on `main` via #1747):
+`GET /auth/confirm` built both its success redirect and its
+`invalid-link` redirect from `request.url`, which behind Render's edge
+is `https://localhost:<port>`, sending password-recovery users to their
+own machine. The route now resolves the redirect target through
+`resolvePublicRedirectOrigin` (`web/src/lib/proxy-origin.ts`) — configured
+`APP_BASE_URL`/`NEXT_PUBLIC_APP_URL` first (HTTPS in production), then the
+edge-forwarded origin under `TRUST_PROXY` only, then a public request
+origin — and fails closed with a 500 before the single-use recovery
+code/token is consumed when no trusted public origin exists. Recovery
+identity verification, the `tradeos-recovery` marker cookie, and the
+`/reset-password` allowlist are unchanged; no flag, no send, no schema
+change. Regression coverage in
+`web/src/app/auth/confirm/route.test.ts` (APP_BASE_URL, trusted forwarded,
+invalid-link, fail-closed-without-consuming, local-dev).
+
 ## Project-detail payload narrowing + tenant-index declarations — draft PR #1666 (2026-12-27)
 
 Draft PR #1666 (`prep/quality-remainder-dec27`, held
@@ -3977,3 +4014,5 @@ Note (2026-12-28, Athena honesty lane, held draft): Costbook lookup/recommend-pr
 Note (2026-12-29, integration C-M4): the #1631 enable stack lands on main as one integration merge — leads/portal Request changes/Q2/Q3/Q4/formula/transport/TOTP/S101 tour, five additive migrations (manifest 126→131), every flag OFF and leads dark; staging migration proof follows merge and production approval remains Billy's Review deployments click. Nothing enabled or sent.
 
 Note (2026-12-29, final integration batches): C-M4 enable stack #1631 (squash ce99f7d90, staging migrations applied, production click Billy's), Batch8 #1670/#1694/#1687/#1633 (squash 7e415b11c), and Batch9 remainder (#1723 preview guard, #1714/#1721 Dependabot, #1717/#1725/#1726 CodeRabbit risk docs, #1724 Render sync, #1657 docs last) land on main with Render staging checkpoints each. #1719 prisma 8 held: CLI removes `prisma generate` (app jobs fail) and pulls high-severity tar advisories. #1621 S097 remains gated; #1711 Heroku closed superseded by Render; #1712 closed as superseded by the render-staging-dec28 checkpoint branch + #1724 sync (staging branch not promoted). Flags OFF, nothing sent, production untouched except Billy's migration click.
+
+Note (2026-12-29, Tier 2 batch C, held draft): late-bot P2s from #1731/#1732 — backup restore-verify listing starts at the bucket root so the prefix selector sees `<target>/...` paths; ABC delta totals are reconciled (impossible totals and cumulative itemsSeen vs totalItems) before the watermark can advance; job-note dedupe insert is conflict-safe; field outbox schedules a bounded backoff retry after transport failure; estimate assembly pricing + recipe snapshot capture serialize with assembly mutations via tree locks. Draft held, not merged/deployed/enabled; nothing dispatched or sent.

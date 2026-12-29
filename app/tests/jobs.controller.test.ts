@@ -50,6 +50,7 @@ jest.mock("../db/client", () => ({
       findMany: jest.fn(),
       findFirst: jest.fn(),
       create: jest.fn(),
+      createMany: jest.fn(),
     },
   },
 }));
@@ -607,7 +608,7 @@ describe("jobsController", () => {
 
     function commentMock() {
       return (jest.requireMock("../db/client") as {
-        prisma: { comment: { create: jest.Mock; findFirst: jest.Mock } };
+        prisma: { comment: { create: jest.Mock; createMany: jest.Mock; findFirst: jest.Mock } };
       }).prisma.comment;
     }
 
@@ -645,26 +646,59 @@ describe("jobsController", () => {
       expect((res as any).json).not.toHaveBeenCalled();
     });
 
-    it("applies the same scope check when the concurrent-flush race loses (P2002)", async () => {
+    // #1732 late-bot P2: the dedupe insert must be conflict-safe. A
+    // plain create losing the race raises P2002 inside the
+    // request-scoped transaction and aborts it, so the winner read
+    // fails; createMany skipDuplicates (ON CONFLICT DO NOTHING)
+    // leaves the transaction usable for the read-back.
+    it("inserts a first flush conflict-safely and returns 201", async () => {
       getById.mockResolvedValue({ id: "job-1" });
       const comment = commentMock();
       comment.findFirst
         .mockResolvedValueOnce(null)
         .mockResolvedValueOnce(recorded);
-      comment.create.mockRejectedValue(Object.assign(new Error("unique"), { code: "P2002" }));
+      comment.createMany.mockResolvedValue({ count: 1 });
+      const res = responseDouble();
+
+      await jobsController.addNote(replayReq(), res);
+
+      expect(comment.create).not.toHaveBeenCalled();
+      expect(comment.createMany).toHaveBeenCalledWith({
+        data: [expect.objectContaining({
+          orgId: "org-1",
+          entityType: "job",
+          entityId: "job-1",
+          body: recorded.body,
+          authorUserId: "tech-1",
+          clientMutationId: mutationId,
+        })],
+        skipDuplicates: true,
+      });
+      expect((res as any).status).toHaveBeenCalledWith(201);
+      expect((res as any).json).toHaveBeenCalledWith(recorded);
+    });
+
+    it("applies the same scope check when the concurrent-flush race loses", async () => {
+      getById.mockResolvedValue({ id: "job-1" });
+      const comment = commentMock();
+      comment.findFirst
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce(recorded);
+      comment.createMany.mockResolvedValue({ count: 0 });
 
       await expect(
         jobsController.addNote(replayReq({ body: "Raced with different text." }), responseDouble()),
       ).rejects.toMatchObject({ statusCode: 409 });
+      expect(comment.create).not.toHaveBeenCalled();
     });
 
-    it("returns the race winner on an exact P2002 replay", async () => {
+    it("returns the race winner on an exact concurrent replay", async () => {
       getById.mockResolvedValue({ id: "job-1" });
       const comment = commentMock();
       comment.findFirst
         .mockResolvedValueOnce(null)
         .mockResolvedValueOnce(recorded);
-      comment.create.mockRejectedValue(Object.assign(new Error("unique"), { code: "P2002" }));
+      comment.createMany.mockResolvedValue({ count: 0 });
       const res = responseDouble();
 
       await jobsController.addNote(replayReq(), res);

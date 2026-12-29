@@ -454,6 +454,28 @@ export class ProposalsService {
   }
 
   /**
+   * Lifecycle counterpart of assertChildMutationRevision (#1728): when
+   * the staff page presents the revision it rendered, a lifecycle
+   * transition (send/resend/decline/accept) refuses with 409 if another
+   * writer advanced the proposal first. That is what makes the returned
+   * post-transition revision safe for the mounted editor to adopt —
+   * it cannot contain an intervening writer's edit. The conditional
+   * updateMany in each transition also predicates on the loaded
+   * updatedAt, so the check is atomic. Omitted token (older/API
+   * clients) keeps the previous unguarded behavior.
+   */
+  private assertLifecycleRevision(
+    row: { updatedAt: Date },
+    expectedUpdatedAt: string | undefined
+  ): void {
+    const expected = parseExpectedUpdatedAt(expectedUpdatedAt);
+    if (!expected) return;
+    if (row.updatedAt.getTime() !== expected.getTime()) {
+      throw new ApiError(409, "This proposal changed since you opened it — reload the page to see the latest version before saving.", { code: "proposal_revision_conflict" });
+    }
+  }
+
+  /**
    * Run a child mutation inside one transaction (reusing the active request
    * transaction when one exists) so the parent lock above and the child
    * write commit or roll back together. Falls through to the direct call
@@ -951,8 +973,9 @@ export class ProposalsService {
     }
   }
 
-  async send(id: string, orgId?: string, actorUserId?: string): Promise<ProposalDTO> {
+  async send(id: string, orgId?: string, actorUserId?: string, expectedUpdatedAt?: string): Promise<ProposalDTO> {
     const row = await this.findOrThrow(id, orgId);
+    this.assertLifecycleRevision(row, expectedUpdatedAt);
     if (row.status !== "draft") throw new ApiError(409, `Proposal ${id} has already been sent`);
     // S102: schedule-sum mismatch refuses the send; nothing is sent. The
     // relational rows are authoritative — the legacy JSON is only a rounded
@@ -1252,7 +1275,7 @@ export class ProposalsService {
     id: string,
     orgId?: string,
     actorUserId?: string,
-    input?: { signerName: string; signatureDataUrl: string },
+    input?: { signerName: string; signatureDataUrl: string; expectedUpdatedAt?: string },
   ): Promise<ProposalDTO> {
     const signerName = input?.signerName?.trim() ?? "";
     if (signerName.length < 1 || signerName.length > 200) {
@@ -1262,6 +1285,7 @@ export class ProposalsService {
       throw new ApiError(400, "A drawn signature is required to accept this proposal");
     }
     const row = await this.findOrThrow(id, orgId);
+    this.assertLifecycleRevision(row, input?.expectedUpdatedAt);
     const currentStatus = normalizeProposalStatus(row.status);
     if (!["sent", "viewed"].includes(currentStatus)) throw new ApiError(409, `Proposal ${id} cannot be accepted from status ${currentStatus}`);
     const acceptTerms = await this.acceptanceTerms(row, id, orgId);
@@ -1306,7 +1330,7 @@ export class ProposalsService {
    */
   async acceptOffline(
     id: string,
-    input: { channel: "in_person" | "phone" | "signed_document"; note: string },
+    input: { channel: "in_person" | "phone" | "signed_document"; note: string; expectedUpdatedAt?: string },
     orgId?: string,
     actorUserId?: string
   ): Promise<ProposalDTO> {
@@ -1317,6 +1341,7 @@ export class ProposalsService {
     }
 
     const row = await this.findOrThrow(id, orgId);
+    this.assertLifecycleRevision(row, input.expectedUpdatedAt);
     const currentStatus = normalizeProposalStatus(row.status);
     if (currentStatus !== "draft") {
       throw new ApiError(409, `Proposal ${id} is not a draft and cannot be recorded as accepted offline`);
@@ -1367,12 +1392,13 @@ export class ProposalsService {
     return this.getById(row.id, orgId);
   }
 
-  async reject(id: string, orgId?: string, actorUserId?: string): Promise<ProposalDTO> {
+  async reject(id: string, orgId?: string, actorUserId?: string, expectedUpdatedAt?: string): Promise<ProposalDTO> {
     const row = await this.findOrThrow(id, orgId);
+    this.assertLifecycleRevision(row, expectedUpdatedAt);
     const currentStatus = normalizeProposalStatus(row.status);
     if (!["sent", "viewed"].includes(currentStatus)) throw new ApiError(409, `Proposal ${id} cannot be declined from status ${currentStatus}`);
     const updated = await prisma.proposal.updateMany({
-      where: { id, status: currentStatus, project: orgId ? { orgId } : undefined },
+      where: { id, status: currentStatus, updatedAt: row.updatedAt, project: orgId ? { orgId } : undefined },
       data: { status: "declined", respondedAt: new Date() },
     });
     if (updated.count !== 1) throw new ApiError(409, `Proposal ${id} changed before it could be declined`);
@@ -1657,8 +1683,9 @@ export class ProposalsService {
     return this.getById(row.id, input.orgId);
   }
 
-  async resend(id: string, orgId?: string, actorUserId?: string): Promise<ProposalDTO> {
+  async resend(id: string, orgId?: string, actorUserId?: string, expectedUpdatedAt?: string): Promise<ProposalDTO> {
     const row = await this.findOrThrow(id, orgId);
+    this.assertLifecycleRevision(row, expectedUpdatedAt);
     const currentStatus = normalizeProposalStatus(row.status);
     if (!["sent", "viewed", "changes_requested"].includes(currentStatus)) {
       throw new ApiError(409, `Proposal ${id} cannot be resent from status ${currentStatus}`);

@@ -3,6 +3,7 @@
 import { useRouter } from "next/navigation";
 import { relaunchTourAction } from "@/app/actions/tour";
 import { TOUR_ACTIVE_SESSION_KEY, TOUR_RELAUNCH_EVENT } from "@/lib/tour";
+import { confirmProgrammaticNavigation } from "@/lib/navigation-guard";
 
 /**
  * Settings -> Help re-launch (S101 D5). Resets the caller's tour state to
@@ -14,6 +15,8 @@ export function TourRelaunchButton() {
   const router = useRouter();
 
   const relaunch = async () => {
+    // Pre-dispatch unsaved-changes guard (#1736).
+    if (!confirmProgrammaticNavigation("/dashboard")) return;
     await relaunchTourAction();
     try {
       window.sessionStorage.setItem(TOUR_ACTIVE_SESSION_KEY, "1");

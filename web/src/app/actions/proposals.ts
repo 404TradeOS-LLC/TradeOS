@@ -379,33 +379,70 @@ export async function deleteProposalAllowanceAction(_prev: ProposalActionState, 
   return mutateProposalAllowance("DELETE", formData);
 }
 
-export async function sendProposalAction(_prev: FormActionState, formData: FormData): Promise<FormActionState> {  const token = await getSessionToken();
+/**
+ * Lifecycle transitions from the proposal detail page (#1728): the form
+ * presents the editor's pinned revision, the backend refuses with 409
+ * proposal_revision_conflict if another writer advanced the proposal
+ * first, and the returned post-transition revision is safe for the
+ * mounted editor to adopt. No same-URL redirect — it preserved the
+ * provider's stale pinned revision, so the next editor/selection save
+ * was refused as stale. An older API that omits updatedAt keeps the
+ * previous redirect behavior.
+ */
+function lifecycleRevision(formData: FormData): string | undefined {
+  return String(formData.get("expectedUpdatedAt") ?? "").trim() || undefined;
+}
+
+function reconcileLifecycle(
+  updated: Proposal,
+  projectId: string,
+  proposalId: string,
+): ProposalActionState {
+  revalidatePath(`/projects/${projectId}/proposals/${proposalId}`);
+  if (!updated.updatedAt) {
+    redirect(`/projects/${projectId}/proposals/${proposalId}`);
+  }
+  return { proposalUpdatedAt: updated.updatedAt };
+}
+
+export async function sendProposalAction(_prev: ProposalActionState, formData: FormData): Promise<ProposalActionState> {
+  const token = await getSessionToken();
   const id = String(formData.get("proposalId") ?? "");
   const projectId = String(formData.get("projectId") ?? "");
+  const expectedUpdatedAt = lifecycleRevision(formData);
 
+  let updated: Proposal;
   try {
-    await apiFetch(`/api/v1/proposals/${id}/send`, { method: "POST", token: token ?? undefined });
+    updated = await apiFetch<Proposal>(`/api/v1/proposals/${id}/send`, {
+      method: "POST",
+      token: token ?? undefined,
+      body: JSON.stringify({ expectedUpdatedAt }),
+    });
   } catch (err) {
     return { error: actionErrorMessage(err, { action: "sendProposalAction", proposalId: id, projectId }) };
   }
 
-  revalidatePath(`/projects/${projectId}/proposals/${id}`);
-  redirect(`/projects/${projectId}/proposals/${id}`);
+  return reconcileLifecycle(updated, projectId, id);
 }
 
-export async function resendProposalAction(_prev: FormActionState, formData: FormData): Promise<FormActionState> {
+export async function resendProposalAction(_prev: ProposalActionState, formData: FormData): Promise<ProposalActionState> {
   const token = await getSessionToken();
   const id = String(formData.get("proposalId") ?? "");
   const projectId = String(formData.get("projectId") ?? "");
+  const expectedUpdatedAt = lifecycleRevision(formData);
 
+  let updated: Proposal;
   try {
-    await apiFetch(`/api/v1/proposals/${id}/resend`, { method: "POST", token: token ?? undefined });
+    updated = await apiFetch<Proposal>(`/api/v1/proposals/${id}/resend`, {
+      method: "POST",
+      token: token ?? undefined,
+      body: JSON.stringify({ expectedUpdatedAt }),
+    });
   } catch (err) {
     return { error: actionErrorMessage(err, { action: "resendProposalAction", proposalId: id, projectId }) };
   }
 
-  revalidatePath(`/projects/${projectId}/proposals/${id}`);
-  redirect(`/projects/${projectId}/proposals/${id}`);
+  return reconcileLifecycle(updated, projectId, id);
 }
 
 export async function markProposalViewedAction(_prev: FormActionState, formData: FormData): Promise<FormActionState> {
@@ -434,7 +471,7 @@ export async function markProposalViewedSubmit(formData: FormData): Promise<void
   redirect(`/projects/${projectId}/proposals/${id}`);
 }
 
-export async function acceptProposalAction(_prev: FormActionState, formData: FormData): Promise<FormActionState> {
+export async function acceptProposalAction(_prev: ProposalActionState, formData: FormData): Promise<ProposalActionState> {
   const token = await getSessionToken();
   const id = String(formData.get("proposalId") ?? "");
   const projectId = String(formData.get("projectId") ?? "");
@@ -453,18 +490,18 @@ export async function acceptProposalAction(_prev: FormActionState, formData: For
     return { error: "Enter the customer's full name, capture their drawn signature, and confirm the customer provided it." };
   }
 
+  let updated: Proposal;
   try {
-    await apiFetch(`/api/v1/proposals/${id}/accept`, {
+    updated = await apiFetch<Proposal>(`/api/v1/proposals/${id}/accept`, {
       method: "POST",
       token: token ?? undefined,
-      body: JSON.stringify({ signerName, signatureDataUrl }),
+      body: JSON.stringify({ signerName, signatureDataUrl, expectedUpdatedAt: lifecycleRevision(formData) }),
     });
   } catch (err) {
     return { error: actionErrorMessage(err, { action: "acceptProposalAction", proposalId: id, projectId }) };
   }
 
-  revalidatePath(`/projects/${projectId}/proposals/${id}`);
-  redirect(`/projects/${projectId}/proposals/${id}`);
+  return reconcileLifecycle(updated, projectId, id);
 }
 
 export async function acceptProposalSubmit(formData: FormData): Promise<void> {
@@ -494,7 +531,7 @@ export async function acceptProposalSubmit(formData: FormData): Promise<void> {
  * Record a customer's in-person/phone/signed-copy approval without sending
  * email or pretending that the proposal was delivered through TradeOS.
  */
-export async function acceptOfflineProposalAction(_prev: FormActionState, formData: FormData): Promise<FormActionState> {
+export async function acceptOfflineProposalAction(_prev: ProposalActionState, formData: FormData): Promise<ProposalActionState> {
   const token = await getSessionToken();
   const proposalId = String(formData.get("proposalId") ?? "");
   const projectId = String(formData.get("projectId") ?? "");
@@ -505,18 +542,18 @@ export async function acceptOfflineProposalAction(_prev: FormActionState, formDa
     return { error: "Confirm the customer's approval, select a method, and provide a 10-500 character note." };
   }
 
+  let updated: Proposal;
   try {
-    await apiFetch(`/api/v1/proposals/${proposalId}/accept-offline`, {
+    updated = await apiFetch<Proposal>(`/api/v1/proposals/${proposalId}/accept-offline`, {
       method: "POST",
       token: token ?? undefined,
-      body: JSON.stringify({ channel, note, confirmed }),
+      body: JSON.stringify({ channel, note, confirmed, expectedUpdatedAt: lifecycleRevision(formData) }),
     });
   } catch (error) {
     return { error: actionErrorMessage(error, { action: "acceptOfflineProposalAction", proposalId, projectId }, { fallbackMessage: "Unable to record offline acceptance." }) };
   }
 
-  revalidatePath(`/projects/${projectId}/proposals/${proposalId}`);
-  redirect(`/projects/${projectId}/proposals/${proposalId}`);
+  return reconcileLifecycle(updated, projectId, proposalId);
 }
 
 /**
@@ -639,19 +676,24 @@ export async function requestChangesPortalProposalAction(_prev: FormActionState,
   redirect(`/customer-portal/proposals/${id}`);
 }
 
-export async function rejectProposalAction(_prev: FormActionState, formData: FormData): Promise<FormActionState> {
+export async function rejectProposalAction(_prev: ProposalActionState, formData: FormData): Promise<ProposalActionState> {
   const token = await getSessionToken();
   const id = String(formData.get("proposalId") ?? "");
   const projectId = String(formData.get("projectId") ?? "");
+  const expectedUpdatedAt = lifecycleRevision(formData);
 
+  let updated: Proposal;
   try {
-    await apiFetch(`/api/v1/proposals/${id}/reject`, { method: "POST", token: token ?? undefined });
+    updated = await apiFetch<Proposal>(`/api/v1/proposals/${id}/reject`, {
+      method: "POST",
+      token: token ?? undefined,
+      body: JSON.stringify({ expectedUpdatedAt }),
+    });
   } catch (err) {
     return { error: actionErrorMessage(err, { action: "rejectProposalAction", proposalId: id, projectId }) };
   }
 
-  revalidatePath(`/projects/${projectId}/proposals/${id}`);
-  redirect(`/projects/${projectId}/proposals/${id}`);
+  return reconcileLifecycle(updated, projectId, id);
 }
 
 export async function duplicateProposalAction(_prev: FormActionState, formData: FormData): Promise<FormActionState> {

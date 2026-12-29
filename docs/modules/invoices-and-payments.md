@@ -393,3 +393,5 @@ As of 2026-12-27, the following draft PRs were `status:do-not-merge` — not mer
 | --- | --- |
 | #1641 | feat(documents): Copperline print/style/remaining + Brand Studio document settings (dark) |
 Draft note (2026-12-27, Copperline pixel-pass defects, stacked on #1669, status:do-not-merge): proposal/contract PDFs omit placeholder terms/payment-schedule sections when unsupplied, proposal subtotal foots to displayed lines, D2 label prints once, invoice PDFs drop raw UUID with Progress/Final titles. Not merged/deployed/enabled.
+
+Tier 2 follow-up (2026-12-29): Athena conversation persistence stores the actual reply text; invoice idempotent replay is rechecked after the project billing lock. Flags unchanged, nothing enabled.

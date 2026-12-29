@@ -85,6 +85,16 @@ const offlineAcceptanceSchema = z.object({
   channel: z.enum(["in_person", "phone", "signed_document"]),
   note: z.string().trim().min(10).max(500),
   confirmed: z.literal(true),
+  expectedUpdatedAt: z.string().datetime().optional(),
+}).strict();
+
+// Lifecycle transitions (send/resend/decline) accept the revision the
+// staff page rendered (#1728): a stale token refuses with 409
+// proposal_revision_conflict instead of transitioning over another
+// writer's edit, and the response revision is then safe for the
+// mounted editor to adopt. Omitted keeps the previous behavior.
+const lifecycleSchema = z.object({
+  expectedUpdatedAt: z.string().datetime().optional(),
 }).strict();
 
 // Beta fix-list item #7 (first slice): staff acceptance of a sent/viewed
@@ -96,6 +106,7 @@ const offlineAcceptanceSchema = z.object({
 // signer email is re-derived server-side from the linked customer
 // record, never a request value.
 const acceptProposalSchema = z.object({
+  expectedUpdatedAt: z.string().datetime().optional(),
   signerName: z.string().trim().min(1).max(200),
   signatureDataUrl: z
     .string()
@@ -264,11 +275,13 @@ export const proposalsController = {
   },
   async send(req: Request, res: Response) {
     requirePermissions(req, ["documents.manage"]);
-    res.json(await service.send(req.params.id, requireOrgId(req), requireAuthContext(req).userId));
+    const { expectedUpdatedAt } = lifecycleSchema.parse(req.body ?? {});
+    res.json(await service.send(req.params.id, requireOrgId(req), requireAuthContext(req).userId, expectedUpdatedAt));
   },
   async resend(req: Request, res: Response) {
     requirePermissions(req, ["documents.manage"]);
-    res.json(await service.resend(req.params.id, requireOrgId(req), requireAuthContext(req).userId));
+    const { expectedUpdatedAt } = lifecycleSchema.parse(req.body ?? {});
+    res.json(await service.resend(req.params.id, requireOrgId(req), requireAuthContext(req).userId, expectedUpdatedAt));
   },
   async markViewed(req: Request, res: Response) {
     requirePermissions(req, ["documents.manage"]);
@@ -276,19 +289,20 @@ export const proposalsController = {
   },
   async accept(req: Request, res: Response) {
     requirePermissions(req, ["documents.manage"]);
-    const { signerName, signatureDataUrl } = acceptProposalSchema.parse(req.body);
-    res.json(await service.accept(req.params.id, requireOrgId(req), requireAuthContext(req).userId, { signerName, signatureDataUrl }));
+    const { signerName, signatureDataUrl, expectedUpdatedAt } = acceptProposalSchema.parse(req.body);
+    res.json(await service.accept(req.params.id, requireOrgId(req), requireAuthContext(req).userId, { signerName, signatureDataUrl, expectedUpdatedAt }));
   },
   async acceptOffline(req: Request, res: Response) {
     requirePermissions(req, ["documents.manage"]);
-    const { channel, note } = offlineAcceptanceSchema.parse(req.body);
+    const { channel, note, expectedUpdatedAt } = offlineAcceptanceSchema.parse(req.body);
     res.json(await service.acceptOffline(
-      req.params.id, { channel, note }, requireOrgId(req), requireAuthContext(req).userId
+      req.params.id, { channel, note, expectedUpdatedAt }, requireOrgId(req), requireAuthContext(req).userId
     ));
   },
   async reject(req: Request, res: Response) {
     requirePermissions(req, ["documents.manage"]);
-    res.json(await service.reject(req.params.id, requireOrgId(req), requireAuthContext(req).userId));
+    const { expectedUpdatedAt } = lifecycleSchema.parse(req.body ?? {});
+    res.json(await service.reject(req.params.id, requireOrgId(req), requireAuthContext(req).userId, expectedUpdatedAt));
   },
   async duplicate(req: Request, res: Response) {
     requirePermissions(req, ["documents.manage"]);
