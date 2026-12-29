@@ -26,8 +26,12 @@ async function renderDeniedPage(token: string | null, role: string) {
       if (specifier === "@/lib/session") return { getSessionToken: async () => token };
       if (specifier === "@/lib/api") return {
         ApiClientError: class extends Error {},
-        getOrganizationSettings: async () => { calls.push("settings"); return { currentRole: role, settings: { timezone: "UTC" } }; },
-        getDispatchSummary: forbidden("summary"), listFieldJobs: forbidden("list"), getFieldJob: forbidden("detail"),
+        listFieldJobs: forbidden("list"), getFieldJob: forbidden("detail"),
+      };
+      if (specifier === "@/lib/cached-org-reads") return {
+        getCachedOrganizationSettings: async () => { calls.push("settings"); return { currentRole: role, settings: { timezone: "UTC" } }; },
+        getCachedDispatchSummary: forbidden("summary"),
+        getCachedAthenaCapabilities: forbidden("capabilities"),
       };
       if (specifier === "@/components/ui/empty-state") return {
         EmptyState: ({ title }: { title: string }) => createElement("h1", null, title),
@@ -90,11 +94,13 @@ async function renderAllowedPage(token: string, role: string) {
     require(specifier: string) {
       if (specifier === "react/jsx-runtime") return jsxRuntime;
       if (specifier === "@/lib/session") return { getSessionToken: async () => token };
+      if (specifier === "@/lib/cached-org-reads") return {
+        getCachedAthenaCapabilities: async () => ({ kernelEnabled: true }),
+        getCachedOrganizationSettings: async () => { calls.push("settings"); return { currentRole: role, settings: { timezone: "UTC" } }; },
+        getCachedDispatchSummary: async () => { calls.push("summary"); return { todayRangeUtc: { start: "2026-11-02T00:00:00.000Z", end: "2026-11-03T00:00:00.000Z" } }; },
+      };
       if (specifier === "@/lib/api") return {
         ApiClientError: class extends Error {},
-        getAthenaCapabilities: async () => ({ kernelEnabled: true }),
-        getOrganizationSettings: async () => { calls.push("settings"); return { currentRole: role, settings: { timezone: "UTC" } }; },
-        getDispatchSummary: async () => { calls.push("summary"); return { todayRangeUtc: { start: "2026-11-02T00:00:00.000Z", end: "2026-11-03T00:00:00.000Z" } }; },
         listFieldJobs: async () => { calls.push("list"); return []; },
         getFieldJob: async () => { calls.push("detail"); throw new Error("Unexpected job detail request"); },
         listJobExpenses: async () => [],

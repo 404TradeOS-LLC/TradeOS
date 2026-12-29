@@ -1,7 +1,8 @@
 import { notFound, redirect } from 'next/navigation';
 import { BetaBoard } from './beta-board';
 import { getSession, getSessionToken } from '@/lib/session';
-import { getOrganizationSettings, ApiClientError } from '@/lib/api';
+import { ApiClientError } from '@/lib/api';
+import { getCachedOrganizationSettings } from "@/lib/cached-org-reads";
 import { getBetaSnapshot } from '@/lib/beta-github';
 import { loadAuthorizedBetaSnapshot } from '@/lib/beta-control';
 
@@ -16,7 +17,7 @@ export default async function BetaReadinessPage(){
   let role:string|null=null;
   let orgId:string|null=null;
   try {
-    const settings=await getOrganizationSettings(token,AbortSignal.timeout(4000));
+    const settings=await getCachedOrganizationSettings(token,AbortSignal.timeout(4000));
     role=settings.currentRole;
     orgId=settings.orgId;
   } catch(error) {

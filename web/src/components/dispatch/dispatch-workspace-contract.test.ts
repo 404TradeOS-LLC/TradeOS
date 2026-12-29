@@ -30,7 +30,7 @@ test("dispatcher workspace exposes a bounded manager-only invoice-readiness hand
   const api = await readSource("../../lib/api.ts");
 
   assert.match(page, /invoice-ready/);
-  assert.match(page, /getOrganizationSettings/);
+  assert.match(page, /getCachedOrganizationSettings/);
   assert.match(page, /canManageInvoiceReadiness/);
   assert.match(api, /readyForInvoice\?: boolean/);
   assert.match(actions, /ready-for-invoice/);

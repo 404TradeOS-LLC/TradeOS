@@ -4,7 +4,8 @@ import { ArrowLeft, Check, CreditCard, ExternalLink, ShieldCheck } from "lucide-
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
-import { getOrganizationSettings } from "@/lib/api";
+import { formatStatusLabel } from "@/components/shared/status-badge";
+import { getCachedOrganizationSettings } from "@/lib/cached-org-reads";
 import { getBillingCatalog, getBillingSummary } from "@/lib/billing-api";
 import { getSessionToken } from "@/lib/session";
 import { manageSubscriptionAction, startSubscriptionAction } from "./actions";
@@ -27,11 +28,6 @@ function formatPrice(amountCents: number, currency: string): string {
   }).format(amountCents / 100);
 }
 
-function statusLabel(status: string): string {
-  if (status === "none") return "No subscription";
-  return status.replaceAll("_", " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
-}
-
 export default async function BillingPage({
   searchParams,
 }: {
@@ -39,7 +35,7 @@ export default async function BillingPage({
 }) {
   const [token, query] = await Promise.all([getSessionToken(), searchParams]);
   const [billing, settings, plans] = token
-    ? await Promise.all([getBillingSummary(token), getOrganizationSettings(token), getBillingCatalog(token)])
+    ? await Promise.all([getBillingSummary(token), getCachedOrganizationSettings(token), getBillingCatalog(token)])
     : [null, null, []];
 
   const canManage = settings?.canManageWorkspace ?? false;
@@ -97,7 +93,7 @@ export default async function BillingPage({
               <CardDescription>Webhook-synchronized billing state for this TradeOS organization.</CardDescription>
             </div>
             <Badge variant={billing?.status === "active" || billing?.status === "trialing" ? "default" : "outline"}>
-              {statusLabel(billing?.status ?? "none")}
+              {billing?.status && billing.status !== "none" ? formatStatusLabel(billing.status) : "No subscription"}
             </Badge>
           </div>
         </CardHeader>

@@ -322,13 +322,13 @@ test("job-scoped Athena route gates by DES-4 roles and wires Confirm Write to th
   // route follow the app-shell navigation's getAthenaCapabilities gate — no
   // link advertises a workspace the kernel cannot serve, and direct route
   // access renders an unavailable state when the kernel is disabled.
-  assert.match(routePage, /getAthenaCapabilities/);
+  assert.match(routePage, /getCachedAthenaCapabilities/);
   assert.match(routePage, /kernelEnabled === false/);
   assert.match(routePage, /Athena isn't enabled for this workspace yet/);
   assert.match(routePage, /EmptyState/);
-  assert.match(jobPage, /getAthenaCapabilities/);
+  assert.match(jobPage, /getCachedAthenaCapabilities/);
   assert.match(jobPage, /athenaEnabled/);
-  assert.match(fieldPage, /getAthenaCapabilities/);
+  assert.match(fieldPage, /getCachedAthenaCapabilities/);
   assert.match(fieldPage, /athenaEnabled/);
 
   // CodeRabbit Minor 1 (this PR): the accepted-baseline Estimate detail only

@@ -3334,3 +3334,4 @@ Billy's remaining env click (not done by this lane, no production env
 change): set `TRUST_PROXY="1"` in Vercel Production + Preview for the
 backend project so the IP ceilings and IP logging use the real client
 IP. Draft + `status:do-not-merge`; no merge/deploy/enablement.
+Note (2026-12-28, #1632): S096 nightly regression timeouts, retained run-scoped logs, and flaky rules.

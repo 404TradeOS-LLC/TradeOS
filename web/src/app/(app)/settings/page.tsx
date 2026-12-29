@@ -6,7 +6,8 @@ import { TodayHeroStylePicker } from "@/components/settings/today-hero-style-pic
 import { resolveDisplayEnvironment } from "@/lib/runtime-environment";
 import { getAthenaDraftStatus } from "@/components/settings/athena-draft-status";
 import { ATHENA_CAPABILITY_TIMEOUT_MS, getCachedAthenaCapabilities } from "@/lib/cached-org-reads";
-import { getOrganizationSettings, getPaymentTermsDefaults } from "@/lib/api";
+import { getPaymentTermsDefaults } from "@/lib/api";
+import { getCachedOrganizationSettings } from "@/lib/cached-org-reads";
 import { PaymentTermsDefaultsForm } from "@/components/settings/payment-terms-defaults-form";
 import { mergeTradeOsSettingsDraft } from "@/lib/settings";
 import { resolveSupplierWorkflowIdentity } from "@/lib/supplierWorkflowIdentity";
@@ -25,7 +26,7 @@ export default async function SettingsPage({
   const token = await getSessionToken();
   const [persisted, athenaCapabilities, paymentTermsDefaultsResult] = token
     ? await Promise.all([
-      getOrganizationSettings(token),
+      getCachedOrganizationSettings(token),
       getCachedAthenaCapabilities(token, AbortSignal.timeout(ATHENA_CAPABILITY_TIMEOUT_MS)).catch(() => null),
       // S102 D5 defaults; null when none saved or API predates S102.
       // Operational failures surface as unavailable, never as "none saved".
