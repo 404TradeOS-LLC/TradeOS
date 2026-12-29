@@ -6,7 +6,7 @@ import {
   parseCustomerPortalRedemption,
 } from "@/lib/customer-portal-access";
 import { CUSTOMER_PORTAL_SESSION_COOKIE } from "@/lib/customer-portal-session";
-import { shouldRejectProxyMutation } from "@/lib/proxy-origin";
+import { resolvePublicRedirectOrigin, shouldRejectProxyMutation } from "@/lib/proxy-origin";
 
 const BACKEND_API_URL = process.env.BACKEND_API_URL ?? "http://localhost:4000";
 
@@ -26,9 +26,23 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
     return NextResponse.json({ error: "Cross-origin portal redemption is not allowed" }, { status: 403 });
   }
 
+  // Resolve the public redirect origin before consuming the single-use
+  // token: behind Render's edge request.url is https://localhost:<port>,
+  // and a redirect built from it sends the customer to their own machine.
+  // No configured/trusted public origin fails closed (500, token intact)
+  // instead of emitting a localhost redirect.
+  const publicOrigin = resolvePublicRedirectOrigin(request.url, {
+    forwardedHost: request.headers.get("x-forwarded-host"),
+    forwardedProto: request.headers.get("x-forwarded-proto"),
+  });
+  if (!publicOrigin) {
+    console.error("customer-portal redeem: no trusted public redirect origin configured");
+    return buildPortalRedirectFailure();
+  }
+
   const token = request.cookies.get(CUSTOMER_PORTAL_PENDING_ACCESS_COOKIE)?.value;
   if (!isValidCustomerPortalAccessToken(token)) {
-    return buildPortalRedirect(request, "/customer-portal/access-error");
+    return buildPortalRedirect(publicOrigin, "/customer-portal/access-error");
   }
 
   let session: { token: string; maxAge: number } | undefined;
@@ -65,7 +79,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
       });
     }
   }
-  const result = buildPortalRedirect(request, session ? "/customer-portal" : "/customer-portal/access-error");
+  const result = buildPortalRedirect(publicOrigin, session ? "/customer-portal" : "/customer-portal/access-error");
 
   if (session) {
     result.cookies.set(CUSTOMER_PORTAL_SESSION_COOKIE, session.token, {
@@ -80,8 +94,19 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   return result;
 }
 
-function buildPortalRedirect(request: NextRequest, path: string): NextResponse {
-  const result = NextResponse.redirect(new URL(path, request.url), 303);
+function buildPortalRedirectFailure(): NextResponse {
+  const result = NextResponse.json(
+    { error: "Customer portal is temporarily unavailable" },
+    { status: 500 },
+  );
+  result.headers.set("Cache-Control", "private, no-store, max-age=0");
+  result.headers.set("Referrer-Policy", "no-referrer");
+  result.headers.set("X-Content-Type-Options", "nosniff");
+  return result;
+}
+
+function buildPortalRedirect(publicOrigin: string, path: string): NextResponse {
+  const result = NextResponse.redirect(new URL(path, publicOrigin), 303);
   result.headers.set("Cache-Control", "private, no-store, max-age=0");
   result.headers.set("Referrer-Policy", "no-referrer");
   result.headers.set("X-Content-Type-Options", "nosniff");
