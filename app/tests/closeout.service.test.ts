@@ -805,7 +805,7 @@ describe("CloseoutService warranty records", () => {
 
     expect(mockPrisma.warrantyRecord.delete).toHaveBeenCalledWith({ where: { id: "warranty-1" } });
     expect(mockActivityTimeline.record).toHaveBeenCalledWith(
-      expect.objectContaining({ eventType: "warranty_record.deleted", actorUserId: "user-1" }),
+      expect.objectContaining({ eventType: "warranty_record.deleted", actorUserId: "user-1", ownershipPrevalidated: true }),
     );
 
     mockPrisma.warrantyRecord.findFirst.mockResolvedValue(null);

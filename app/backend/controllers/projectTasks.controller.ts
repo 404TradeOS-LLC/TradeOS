@@ -216,6 +216,9 @@ export const projectTasksController = {
       await taskService.remove(req.params.taskId, orgId);
       await transactionActivityService.record({
         orgId,
+        // Ownership was proved by the org-scoped getById above in this
+        // same transaction; the task row is now deleted (#1728).
+        ownershipPrevalidated: true,
         entityType: "task",
         entityId: task.id,
         eventType: "task.deleted",

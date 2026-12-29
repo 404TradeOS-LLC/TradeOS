@@ -205,3 +205,28 @@ export function freshnessLabel(sourceDate: string, now: Date = new Date()): stri
   const years = Math.floor(days / 365);
   return years === 1 ? "Over 1 year old" : `Over ${years} years old`;
 }
+
+/**
+ * Detail-panel selection for /costbook/research-review (#1736).
+ *
+ * A `?candidateId=` deep link (e.g. from the merged evidence queue,
+ * which loads 50 rows while this page defaults to 25 and may carry a
+ * search this page does not) must resolve to that candidate or to
+ * nothing — never to the first row of the current page, whose decision
+ * controls would then act on the wrong candidate. The caller fetches
+ * the requested candidate by ID when it is not on the loaded page and
+ * passes it as `fetchedById`; a fetched row whose id does not match the
+ * request is refused. Only with no candidateId does the panel default
+ * to the first row.
+ */
+export function selectResearchCandidate<T extends { id: string }>(
+  pageItems: readonly T[],
+  candidateId: string | undefined,
+  fetchedById: T | null,
+): T | null {
+  if (!candidateId) return pageItems[0] ?? null;
+  return (
+    pageItems.find((candidate) => candidate.id === candidateId) ??
+    (fetchedById?.id === candidateId ? fetchedById : null)
+  );
+}

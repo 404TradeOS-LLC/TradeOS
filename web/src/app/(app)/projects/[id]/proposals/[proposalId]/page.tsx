@@ -89,13 +89,15 @@ export default async function ProposalDetailPage({
 
       {/* Send/resend/accept first: reachable in one phone scroll at
           every status instead of eight cards down (pages audit §2.4). */}
+      {/* One pinned revision token shared by the lifecycle panel, the
+          editor, and the selections/allowances forms; keyed by proposal
+          so navigating to another proposal remounts with its revision.
+          Lifecycle actions present the pinned token and reconcile the
+          post-transition revision (#1728). */}
+      <ProposalRevisionProvider key={proposal.id} initialUpdatedAt={proposal.updatedAt}>
       <ProposalLifecyclePanel projectId={projectId} proposal={proposal} customer={project.customer} />
 
       <div className="grid gap-6 xl:grid-cols-[1.15fr_0.85fr]">
-        {/* One pinned revision token shared by the editor and the
-            selections/allowances forms; keyed by proposal so navigating
-            to another proposal remounts with its revision. */}
-        <ProposalRevisionProvider key={proposal.id} initialUpdatedAt={proposal.updatedAt}>
         <div className="grid gap-6">
           {editorOpen && (
             <Card className="border-border/70">
@@ -132,7 +134,6 @@ export default async function ProposalDetailPage({
 
           <ProposalSelectionsAllowances projectId={projectId} proposal={proposal} />
         </div>
-        </ProposalRevisionProvider>
 
         <div className="grid gap-6">
           <Card className="border-border/70 bg-muted/10">
@@ -243,6 +244,7 @@ export default async function ProposalDetailPage({
           </details>
         </div>
       </div>
+      </ProposalRevisionProvider>
     </div>
   );
 }
