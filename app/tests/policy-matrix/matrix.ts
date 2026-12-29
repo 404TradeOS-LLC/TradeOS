@@ -40,7 +40,10 @@
  *                 Policies on this plane are deliberately broad; the app
  *                 MUST filter by token hash / auth subject. Declared here
  *                 so the breadth is explicit and reviewed.
- *   resendWebhook Resend webhook plane (app.resend_webhook=true)
+ *   resendWebhook legacy Resend webhook GUC probe (app.resend_webhook=true).
+ *                 #927 P1 dropped the GUC policies, so this plane must gain
+ *                 nothing from setting the flag; journal writes run only
+ *                 through tradeos_private SECURITY DEFINER functions.
  *   background    background job identity: an active org A admin membership
  *                 session with a job session_source, as
  *                 runWithBackgroundDatabaseSession issues it (issuance and
@@ -252,14 +255,22 @@ export const POLICY_MATRIX: TableDeclaration[] = [
     rls: true,
     forceRls: true,
     policies: [
+      { name: "activity_events_delete_policy", cmd: "DELETE", permissive: "PERMISSIVE", roles: ["public"] },
+      { name: "activity_events_insert_policy", cmd: "INSERT", permissive: "PERMISSIVE", roles: ["public"] },
       { name: "activity_events_portal_proposal_response_policy", cmd: "INSERT", permissive: "PERMISSIVE", roles: ["public"] },
       { name: "activity_events_portal_sign_policy", cmd: "INSERT", permissive: "PERMISSIVE", roles: ["public"] },
       { name: "activity_events_portal_viewed_policy", cmd: "INSERT", permissive: "PERMISSIVE", roles: ["public"] },
       { name: "activity_events_select_policy", cmd: "SELECT", permissive: "PERMISSIVE", roles: ["public"] },
-      { name: "activity_events_write_policy", cmd: "ALL", permissive: "PERMISSIVE", roles: ["public"] },
+      { name: "activity_events_update_policy", cmd: "UPDATE", permissive: "PERMISSIVE", roles: ["public"] },
     ],
-    coverage: "pending",
-    pendingReason: "Supporting tenant surface; policy inventory declared, behavioral cells pending (money/token/tenant surfaces prioritized).",
+    coverage: "behavioral",
+    targetNote: "target/insert: org A event (insert: generic event_type, actor = session user; portal insert policies require portal event types)",
+    cells: {
+      select: row("0AAAAAA00A00AA"),
+      insert: row("EAAAAAEEEEEEAA"),
+      update: row("0AA000000000AA"),
+      delete: row("0AA000000000AA"),
+    },
   },
   {
     table: "assemblies",
@@ -543,8 +554,14 @@ export const POLICY_MATRIX: TableDeclaration[] = [
       { name: "attachments_select_policy", cmd: "SELECT", permissive: "PERMISSIVE", roles: ["public"] },
       { name: "attachments_write_policy", cmd: "ALL", permissive: "PERMISSIVE", roles: ["public"] },
     ],
-    coverage: "pending",
-    pendingReason: "Supporting tenant surface; policy inventory declared, behavioral cells pending (money/token/tenant surfaces prioritized).",
+    coverage: "behavioral",
+    targetNote: "target/insert: org A attachment (operations-writer bucket, Dec 21 residue narrowing)",
+    cells: {
+      select: row("0AAAAAA00A00AA"),
+      insert: row("EAAAAEEEEEEEAA"),
+      update: row("0AAAA0000000AA"),
+      delete: row("0AAAA0000000AA"),
+    },
   },
   {
     table: "auth_mfa_challenges",
@@ -719,8 +736,14 @@ export const POLICY_MATRIX: TableDeclaration[] = [
       { name: "change_order_line_items_select_policy", cmd: "SELECT", permissive: "PERMISSIVE", roles: ["public"] },
       { name: "change_order_line_items_write_policy", cmd: "ALL", permissive: "PERMISSIVE", roles: ["public"] },
     ],
-    coverage: "pending",
-    pendingReason: "Supporting tenant surface; policy inventory declared, behavioral cells pending (money/token/tenant surfaces prioritized).",
+    coverage: "behavioral",
+    targetNote: "target/insert: line on org A change order (operations-writer bucket; parent narrowed Dec 19)",
+    cells: {
+      select: row("0AAAAAA00A00AA"),
+      insert: row("EAAAAEEEEEEEAA"),
+      update: row("0AAAA0000000AA"),
+      delete: row("0AAAA0000000AA"),
+    },
   },
   {
     table: "change_orders",
@@ -828,11 +851,19 @@ export const POLICY_MATRIX: TableDeclaration[] = [
     rls: true,
     forceRls: true,
     policies: [
+      { name: "comments_delete_policy", cmd: "DELETE", permissive: "PERMISSIVE", roles: ["public"] },
+      { name: "comments_insert_policy", cmd: "INSERT", permissive: "PERMISSIVE", roles: ["public"] },
       { name: "comments_select_policy", cmd: "SELECT", permissive: "PERMISSIVE", roles: ["public"] },
-      { name: "comments_write_policy", cmd: "ALL", permissive: "PERMISSIVE", roles: ["public"] },
+      { name: "comments_update_policy", cmd: "UPDATE", permissive: "PERMISSIVE", roles: ["public"] },
     ],
-    coverage: "pending",
-    pendingReason: "Supporting tenant surface; policy inventory declared, behavioral cells pending (money/token/tenant surfaces prioritized).",
+    coverage: "behavioral",
+    targetNote: "target: org A comment authored by owner; insert: author = session user (technician insert kept, update/delete author-or-operations)",
+    cells: {
+      select: row("0AAAAAA00A00AA"),
+      insert: row("EAAAAAEEEEEEAA"),
+      update: row("0AAAA0000000AA"),
+      delete: row("0AAAA0000000AA"),
+    },
   },
   {
     table: "contract_events",
@@ -1000,10 +1031,10 @@ export const POLICY_MATRIX: TableDeclaration[] = [
       { name: "customer_portal_sessions_write_policy", cmd: "INSERT", permissive: "PERMISSIVE", roles: ["public"] },
     ],
     coverage: "behavioral",
-    targetNote: "target: portal session for customer A (portal role carries its session hash); insert: new session for customer A",
+    targetNote: "target: portal session for customer A (portal role carries its session hash); insert: new session for customer A (staff clause operations-only since Dec 21 residue narrowing; technician select/insert denied)",
     cells: {
-      select: row("0AAAAA000A00AA"),
-      insert: row("EAAAAAEEEEEEAA"),
+      select: row("0AAAA0000A00AA"),
+      insert: row("EAAAAEEEEEEEAA"),
       update: row("0AAAA0000A00AA"),
       delete: row("0000000000000A"),
     },
@@ -1066,14 +1097,12 @@ export const POLICY_MATRIX: TableDeclaration[] = [
     policies: [
       { name: "email_delivery_events_customer_portal_scope_policy", cmd: "SELECT", permissive: "RESTRICTIVE", roles: ["public"] },
       { name: "email_delivery_events_select_policy", cmd: "SELECT", permissive: "PERMISSIVE", roles: ["public"] },
-      { name: "email_delivery_events_webhook_insert_policy", cmd: "INSERT", permissive: "PERMISSIVE", roles: ["public"] },
-      { name: "email_delivery_events_webhook_select_policy", cmd: "SELECT", permissive: "PERMISSIVE", roles: ["public"] },
     ],
     coverage: "behavioral",
-    targetNote: "target/insert: org A delivery event",
+    targetNote: "target/insert: org A delivery event; writes only via tradeos_private.process_resend_delivery_event (#927 P1), direct insert denied on every app plane incl. resendWebhook GUC probe",
     cells: {
-      select: row("0AAAAAA0000AAA"),
-      insert: row("EEEEEEEEEEEAEA"),
+      select: row("0AAAAAA00000AA"),
+      insert: row("EEEEEEEEEEEEEA"),
       update: row("0000000000000A"),
       delete: row("0000000000000A"),
     },
@@ -1085,16 +1114,13 @@ export const POLICY_MATRIX: TableDeclaration[] = [
     policies: [
       { name: "email_delivery_messages_customer_portal_scope_policy", cmd: "SELECT", permissive: "RESTRICTIVE", roles: ["public"] },
       { name: "email_delivery_messages_select_policy", cmd: "SELECT", permissive: "PERMISSIVE", roles: ["public"] },
-      { name: "email_delivery_messages_webhook_insert_policy", cmd: "INSERT", permissive: "PERMISSIVE", roles: ["public"] },
-      { name: "email_delivery_messages_webhook_select_policy", cmd: "SELECT", permissive: "PERMISSIVE", roles: ["public"] },
-      { name: "email_delivery_messages_webhook_update_policy", cmd: "UPDATE", permissive: "PERMISSIVE", roles: ["public"] },
     ],
     coverage: "behavioral",
-    targetNote: "target/insert: org A delivery message",
+    targetNote: "target/insert: org A delivery message; writes only via tradeos_private SECURITY DEFINER functions (#927 P1), direct insert/update denied on every app plane incl. resendWebhook GUC probe",
     cells: {
-      select: row("0AAAAAA0000AAA"),
-      insert: row("EEEEEEEEEEEAEA"),
-      update: row("00000000000A0A"),
+      select: row("0AAAAAA00000AA"),
+      insert: row("EEEEEEEEEEEEEA"),
+      update: row("0000000000000A"),
       delete: row("0000000000000A"),
     },
   },
@@ -1175,8 +1201,14 @@ export const POLICY_MATRIX: TableDeclaration[] = [
       { name: "feature_flags_select_policy", cmd: "SELECT", permissive: "PERMISSIVE", roles: ["public"] },
       { name: "feature_flags_write_policy", cmd: "ALL", permissive: "PERMISSIVE", roles: ["public"] },
     ],
-    coverage: "pending",
-    pendingReason: "Supporting tenant surface; policy inventory declared, behavioral cells pending (money/token/tenant surfaces prioritized).",
+    coverage: "behavioral",
+    targetNote: "target/insert: org A flag (owner/admin write bucket, Dec 21 residue narrowing)",
+    cells: {
+      select: row("0AAAAAA00A00AA"),
+      insert: row("EAAEEEEEEEEEAA"),
+      update: row("0AA000000000AA"),
+      delete: row("0AA000000000AA"),
+    },
   },
   {
     table: "invoice_deliveries",
@@ -1367,11 +1399,19 @@ export const POLICY_MATRIX: TableDeclaration[] = [
     rls: true,
     forceRls: true,
     policies: [
+      { name: "notifications_delete_policy", cmd: "DELETE", permissive: "PERMISSIVE", roles: ["public"] },
+      { name: "notifications_insert_policy", cmd: "INSERT", permissive: "PERMISSIVE", roles: ["public"] },
       { name: "notifications_select_policy", cmd: "SELECT", permissive: "PERMISSIVE", roles: ["public"] },
-      { name: "notifications_write_policy", cmd: "ALL", permissive: "PERMISSIVE", roles: ["public"] },
+      { name: "notifications_update_policy", cmd: "UPDATE", permissive: "PERMISSIVE", roles: ["public"] },
     ],
-    coverage: "pending",
-    pendingReason: "Supporting tenant surface; policy inventory declared, behavioral cells pending (money/token/tenant surfaces prioritized).",
+    coverage: "behavioral",
+    targetNote: "target: org A notification created by owner; insert: creator = session user (org-wide inbox, no recipient column)",
+    cells: {
+      select: row("0AAAAAA00A00AA"),
+      insert: row("EAAAAAEEEEEEAA"),
+      update: row("0AAAAA000000AA"),
+      delete: row("0AAAA0000000AA"),
+    },
   },
   {
     table: "operator_action_audit",
@@ -1617,6 +1657,7 @@ export const POLICY_MATRIX: TableDeclaration[] = [
     forceRls: true,
     policies: [
       { name: "project_files_select_policy", cmd: "SELECT", permissive: "PERMISSIVE", roles: ["public"] },
+      { name: "project_files_technician_photo_insert_policy", cmd: "INSERT", permissive: "PERMISSIVE", roles: ["public"] },
       { name: "project_files_write_policy", cmd: "ALL", permissive: "PERMISSIVE", roles: ["public"] },
     ],
     coverage: "behavioral",
@@ -1796,8 +1837,14 @@ export const POLICY_MATRIX: TableDeclaration[] = [
       { name: "recent_items_select_policy", cmd: "SELECT", permissive: "PERMISSIVE", roles: ["public"] },
       { name: "recent_items_write_policy", cmd: "ALL", permissive: "PERMISSIVE", roles: ["public"] },
     ],
-    coverage: "pending",
-    pendingReason: "Supporting tenant surface; policy inventory declared, behavioral cells pending (money/token/tenant surfaces prioritized).",
+    coverage: "behavioral",
+    targetNote: "target: org A recent item owned by owner; insert: user = session user (per-user write binding)",
+    cells: {
+      select: row("0AAAAAA00A00AA"),
+      insert: row("EAAAAAEEEEEEAA"),
+      update: row("0A00000000000A"),
+      delete: row("0A00000000000A"),
+    },
   },
   {
     table: "regions",
@@ -1815,11 +1862,19 @@ export const POLICY_MATRIX: TableDeclaration[] = [
     rls: true,
     forceRls: true,
     policies: [
+      { name: "saved_views_delete_policy", cmd: "DELETE", permissive: "PERMISSIVE", roles: ["public"] },
+      { name: "saved_views_insert_policy", cmd: "INSERT", permissive: "PERMISSIVE", roles: ["public"] },
       { name: "saved_views_select_policy", cmd: "SELECT", permissive: "PERMISSIVE", roles: ["public"] },
-      { name: "saved_views_write_policy", cmd: "ALL", permissive: "PERMISSIVE", roles: ["public"] },
+      { name: "saved_views_update_policy", cmd: "UPDATE", permissive: "PERMISSIVE", roles: ["public"] },
     ],
-    coverage: "pending",
-    pendingReason: "Supporting tenant surface; policy inventory declared, behavioral cells pending (money/token/tenant surfaces prioritized).",
+    coverage: "behavioral",
+    targetNote: "target: org A view created by owner; insert: creator = session user (update/delete creator-or-operations)",
+    cells: {
+      select: row("0AAAAAA00A00AA"),
+      insert: row("EAAAAAEEEEEEAA"),
+      update: row("0AAAA0000000AA"),
+      delete: row("0AAAA0000000AA"),
+    },
   },
   {
     table: "service_addresses",
@@ -1881,14 +1936,16 @@ export const POLICY_MATRIX: TableDeclaration[] = [
     forceRls: true,
     policies: [
       { name: "site_visits_select_policy", cmd: "SELECT", permissive: "PERMISSIVE", roles: ["public"] },
+      { name: "site_visits_technician_capture_insert_policy", cmd: "INSERT", permissive: "PERMISSIVE", roles: ["public"] },
+      { name: "site_visits_technician_capture_update_policy", cmd: "UPDATE", permissive: "PERMISSIVE", roles: ["public"] },
       { name: "site_visits_write_policy", cmd: "ALL", permissive: "PERMISSIVE", roles: ["public"] },
     ],
     coverage: "behavioral",
-    targetNote: "target/insert: org A row (insert: new org A row)",
+    targetNote: "target/insert: org A row (insert: new org A row); technician fixture is actively assigned to a job on the project, so capture insert/update allow (role coherence Dec 27), delete still denies",
     cells: {
       select: row("0AAAAAA00A00AA"),
-      insert: row("EAAAAEEEEEEEAA"),
-      update: row("0AAAA0000000AA"),
+      insert: row("EAAAAAEEEEEEAA"),
+      update: row("0AAAAA000000AA"),
       delete: row("0AAAA0000000AA"),
     },
   },
@@ -1969,8 +2026,14 @@ export const POLICY_MATRIX: TableDeclaration[] = [
       { name: "suppliers_select_policy", cmd: "SELECT", permissive: "PERMISSIVE", roles: ["public"] },
       { name: "suppliers_write_policy", cmd: "ALL", permissive: "PERMISSIVE", roles: ["public"] },
     ],
-    coverage: "pending",
-    pendingReason: "Supporting tenant surface; policy inventory declared, behavioral cells pending (money/token/tenant surfaces prioritized).",
+    coverage: "behavioral",
+    targetNote: "target/insert: org A supplier (costbook-manage owner/admin bucket; global org-less row not targeted)",
+    cells: {
+      select: row("0AAAAAA00A00AA"),
+      insert: row("EAAEEEEEEEEEAA"),
+      update: row("0AA000000000AA"),
+      delete: row("0AA000000000AA"),
+    },
   },
   {
     table: "tag_assignments",
@@ -1991,8 +2054,14 @@ export const POLICY_MATRIX: TableDeclaration[] = [
       { name: "tags_select_policy", cmd: "SELECT", permissive: "PERMISSIVE", roles: ["public"] },
       { name: "tags_write_policy", cmd: "ALL", permissive: "PERMISSIVE", roles: ["public"] },
     ],
-    coverage: "pending",
-    pendingReason: "Supporting tenant surface; policy inventory declared, behavioral cells pending (money/token/tenant surfaces prioritized).",
+    coverage: "behavioral",
+    targetNote: "target/insert: org A tag (operations-writer bucket, Dec 21 residue narrowing)",
+    cells: {
+      select: row("0AAAAAA00A00AA"),
+      insert: row("EAAAAEEEEEEEAA"),
+      update: row("0AAAA0000000AA"),
+      delete: row("0AAAA0000000AA"),
+    },
   },
   {
     table: "team_time_events",

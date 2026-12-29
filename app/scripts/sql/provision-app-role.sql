@@ -174,6 +174,27 @@ select format(
 where to_regprocedure('tradeos_private.update_email_outbox_sealed_payload(uuid,uuid,text,text)') is not null
 \gexec
 
+-- #927 P1 Resend delivery journal. Journal writes go only through the
+-- two reviewed SECURITY DEFINER wrappers; there is no switchable
+-- app.resend_webhook GUC boundary anymore (migration 20261224230000).
+-- Direct INSERT/UPDATE/DELETE stay denied by forced RLS (no write
+-- policies remain on either table) while SELECT stays granted for
+-- org-scoped tenant reads, so the policy matrix keeps distinguishing a
+-- policy denial from a grant regression.
+select format(
+  'grant execute on function tradeos_private.record_email_delivery_outbound(text, uuid, text, text) to %I',
+  :'role_name'
+)
+where to_regprocedure('tradeos_private.record_email_delivery_outbound(text,uuid,text,text)') is not null
+\gexec
+
+select format(
+  'grant execute on function tradeos_private.process_resend_delivery_event(text, text, text, text, jsonb, text, boolean) to %I',
+  :'role_name'
+)
+where to_regprocedure('tradeos_private.process_resend_delivery_event(text,text,text,text,jsonb,text,boolean)') is not null
+\gexec
+
 -- S077 operator controls: redacted email reads + make-due go through the
 -- reviewed SECURITY DEFINER wrappers; the audit table is append-only and
 -- the run ledger is never deleted by the runtime role (grant-level
