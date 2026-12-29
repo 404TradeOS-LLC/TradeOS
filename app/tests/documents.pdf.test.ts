@@ -459,11 +459,11 @@ describe("F9 invoice PDF fidelity fixes (#870)", () => {
     ...overrides,
   });
 
-  it("prints the server invoice ID in the title row alongside the invoice number (F9 §11.1)", async () => {
+  it("titles a full invoice as Final and does not print the raw server UUID (Dec 27 D5/D8)", async () => {
     const pdf = await renderInvoicePdf(fixtureInvoice(), { brand });
     const text = extractPdfText(pdf);
-    expect(text).toContain("Invoice #1");
-    expect(text).toContain("ff7fc701-a4e4-4531-8677-a80cab7e9468");
+    expect(text).toContain("Final Invoice #1");
+    expect(text).not.toContain("ff7fc701-a4e4-4531-8677-a80cab7e9468");
   });
 
   it("does not emit a trailing footer-only page, and the printed page count matches the file (F9 §11.3)", async () => {

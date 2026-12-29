@@ -2043,3 +2043,4 @@ As of 2026-12-27, the following draft PRs were `status:do-not-merge` — not mer
 | #1641 | feat(documents): Copperline print/style/remaining + Brand Studio document settings (dark) |
 | #1648 | feat(abc-catalog): delta sync leg for #735 acceptance item 5 |
 | #1660 | feat(abc): fail-closed production environment gate, sandbox default (#719) |
+Draft note (2026-12-27, Copperline pixel-pass defects, stacked on #1669, status:do-not-merge): proposal/contract PDFs omit placeholder terms/payment-schedule sections when unsupplied, proposal subtotal foots to displayed lines, D2 label prints once, invoice PDFs drop raw UUID with Progress/Final titles. Not merged/deployed/enabled.

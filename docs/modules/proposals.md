@@ -459,3 +459,4 @@ As of 2026-12-27, the following draft PRs were `status:do-not-merge` — not mer
 | --- | --- |
 | #1631 | feat(athena): formula planner routing + consolidated enablement proof dispatch, dark (Lane 6) |
 | #1641 | feat(documents): Copperline print/style/remaining + Brand Studio document settings (dark) |
+Draft note (2026-12-27, Copperline pixel-pass defects, stacked on #1669, status:do-not-merge): proposal/contract PDFs omit placeholder terms/payment-schedule sections when unsupplied, proposal subtotal foots to displayed lines, D2 label prints once, invoice PDFs drop raw UUID with Progress/Final titles. Not merged/deployed/enabled.

@@ -3454,3 +3454,12 @@ original invoice, fixed reasons plus note, credit-on-account only
 presentation only — no credit-note model, migration, route, send path,
 or ledger effect exists; each remains separately gated, and accountant
 confirmation of the tax treatment is still owed before first real use.
+
+Draft stacked on #1669 (`copperline-defects-dec27`, Dec 27 pixel-pass
+defects): proposal/contract PDFs omit terms and payment-schedule
+placeholder sections when no real content is supplied (supplied content
+renders; contract terms verbatim only), proposal subtotal foots to the
+displayed lines, the D2 unverified label prints exactly once with claim
+tags stripped, and invoice PDFs drop the raw UUID with Progress/Final
+title split. Dark/draft only — not merged, deployed, or enabled; Billy's
+Dec 27 no-terms-for-now decision stands.

@@ -15,6 +15,7 @@ import {
   copperlineD2Label,
   drawCopperlineCover,
   drawCopperlinePrintHeader,
+  stripCopperlineClaimMarkers,
   drawFinancialSummary,
   drawInfoCard,
   drawLineItemTable,
@@ -28,8 +29,13 @@ import {
 } from "../documents/pdf-copperline";
 import { GenerateProjectProposalInput, GenerateProposalInput, ProposalAcceptance, ProposalDocument } from "./types";
 
-const DEFAULT_TERMS =
-  "This proposal is valid for 30 days from the date issued. A deposit may be required to secure labor and materials. Any changes to the scope of work described in this proposal will be documented and priced separately before additional work proceeds.";
+// Dec 27, 2026 (Billy): no terms section for now. Proposal PDFs render no
+// Terms & Conditions section and no placeholder sections (exclusions /
+// timeline / warranty / payment schedule / scope) when the underlying
+// content was not supplied — a send-blocked placeholder must not render
+// on a customer document. Supplied real content still renders. The
+// termsAndConditions input is still accepted for API compatibility but
+// is not printed until Billy reopens terms.
 
 const BRAND = {
   ink: "#0f172a",
@@ -77,7 +83,8 @@ export class ProposalGeneratorService {
       includeCover: input.includeCover,
       coverImage,
       coverImageRef: input.coverImageRef,
-      termsAndConditions: input.termsAndConditions === null ? "" : input.termsAndConditions ?? DEFAULT_TERMS,
+      // No placeholder terms (Dec 27): absent/null terms render no section.
+      termsAndConditions: input.termsAndConditions ?? "",
       scopeOfWork: input.scopeOfWork,
       assumptions: input.assumptions,
       exclusions: input.exclusions,
@@ -241,7 +248,9 @@ export async function renderEstimateProposalPdf(
     const snapshotLines = opts.verifiedSnapshot?.lines;
     const scopeLineItems = snapshotLines
       ? snapshotLines.map((li) => ({
-          description: withClaimLabel(li.description, li.label),
+          // D2 once: the frozen claim tag is internal syntax; paper
+          // carries the verbatim D2 label only (Dec 27 pixel pass D3).
+          description: paperLineDescription(li.description, li.label),
           quantity: li.quantity,
           unitOfMeasure: li.unitOfMeasure,
           lineCost: li.lineCost,
@@ -270,7 +279,12 @@ export async function renderEstimateProposalPdf(
       note: snapshotPriceNote(opts.verifiedSnapshot),
     });
     drawFinancialSummary(doc, fonts, [
-      { label: "SUBTOTAL", amount: summaryAmount(estimate.subtotalCost) },
+      // Subtotal foots to the displayed lines: subtotalCost is defined
+      // as the sum of line costs, so a stored subtotal that disagrees
+      // with the printed lines (stale row, edited-after-send snapshot)
+      // must not print a non-footing summary (Dec 27 pixel pass D3:
+      // lines $850.40 under a $900 subtotal).
+      { label: "SUBTOTAL", amount: summaryAmount(displayedLinesSubtotal(scopeLineItems) ?? estimate.subtotalCost) },
       // No estimate-level allowance or discount data exists: "—" rather
       // than an invented $0.00 (F9-G4).
       { label: "ALLOWANCE", amount: "—" },
@@ -282,13 +296,12 @@ export async function renderEstimateProposalPdf(
     writePhotoBlock(doc, fonts, opts.projectImages);
     // Selections and allowances live on proposals, not estimates: the
     // estimate path has no data for the section (F9-G3, project path only).
-    writeTextSection(doc, fonts, "Assumptions", opts.assumptions === null ? "" : opts.assumptions ?? "This proposal assumes currently documented site conditions and available access.");
-    writeTextSection(doc, fonts, "Exclusions", opts.exclusions === null ? "" : opts.exclusions ?? "Exclusions will be finalized before issue.");
-    writeTextSection(doc, fonts, "Estimated Timeline", opts.timeline === null ? "" : opts.timeline ?? "Scheduling to be confirmed after scope approval.");
+    if (opts.assumptions?.trim()) writeTextSection(doc, fonts, "Assumptions", opts.assumptions);
+    if (opts.exclusions?.trim()) writeTextSection(doc, fonts, "Exclusions", opts.exclusions);
+    if (opts.timeline?.trim()) writeTextSection(doc, fonts, "Estimated Timeline", opts.timeline);
     writePaymentScheduleSection(doc, fonts, opts.paymentScheduleJson, opts.paymentTermsNote);
     writeWarrantySection(doc, fonts, estimate.project.warrantyRecords);
     writeTextSection(doc, fonts, "Pricing Notes", "This estimate is presented as a client-facing proposal and may be refined if field conditions or selections change.");
-    writeTextSection(doc, fonts, "Terms & Conditions", opts.termsAndConditions);
     writeAcceptanceBlock(doc, fonts, opts.acceptance);
     drawTrustFooter(doc, fonts, opts.brand);
     stampPageNumbers(doc, fonts);
@@ -353,7 +366,7 @@ export async function renderProjectProposalPdf(
     const allowanceTotal = allowanceRows.reduce((sum, item) => sum + (toNullableNumber(item.amount) ?? 0), 0);
     const hasAllowances = allowanceRows.length > 0;
     drawFinancialSummary(doc, fonts, [
-      { label: "SUBTOTAL", amount: summaryAmount(proposal.estimate?.subtotalCost) },
+      { label: "SUBTOTAL", amount: summaryAmount(displayedLinesSubtotal(proposal.estimate?.lineItems) ?? proposal.estimate?.subtotalCost) },
       { label: "ALLOWANCE", amount: hasAllowances ? formatDocumentWholeDollars(allowanceTotal) : "—" },
       { label: "DISCOUNT", amount: "—" },
       { label: "TAX", amount: summaryAmount(proposal.estimate?.taxAmount) },
@@ -380,7 +393,7 @@ export async function renderProjectProposalPdf(
       frozenSnapshotTextState(opts?.verifiedSnapshot, "scopeOfWork", proposal.scopeOfWork),
       opts?.verifiedSnapshot
         ? opts.verifiedSnapshot.lines.map((li) => ({
-            description: withClaimLabel(li.description, li.label),
+            description: paperLineDescription(li.description, li.label),
             quantity: li.quantity,
             unitOfMeasure: li.unitOfMeasure,
             lineCost: li.lineCost,
@@ -390,12 +403,17 @@ export async function renderProjectProposalPdf(
     );
     writePhotoBlock(doc, fonts, opts?.projectImages);
     writeSelectionsAndAllowances(doc, fonts, proposal.selections ?? [], allowanceRows);
-    writeTextSection(doc, fonts, "Assumptions", frozenTextOrDefault(opts?.verifiedSnapshot, "assumptions", proposal.assumptions, "This draft assumes currently documented site conditions and available access."));
-    writeTextSection(doc, fonts, "Exclusions", frozenTextOrDefault(opts?.verifiedSnapshot, "exclusions", proposal.exclusions, "Exclusions will be finalized before issue."));
-    writeTextSection(doc, fonts, "Estimated Timeline", frozenTextOrDefault(opts?.verifiedSnapshot, "timeline", proposal.timeline, "Scheduling to be confirmed after scope approval."));
+    // Frozen text wins; no placeholder defaults on paper (Dec 27).
+    const frozenAssumptions = frozenSnapshotTextState(opts?.verifiedSnapshot, "assumptions", proposal.assumptions);
+    if (frozenAssumptions?.trim()) writeTextSection(doc, fonts, "Assumptions", frozenAssumptions);
+    const frozenExclusions = frozenSnapshotTextState(opts?.verifiedSnapshot, "exclusions", proposal.exclusions);
+    if (frozenExclusions?.trim()) writeTextSection(doc, fonts, "Exclusions", frozenExclusions);
+    const frozenTimeline = frozenSnapshotTextState(opts?.verifiedSnapshot, "timeline", proposal.timeline);
+    if (frozenTimeline?.trim()) writeTextSection(doc, fonts, "Estimated Timeline", frozenTimeline);
     writePaymentScheduleSection(doc, fonts, opts?.paymentScheduleJson ?? proposal.paymentScheduleJson, opts?.paymentTermsNote);
     writeWarrantySection(doc, fonts, proposal.project.warrantyRecords);
-    writeTextSection(doc, fonts, "Terms & Conditions", frozenTextOrDefault(opts?.verifiedSnapshot, "termsAndConditions", proposal.termsAndConditions, DEFAULT_TERMS));
+    const frozenTerms = frozenSnapshotTextState(opts?.verifiedSnapshot, "termsAndConditions", proposal.termsAndConditions);
+    if (frozenTerms?.trim()) writeTextSection(doc, fonts, "Terms & Conditions", frozenTerms);
     writeAcceptanceBlock(doc, fonts, {
       signerName: proposal.signerName ?? null,
       signerEmail: proposal.signerEmail ?? null,
@@ -406,6 +424,30 @@ export async function renderProjectProposalPdf(
     stampPageNumbers(doc, fonts);
     doc.end();
   });
+}
+
+/** Customer-paper line description: internal claim markers stripped,
+ *  the verbatim D2 label appended exactly once when owed. */
+function paperLineDescription(description: string, claimLabel: string | null | undefined): string {
+  const stripped = stripCopperlineClaimMarkers(description);
+  const owesD2 = stripped.owesD2 || copperlineD2Label(claimLabel) !== null;
+  const base = stripped.text || description.trim();
+  return owesD2 ? `${base} — ${copperlineD2Label("unverified")}` : base;
+}
+
+/** Sum of the displayed line costs in exact cents, or null when there
+ *  are no lines or any line cost is not a finite number. */
+function displayedLinesSubtotal(
+  lines: { lineCost: unknown }[] | null | undefined,
+): number | null {
+  if (!lines || lines.length === 0) return null;
+  let cents = 0;
+  for (const line of lines) {
+    const value = toNullableNumber(line.lineCost);
+    if (value === null || !Number.isFinite(value)) return null;
+    cents += Math.round(value * 100);
+  }
+  return cents / 100;
 }
 
 /** A summary row amount: a real number formats; a missing value is "—",
@@ -553,12 +595,8 @@ function writeScopeSection(
   const narrative = normalizeLineBreaks(scopeOfWork ?? "").trim();
   const lines = lineItems ?? [];
   if (!narrative && lines.length === 0) {
-    // `null` is an explicitly frozen null scope: suppress the section
-    // instead of substituting placeholder text. `undefined` (draft /
-    // legacy snapshot) keeps the placeholder.
-    if (scopeOfWork !== null) {
-      writeTextSection(doc, fonts, "Scope of Work", "Scope of work to be finalized after field verification.");
-    }
+    // No supplied scope: omit the section rather than printing a
+    // placeholder on a customer document (Dec 27).
     return;
   }
   drawSectionHeading(doc, fonts, "Scope of Work", 40);
@@ -571,7 +609,7 @@ function writeScopeSection(
       doc,
       fonts,
       lines.map((li) => ({
-        description: li.description,
+        description: paperLineDescription(li.description, null),
         source: showLineItemDetail
           ? `${formatDocumentNumber(li.quantity)} ${li.unitOfMeasure} — ${formatDocumentCurrency(li.lineCost)}`
           : `${formatDocumentNumber(li.quantity)} ${li.unitOfMeasure}`,
@@ -675,12 +713,12 @@ function writeSelectionsAndAllowances(
 }
 
 /** Warranty and next steps (proposal body `425:45338`): the project's
- *  warranty records when they exist; otherwise the same placeholder voice
- *  the proposal already uses for unfinished sections. */
+ *  warranty records when they exist; omitted entirely when none exist
+ *  (no placeholder section, Dec 27). */
 function writeWarrantySection(doc: any, fonts: CopperlineFonts, records?: WarrantyRecordForPdf[]) {
   const list = records ?? [];
   if (list.length === 0) {
-    writeTextSection(doc, fonts, "Warranty and Next Steps", "Warranty terms to be confirmed before proposal issue.");
+    // No warranty records: no placeholder warranty section (Dec 27).
     return;
   }
   drawSectionHeading(doc, fonts, "Warranty and Next Steps", 40);
@@ -738,9 +776,7 @@ function writePaymentScheduleSection(
   const note = paymentTermsNote?.trim() ? paymentTermsNote.trim() : null;
   const scheduleContent =
     paymentSchedule.length === 0
-      ? note
-        ? ""
-        : "Payment schedule to be finalized before proposal issue."
+      ? ""
       : paymentSchedule
           .map((item) => {
             const entry = item as {
@@ -830,7 +866,7 @@ function writeAcceptanceBlock(doc: any, fonts: CopperlineFonts, acceptance?: Pro
   doc.restore();
   doc.font(fonts.displayBold).fontSize(12).fillColor(BRAND.ink).text("Acceptance", left + 16, y + 14);
   doc.font(fonts.body).fontSize(10).fillColor(BRAND.muted).text(
-    "Signing below indicates acceptance of the scope, assumptions, exclusions, pricing structure, and terms described in this proposal.",
+    "Signing below indicates acceptance of the scope and pricing structure described in this proposal.",
     left + 16,
     y + 34,
     { width: right - left - 32, lineGap: 2 }
