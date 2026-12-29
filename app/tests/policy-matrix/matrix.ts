@@ -40,7 +40,10 @@
  *                 Policies on this plane are deliberately broad; the app
  *                 MUST filter by token hash / auth subject. Declared here
  *                 so the breadth is explicit and reviewed.
- *   resendWebhook Resend webhook plane (app.resend_webhook=true)
+ *   resendWebhook legacy Resend webhook GUC probe (app.resend_webhook=true).
+ *                 #927 P1 dropped the GUC policies, so this plane must gain
+ *                 nothing from setting the flag; journal writes run only
+ *                 through tradeos_private SECURITY DEFINER functions.
  *   background    background job identity: an active org A admin membership
  *                 session with a job session_source, as
  *                 runWithBackgroundDatabaseSession issues it (issuance and
@@ -1066,14 +1069,12 @@ export const POLICY_MATRIX: TableDeclaration[] = [
     policies: [
       { name: "email_delivery_events_customer_portal_scope_policy", cmd: "SELECT", permissive: "RESTRICTIVE", roles: ["public"] },
       { name: "email_delivery_events_select_policy", cmd: "SELECT", permissive: "PERMISSIVE", roles: ["public"] },
-      { name: "email_delivery_events_webhook_insert_policy", cmd: "INSERT", permissive: "PERMISSIVE", roles: ["public"] },
-      { name: "email_delivery_events_webhook_select_policy", cmd: "SELECT", permissive: "PERMISSIVE", roles: ["public"] },
     ],
     coverage: "behavioral",
-    targetNote: "target/insert: org A delivery event",
+    targetNote: "target/insert: org A delivery event; writes only via tradeos_private.process_resend_delivery_event (#927 P1), direct insert denied on every app plane incl. resendWebhook GUC probe",
     cells: {
-      select: row("0AAAAAA0000AAA"),
-      insert: row("EEEEEEEEEEEAEA"),
+      select: row("0AAAAAA00000AA"),
+      insert: row("EEEEEEEEEEEEEA"),
       update: row("0000000000000A"),
       delete: row("0000000000000A"),
     },
@@ -1085,16 +1086,13 @@ export const POLICY_MATRIX: TableDeclaration[] = [
     policies: [
       { name: "email_delivery_messages_customer_portal_scope_policy", cmd: "SELECT", permissive: "RESTRICTIVE", roles: ["public"] },
       { name: "email_delivery_messages_select_policy", cmd: "SELECT", permissive: "PERMISSIVE", roles: ["public"] },
-      { name: "email_delivery_messages_webhook_insert_policy", cmd: "INSERT", permissive: "PERMISSIVE", roles: ["public"] },
-      { name: "email_delivery_messages_webhook_select_policy", cmd: "SELECT", permissive: "PERMISSIVE", roles: ["public"] },
-      { name: "email_delivery_messages_webhook_update_policy", cmd: "UPDATE", permissive: "PERMISSIVE", roles: ["public"] },
     ],
     coverage: "behavioral",
-    targetNote: "target/insert: org A delivery message",
+    targetNote: "target/insert: org A delivery message; writes only via tradeos_private SECURITY DEFINER functions (#927 P1), direct insert/update denied on every app plane incl. resendWebhook GUC probe",
     cells: {
-      select: row("0AAAAAA0000AAA"),
-      insert: row("EEEEEEEEEEEAEA"),
-      update: row("00000000000A0A"),
+      select: row("0AAAAAA00000AA"),
+      insert: row("EEEEEEEEEEEEEA"),
+      update: row("0000000000000A"),
       delete: row("0000000000000A"),
     },
   },

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { PrismaClient } from "@prisma/client";
+import { Prisma, PrismaClient } from "@prisma/client";
 import { createPrismaResendDeliveryJournalStore } from "../db/resendDeliveryJournalStore";
 import { processVerifiedResendDeliveryEvent, recordOutboundDeliveryMessage } from "../modules/email/deliveryJournal";
 
@@ -68,5 +68,84 @@ describe("Resend delivery journal event ordering (real PostgreSQL)", () => {
       processVerifiedResendDeliveryEvent(store, event(id, "email.sent", "2026-11-06T13:01:00+01:00")),
     ]);
     expect((await read(id)).status).toBe("delivered");
+  });
+
+  it("gives a tenant session setting the legacy app.resend_webhook GUC nothing (#927 P1)", async () => {
+    const id = await outbound();
+    const otherOrgId = randomUUID();
+    await admin.organization.create({ data: { id: otherOrgId, name: "Disposable email GUC fixture" } });
+    try {
+      const otherId = randomUUID();
+      await recordOutboundDeliveryMessage(store, { providerMessageId: otherId, kind: "team_invite", orgId: otherOrgId });
+      // Tenant session for orgId that also sets the legacy flag: reads stay
+      // org-scoped and direct writes stay denied.
+      const visible = await client.$transaction(async (transaction) => {
+        await transaction.$queryRaw(Prisma.sql`select set_config('app.org_id', ${orgId}, true)`);
+        await transaction.$queryRaw(Prisma.sql`select set_config('app.role', 'admin', true)`);
+        await transaction.$queryRaw(Prisma.sql`select set_config('app.resend_webhook', 'true', true)`);
+        return transaction.$queryRaw<Array<{ provider_message_id: string }>>(
+          Prisma.sql`select provider_message_id from email_delivery_messages where provider_message_id in (${id}, ${otherId})`,
+        );
+      });
+      expect(visible).toEqual([{ provider_message_id: id }]);
+      await expect(
+        client.$transaction(async (transaction) => {
+          await transaction.$queryRaw(Prisma.sql`select set_config('app.org_id', ${orgId}, true)`);
+          await transaction.$queryRaw(Prisma.sql`select set_config('app.role', 'admin', true)`);
+          await transaction.$queryRaw(Prisma.sql`select set_config('app.resend_webhook', 'true', true)`);
+          return transaction.$executeRaw(Prisma.sql`
+            update email_delivery_messages set status = 'bounced'
+            where provider_message_id = ${otherId}
+          `);
+        }),
+      ).resolves.toBe(0);
+      await expect(
+        client.$transaction(async (transaction) => {
+          await transaction.$queryRaw(Prisma.sql`select set_config('app.resend_webhook', 'true', true)`);
+          return transaction.$executeRaw(Prisma.sql`
+            insert into email_delivery_messages (provider_message_id, org_id, kind, status)
+            values (${randomUUID()}, ${otherOrgId}::uuid, 'team_invite', 'sent')
+          `);
+        }),
+      ).rejects.toThrow();
+      expect((await read(otherId)).status).toBe("sent");
+    } finally {
+      await admin.$executeRaw`delete from email_delivery_messages where org_id = ${otherOrgId}::uuid`;
+      await admin.organization.delete({ where: { id: otherOrgId } });
+    }
+  });
+  it("rejects inconsistent function arguments and records unmatched/unknown events", async () => {
+    const id = await outbound();
+    // Status that does not match the event type is refused in the database.
+    await expect(
+      client.$queryRaw(Prisma.sql`
+        select * from tradeos_private.process_resend_delivery_event(
+          ${randomUUID()}, 'email.delivered', ${id}, ${"b".repeat(64)},
+          '{"eventType":"email.delivered","createdAt":"2026-11-06T12:02:00.000Z"}'::jsonb,
+          'bounced', true
+        )
+      `),
+    ).rejects.toThrow();
+    // Non-allowlisted metadata keys are refused.
+    await expect(
+      client.$queryRaw(Prisma.sql`
+        select * from tradeos_private.process_resend_delivery_event(
+          ${randomUUID()}, 'email.delivered', ${id}, ${"b".repeat(64)},
+          '{"eventType":"email.delivered","createdAt":"2026-11-06T12:02:00.000Z","orgId":"x"}'::jsonb,
+          'delivered', false
+        )
+      `),
+    ).rejects.toThrow();
+    const unmatched = await processVerifiedResendDeliveryEvent(
+      store,
+      event(randomUUID(), "email.delivered", "2026-11-06T12:02:00Z"),
+    );
+    expect(unmatched).toMatchObject({ outcome: "recorded_unmatched", orgId: null });
+    const unknown = await processVerifiedResendDeliveryEvent(
+      store,
+      event(id, "email.opened", "2026-11-06T12:03:00Z"),
+    );
+    expect(unknown).toMatchObject({ outcome: "ignored_unknown_type", orgId });
+    expect((await read(id)).status).toBe("sent");
   });
 });

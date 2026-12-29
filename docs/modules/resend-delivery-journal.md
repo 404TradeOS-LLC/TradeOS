@@ -27,10 +27,23 @@ not applied until a separate approval.
   no UPDATE or DELETE policy. Journal rows have no DELETE policy.
 
 Both tables have forced RLS. Tenant sessions read only their own org's
-rows; rows with a NULL org are visible to no tenant session. All writes go
-through the transaction-local `app.resend_webhook` flag, set only inside
-the server-only Prisma store transaction — the same pattern as the
-`app.login_lookup` flag used for pre-auth lookups.
+rows; rows with a NULL org are visible to no tenant session, and portal
+sessions are denied journal reads outright. No session can write either
+table directly. All writes go through the narrow `tradeos_private`
+SECURITY DEFINER functions `record_email_delivery_outbound` and
+`process_resend_delivery_event` (migration
+`20261224230000_harden_resend_delivery_journal_rls`, issue #927 P1),
+following the email-outbox precedent: `search_path` pinned, arguments
+validated in the database (including event-type/status/suppression
+consistency and allowlisted metadata), EXECUTE revoked from PUBLIC and
+granted to the application role only by the reviewed provisioning
+script. The former transaction-local `app.resend_webhook` flag policies
+and `current_app_resend_webhook()` are dropped — any application-role
+session could set that flag itself, so it proved nothing about the
+caller; setting it now gains a session nothing. Outbox sends keep
+recording their journal row inside `complete_email_outbox`, atomically
+with completion; that function never depended on the flag. This change
+does not register or activate any webhook.
 
 ## Processing contract (`app/modules/email/deliveryJournal.ts`)
 
@@ -115,10 +128,14 @@ is retained. Production registration needs separate approval.
   `app/tests/customer-portal.service.test.ts` — call-site journal
   recording (including that journal failure never changes the user flow).
 - `app/tests/rls.integration.ts` — live-DB proof that tenant sessions
-  cannot write either table, the flagged webhook transaction can, a
+  cannot write either table (including after setting the legacy
+  `app.resend_webhook` GUC), the SECURITY DEFINER functions can, a
   duplicate `svix-id` inserts nothing, and reads are org-scoped with
   NULL-org rows invisible to every tenant. Requires Docker Postgres;
   CI is authoritative.
+- `app/tests/resend-journal-secdef.migration.test.ts` — static pin of
+  the #927 P1 migration shape (functions, revokes, policy/helper drops,
+  manifest registration, store never sets the legacy GUC).
 
 ## Known limitations
 
