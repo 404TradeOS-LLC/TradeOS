@@ -15,6 +15,7 @@ export const CLOSEOUT_ARTIFACT_STATE_LABELS: Record<string, string> = {
   present: "Present",
   missing: "Missing",
   not_applicable: "Not applicable",
+  warning: "Warning",
 };
 
 export function closeoutStatusLabel(status: string): string {

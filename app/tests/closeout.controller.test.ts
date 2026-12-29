@@ -108,7 +108,7 @@ describe("S069 closeout controller authorization", () => {
     serviceInstance.markCloseoutHandedOff.mockResolvedValue({ id: "closeout-1", status: "handed_off" });
 
     await closeoutController.createCloseout(requestFor("owner", { body: { notes: "Done" } }), createRes as never);
-    await closeoutController.markReady(requestFor("dispatcher"), readyRes as never);
+    await closeoutController.markReady(requestFor("dispatcher", { body: { acknowledgeUnpaidBalance: true } }), readyRes as never);
     await closeoutController.markHandedOff(requestFor("admin"), handoffRes as never);
 
     expect(serviceInstance.createCloseoutForProject).toHaveBeenCalledWith({
@@ -117,8 +117,8 @@ describe("S069 closeout controller authorization", () => {
       notes: "Done",
       actorUserId: "user-1",
     });
-    expect(serviceInstance.markCloseoutReady).toHaveBeenCalledWith("project-1", "org-1", "user-1", "dispatcher");
-    expect(serviceInstance.markCloseoutHandedOff).toHaveBeenCalledWith("project-1", "org-1", "user-1", "admin");
+    expect(serviceInstance.markCloseoutReady).toHaveBeenCalledWith("project-1", "org-1", "user-1", "dispatcher", { acknowledgeUnpaidBalance: true });
+    expect(serviceInstance.markCloseoutHandedOff).toHaveBeenCalledWith("project-1", "org-1", "user-1", "admin", { acknowledgeUnpaidBalance: undefined });
     expect(createRes.status).toHaveBeenCalledWith(201);
     expect(readyRes.json).toHaveBeenCalledWith({ closeout: { id: "closeout-1", status: "ready" }, checklist: { ready: true } });
     expect(handoffRes.json).toHaveBeenCalledWith({ id: "closeout-1", status: "handed_off" });

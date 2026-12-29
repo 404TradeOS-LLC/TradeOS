@@ -835,7 +835,8 @@ function CloseoutTab({
   const openPunchItems = punchItems.filter((item) => item.status === "open" || item.status === "in_progress");
   const resolvedPunchItems = punchItems.filter((item) => item.status === "resolved" || item.status === "verified");
   // The backend's readiness verdict, rendered verbatim: completed job,
-  // signed contract, final invoice, accepted proposal, open punch items.
+  // agreement basis (a signed contract is not required), final invoice,
+  // payment-balance warning, open punch items.
   const missingForReady = checklist?.missing ?? [];
   const checklistArtifacts = checklist ? buildCloseoutChecklistArtifacts(checklist) : [];
   const closeoutDocumentHref = `/api/documents/closeout/projects/${project.id}/closeout/document`;
@@ -875,7 +876,10 @@ function CloseoutTab({
                 ) : (
                   checklistArtifacts.map((artifact) => (
                     <div key={artifact.key} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/60 bg-muted/20 p-4">
-                      <span className="text-sm font-medium text-foreground">{artifact.label}</span>
+                      <span className="text-sm font-medium text-foreground">
+                        {artifact.label}
+                        {artifact.detail ? <span className="block text-xs font-normal text-muted-foreground">{artifact.detail}</span> : null}
+                      </span>
                       <StatusBadge status={closeoutArtifactStateLabel(artifact.state)} />
                     </div>
                   ))
@@ -895,12 +899,12 @@ function CloseoutTab({
                   </div>
                 ) : null}
                 <div>
-                  <MarkCloseoutReadyForm projectId={project.id} disabled={!checklist.ready} />
+                  <MarkCloseoutReadyForm projectId={project.id} disabled={!checklist.ready} unpaidBalance={checklist.finalInvoice.unpaidBalance ?? 0} />
                 </div>
               </div>
             ) : null}
             {closeout.status === "ready" ? (
-              <RecordCloseoutHandoffForm projectId={project.id} />
+              <RecordCloseoutHandoffForm projectId={project.id} unpaidBalance={checklist.finalInvoice.unpaidBalance ?? 0} />
             ) : null}
             <div>
               <a href={closeoutDocumentHref} target="_blank" rel="noreferrer" className={buttonVariants({ variant: "outline" })}>

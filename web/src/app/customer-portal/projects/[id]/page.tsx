@@ -301,7 +301,10 @@ export default async function CustomerPortalProjectPage({ params }: { params: Pr
                 <div className="mt-2 grid gap-2">
                   {buildCloseoutChecklistArtifacts(project.closeout.checklist).map((artifact) => (
                     <div key={artifact.key} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/60 bg-muted/20 p-3">
-                      <span className="text-sm font-medium text-foreground">{artifact.label}</span>
+                      <span className="text-sm font-medium text-foreground">
+                        {artifact.label}
+                        {artifact.detail ? <span className="block text-xs font-normal text-muted-foreground">{artifact.detail}</span> : null}
+                      </span>
                       <StatusBadge status={closeoutArtifactStateLabel(artifact.state)} />
                     </div>
                   ))}
