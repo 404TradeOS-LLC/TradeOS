@@ -113,8 +113,13 @@ describe("legacy Athena fields in the organization settings write contract", () 
     }
 
     expect(organizationSettingsSchema.parse(draft)).toEqual(draft);
+    // Lane F partial PATCH: omitting companyName no longer blocks an
+    // unrelated save; a present-but-empty companyName still fails.
     delete draft.companyName;
-    expect(organizationSettingsSchema.safeParse(draft).success).toBe(false);
+    expect(organizationSettingsSchema.safeParse(draft).success).toBe(true);
+    expect(organizationSettingsSchema.safeParse({ companyName: "" }).success).toBe(false);
+    expect(organizationSettingsSchema.safeParse({ timezone: "America/Chicago" }).success).toBe(true);
+    expect(organizationSettingsSchema.safeParse({}).success).toBe(false);
   });
 
   test("accepts legacy callers and still validates supplied Athena values", () => {
@@ -147,7 +152,7 @@ test("authenticated settings discovery identifies the accepted current write con
   try {
     await settingsController.get(req, { json } as unknown as Parameters<typeof settingsController.get>[1]);
     expect(getSettings).toHaveBeenCalledWith("org-1", auth);
-    expect(json).toHaveBeenCalledWith({ ...settings, writeContractVersion: 2 });
+    expect(json).toHaveBeenCalledWith({ ...settings, writeContractVersion: 3 });
   } finally {
     getSettings.mockRestore();
   }

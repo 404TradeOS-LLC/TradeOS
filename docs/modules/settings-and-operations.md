@@ -19,6 +19,25 @@ related_code:
 
 # Settings and Operations
 
+## Lane F simplification — seven sections, one brand editor (2026-12-27, draft)
+
+Settings is seven sections (Company, Brand & Documents, Pricing, Team &
+Access, Athena, Account & Security, Personal). Brand/document identity is
+edited only in Brand Studio; Settings links there. Write-only controls
+(communication toggles, template pickers, security/API policy fields,
+CRM/estimating workflow fields, overhead/profit/waste/material/supplier
+defaults, developer metadata rows) are removed from the UI only — stored
+values are retained. `PATCH /settings` is a true partial update: the web
+client sends changed keys only on the v3 write contract (v2 already
+shipped as complete-draft-minus-legacy-Athena and keeps that shape for
+independent rollback) and the server writes
+only present keys (organization columns and BrandProfile fields included),
+so an unrelated save cannot materialize defaults or clobber Brand Studio.
+Non-admins see read-only Settings and Brand Studio instead of
+edit-then-403. Payment-schedule defaults live inside Pricing; the Today
+hero picker lives inside Personal. The Knowledge Engine section is gone;
+live counts remain draft PR #1620's panel to re-home under Athena.
+
 ## Athena organization settings dependency audit (ASC-001)
 
 Verified against TradeOS main `8ace030a21fa6406a2c0e097c88e7b2ece8820e9`.
@@ -50,7 +69,7 @@ The table describes source behavior. It does not certify deployment status.
 
 ## Athena Settings diagnostics and model usage
 
-The Knowledge Engine Settings section reports diagnostics, embedding selection and cache tuning as unavailable. The existing `embeddingsModel` and `cachePolicy` values and settings API contract remain compatible. Owners and admins reach Athena diagnostics at `/athena/ops` and estimated model usage and cost at `/athena/models`. Those pages retain their existing deployment and role checks.
+There is no Knowledge Engine Settings section (Lane F); the existing `embeddingsModel` and `cachePolicy` stored values and settings API contract remain compatible. Owners and admins reach Athena diagnostics at `/athena/ops` and estimated model usage and cost at `/athena/models`. Those pages retain their existing deployment and role checks.
 
 ## Athena organization draft policy
 
@@ -85,8 +104,9 @@ nine legacy Athena keys and current clients that omit them. Supplied keys
 retain their existing validation. An omitted key keeps its saved value through
 the existing JSON merge. A missing legacy key on a new organization remains
 absent in storage. Settings omits the nine dormant values from its save payload when GET advertises
-`writeContractVersion: 2`. The draft still displays the active settings and
-retains the full payload fallback for older servers.
+`writeContractVersion: 2` (complete draft minus legacy keys) or `3`
+(changed keys only, Lane F). The draft still displays the active settings
+and retains the full payload fallback for older servers.
 
 ## ABC selected-account failed-line explanation (2026-10-13)
 
