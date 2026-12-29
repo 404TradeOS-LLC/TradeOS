@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { AthenaWorkspace } from "@/components/athena/athena-workspace";
+import { AthenaWebResearchPanel } from "@/components/athena/athena-web-research-panel";
 import { getAthenaEstimateHandoffAuth } from "@/lib/athena-estimate-handoff-auth";
 import { getCachedAthenaCapabilities } from "@/lib/cached-org-reads";
 import { getSessionToken } from "@/lib/session";
@@ -55,13 +56,20 @@ export default async function AthenaPage({ searchParams }: { searchParams: Promi
     ? await getCachedAthenaCapabilities(token).catch(() => null)
     : null;
   return (
-    <AthenaWorkspace
-      key={handoff.identity ?? "no-estimate-handoff"}
-      selectedScope={buildSelectedScope(query)}
-      estimateHandoffIdentity={handoff.identity}
-      canCreateEstimate={handoff.canCreateEstimate}
-      talkthroughEnabled={capabilities?.transport?.talkthroughEstimateEnabled === true}
-      manualDiscountEnabled={capabilities?.transport?.manualDiscountEnabled === true}
-    />
+    <div data-tour="tour-athena-scope">
+      <AthenaWorkspace
+        key={handoff.identity ?? "no-estimate-handoff"}
+        selectedScope={buildSelectedScope(query)}
+        estimateHandoffIdentity={handoff.identity}
+        canCreateEstimate={handoff.canCreateEstimate}
+        talkthroughEnabled={capabilities?.transport?.talkthroughEstimateEnabled === true}
+        manualDiscountEnabled={capabilities?.transport?.manualDiscountEnabled === true}
+      />
+      {/* Q3 web research (Slice S-C): renders nothing while the
+          ATHENA_WEB_RESEARCH_ENABLED capability is off. */}
+      <div className="mx-auto w-full max-w-5xl px-4 pb-8">
+        <AthenaWebResearchPanel />
+      </div>
+    </div>
   );
 }

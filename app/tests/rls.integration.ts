@@ -5813,6 +5813,145 @@ describe("live organization row-level security", () => {
     });
   });
 
+  describe("project messages RLS (in-app messaging, dark)", () => {
+    it("enforces staff org scope, portal own-customer scope, and append-only rows", async () => {
+      // project_messages (20261226020000): org-scoped staff reads;
+      // crm.write roles insert as themselves; portal_customer reads and
+      // inserts only on their own customer's Projects, authored as that
+      // customer; updates may change only the read stamps (trigger);
+      // no DELETE policy.
+      const staffMessage = randomUUID();
+      const customerMessage = randomUUID();
+      const foreignMessage = randomUUID();
+      await adminClient.projectMessage.createMany({
+        data: [
+          {
+            id: staffMessage, orgId: orgA, projectId: projectA, customerId: customerA,
+            authorKind: "staff", authorUserId: adminUser, authorName: "Admin", body: "See you Friday",
+          },
+          {
+            id: customerMessage, orgId: orgA, projectId: projectA, customerId: customerA,
+            authorKind: "customer", authorUserId: null, authorName: "Org A Customer", body: "Friday works",
+          },
+          {
+            id: foreignMessage, orgId: orgB, projectId: projectB, customerId: customerB,
+            authorKind: "staff", authorUserId: otherUser, authorName: "Other", body: "Foreign thread",
+          },
+        ],
+      });
+      try {
+        // Same-org staff (incl. technician crm.read) see the thread;
+        // cross-org staff see only their own.
+        const staffView = await inSession(technicianUser, orgA, "technician", async () =>
+          currentTransaction().projectMessage.findMany({ where: { projectId: projectA } }),
+        );
+        expect(staffView.map((row) => row.id).sort()).toEqual([customerMessage, staffMessage].sort());
+        const foreignView = await inSession(otherUser, orgB, "owner", async () =>
+          currentTransaction().projectMessage.findMany(),
+        );
+        expect(foreignView.map((row) => row.id)).toEqual([foreignMessage]);
+
+        // Portal customer sees only their own Project's thread.
+        const portalView = await runWithPortalDatabaseSession(
+          appClient,
+          { sessionId: randomUUID(), accessTokenId: randomUUID(), orgId: orgA, customerId: customerA },
+          async () => currentTransaction().projectMessage.findMany(),
+        );
+        expect(portalView.map((row) => row.id).sort()).toEqual([customerMessage, staffMessage].sort());
+        // A different customer in the same org sees nothing.
+        const stranger = randomUUID();
+        await adminClient.customer.create({ data: { id: stranger, orgId: orgA, name: "Stranger" } });
+        try {
+          const strangerView = await runWithPortalDatabaseSession(
+            appClient,
+            { sessionId: randomUUID(), accessTokenId: randomUUID(), orgId: orgA, customerId: stranger },
+            async () => currentTransaction().projectMessage.findMany(),
+          );
+          expect(strangerView).toEqual([]);
+          // ...and cannot post into someone else's thread.
+          await expect(
+            runWithPortalDatabaseSession(
+              appClient,
+              { sessionId: randomUUID(), accessTokenId: randomUUID(), orgId: orgA, customerId: stranger },
+              async () =>
+                currentTransaction().projectMessage.create({
+                  data: {
+                    orgId: orgA, projectId: projectA, customerId: stranger,
+                    authorKind: "customer", authorName: "Stranger", body: "not my project",
+                  },
+                }),
+            ),
+          ).rejects.toThrow();
+        } finally {
+          await adminClient.customer.deleteMany({ where: { id: stranger } });
+        }
+
+        // Portal author shape is enforced: no impersonating staff.
+        await expect(
+          runWithPortalDatabaseSession(
+            appClient,
+            { sessionId: randomUUID(), accessTokenId: randomUUID(), orgId: orgA, customerId: customerA },
+            async () =>
+              currentTransaction().projectMessage.create({
+                data: {
+                  orgId: orgA, projectId: projectA, customerId: customerA,
+                  authorKind: "staff", authorUserId: adminUser, authorName: "Admin", body: "spoof",
+                },
+              }),
+          ),
+        ).rejects.toThrow();
+        // Staff cannot author as another user or as the customer.
+        await expect(
+          inSession(adminUser, orgA, "admin", async () =>
+            currentTransaction().projectMessage.create({
+              data: {
+                orgId: orgA, projectId: projectA, customerId: customerA,
+                authorKind: "staff", authorUserId: technicianUser, authorName: "Tech", body: "spoof",
+              },
+            }),
+          ),
+        ).rejects.toThrow();
+        // Technician/viewer cannot send.
+        await expect(
+          inSession(technicianUser, orgA, "technician", async () =>
+            currentTransaction().projectMessage.create({
+              data: {
+                orgId: orgA, projectId: projectA, customerId: customerA,
+                authorKind: "staff", authorUserId: technicianUser, authorName: "Tech", body: "hi",
+              },
+            }),
+          ),
+        ).rejects.toThrow();
+
+        // Read stamps update; body rewrites and deletes do not.
+        const stamped = await inSession(adminUser, orgA, "admin", async () =>
+          currentTransaction().projectMessage.update({
+            where: { id: customerMessage },
+            data: { staffReadAt: new Date() },
+          }),
+        );
+        expect(stamped.staffReadAt).not.toBeNull();
+        await expect(
+          inSession(adminUser, orgA, "admin", async () =>
+            currentTransaction().projectMessage.update({
+              where: { id: customerMessage },
+              data: { body: "rewritten" },
+            }),
+          ),
+        ).rejects.toThrow();
+        await expect(
+          inSession(adminUser, orgA, "admin", async () =>
+            currentTransaction().projectMessage.delete({ where: { id: customerMessage } }),
+          ),
+        ).rejects.toThrow();
+      } finally {
+        await adminClient.projectMessage.deleteMany({
+          where: { id: { in: [staffMessage, customerMessage, foreignMessage] } },
+        });
+      }
+    });
+  });
+
 });
 
 function inSession<T>(userId: string, orgId: string, role: SupportedRole, operation: () => Promise<T>): Promise<T> {

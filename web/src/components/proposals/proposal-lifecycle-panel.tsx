@@ -206,6 +206,30 @@ export function ProposalLifecyclePanel({ projectId, proposal, customer }: Propos
           </div>
         )}
 
+        {proposal.status === "changes_requested" && (
+          <div className="space-y-3">
+            <div className="space-y-2 rounded-lg border border-border/70 bg-muted/20 p-4 text-sm">
+              <p className="font-medium">Customer requested changes{proposal.changesRequestedAt ? ` on ${formatDateTime(proposal.changesRequestedAt)}` : ""}</p>
+              {proposal.changeRequestNote ? <p className="whitespace-pre-wrap text-muted-foreground">{proposal.changeRequestNote}</p> : null}
+              <p className="text-xs text-muted-foreground">Revise the proposal, then resend it for a fresh accept / decline / request-changes response. Nothing was accepted and no payment is due.</p>
+            </div>
+            <form action={resendFormAction} className="space-y-3">
+              <HiddenFields projectId={projectId} proposalId={proposal.id} />
+              <Button type="submit" variant="outline" className="w-full" disabled={isPending || !recipient}>
+                {resendPending ? "Resending…" : "Resend revised proposal"}
+              </Button>
+              {resendState?.error && <p className="text-sm text-destructive">{resendState.error}</p>}
+            </form>
+            <form action={duplicateFormAction} className="space-y-3">
+              <HiddenFields projectId={projectId} proposalId={proposal.id} />
+              <Button type="submit" variant="outline" className="w-full" disabled={isPending}>
+                {duplicatePending ? "Duplicating…" : "Duplicate proposal into new draft"}
+              </Button>
+              {duplicateState?.error && <p className="text-sm text-destructive">{duplicateState.error}</p>}
+            </form>
+          </div>
+        )}
+
         {proposal.status === "declined" && (
           <form action={duplicateFormAction} className="space-y-3">
             <HiddenFields projectId={projectId} proposalId={proposal.id} />
@@ -240,6 +264,8 @@ function getStatusDescription(status: string) {
       return "The customer has reviewed the proposal. This is a good moment to follow up and close open questions.";
     case "accepted":
       return "The customer approved the proposal. Next, generate the contract so production handoff stays attached to the same project.";
+    case "changes_requested":
+      return "The customer asked for a revision. Update scope or pricing, then resend for a fresh response.";
     case "declined":
       return "The current draft did not move forward. Use the project context to revise and resend a stronger version.";
     case "expired":

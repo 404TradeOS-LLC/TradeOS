@@ -493,6 +493,18 @@ function measureMinimalContextBlock(context: AthenaAIContext): { text: string; s
     }
   }
   if (scope.page) lines.push(`Scope page: ${scope.page}`);
+  const history = context.conversation?.history ?? [];
+  if (history.length > 0) {
+    // Prior durable-conversation turns, labelled as conversation (not
+    // verified TradeOS records): the model may use them for continuity
+    // but must not treat figures in them as confirmed business data.
+    lines.push(
+      `Prior conversation (${history.length} turn(s)${context.conversation?.historyTruncated ? ", earlier turns omitted" : ""}; continuity only, not verified records):`,
+    );
+    for (const turn of history) {
+      lines.push(`${turn.role === "user" ? "User" : "Athena"}: ${turn.text}`);
+    }
+  }
   const interaction = context.request.interaction;
   if (interaction) {
     lines.push(`Channel: ${interaction.channel}`);

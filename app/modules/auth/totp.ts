@@ -160,14 +160,31 @@ function parseTotpKey(raw: string | undefined, idOverride: string | undefined): 
   return { id, key };
 }
 
+/**
+ * Sealing key: _NEXT when placed, else the current key. Rotation is
+ * overlap-first because a Vercel "sensitive" current value can never be
+ * read back or copied into _PREVIOUS by CI: place a fresh key as
+ * TOTP_SECRET_ENCRYPTION_KEY_NEXT (secret-rotation allowlist), redeploy,
+ * and new seals + opportunistic re-seals on successful verify move rows
+ * onto it while _CURRENT/_PREVIOUS keep unsealing older rows. Retire
+ * _CURRENT only after a key-id census shows zero rows on it.
+ */
 function currentTotpKey(env: NodeJS.ProcessEnv = process.env): TotpKey {
-  const parsed = parseTotpKey(env.TOTP_SECRET_ENCRYPTION_KEY, env.TOTP_SECRET_ENCRYPTION_KEY_ID);
+  const parsed =
+    parseTotpKey(env.TOTP_SECRET_ENCRYPTION_KEY_NEXT, env.TOTP_SECRET_ENCRYPTION_KEY_NEXT_ID) ??
+    parseTotpKey(env.TOTP_SECRET_ENCRYPTION_KEY, env.TOTP_SECRET_ENCRYPTION_KEY_ID);
   if (!parsed) throw new TotpKeyError("totp_key_missing");
   return parsed;
 }
 
+/** Key id new seals will carry (id only, never key material). */
+export function totpSealingKeyId(env: NodeJS.ProcessEnv = process.env): string {
+  return currentTotpKey(env).id;
+}
+
 function totpKeyById(keyId: string | null, env: NodeJS.ProcessEnv = process.env): TotpKey {
   const candidates = [
+    parseTotpKey(env.TOTP_SECRET_ENCRYPTION_KEY_NEXT, env.TOTP_SECRET_ENCRYPTION_KEY_NEXT_ID),
     parseTotpKey(env.TOTP_SECRET_ENCRYPTION_KEY, env.TOTP_SECRET_ENCRYPTION_KEY_ID),
     parseTotpKey(env.TOTP_SECRET_ENCRYPTION_KEY_PREVIOUS, env.TOTP_SECRET_ENCRYPTION_KEY_PREVIOUS_ID),
   ].filter((candidate): candidate is TotpKey => candidate !== null);

@@ -1,11 +1,12 @@
 // Athena web-research tool (Slice S-B, approved design Dec 23, 2026).
 //
-// Deliberately NOT registered in createProductionAthenaToolRegistry and not
-// routed: S-B ships the tool dark, S-C wires the corpus-miss trigger and
-// result card, S-D gates launch on eval floor 1.0 + staging evidence.
-// Even if registered early, the service refuses unless the global kill
-// switch (default OFF), the per-org opt-in (default OFF), a corpus miss,
-// and the D4 budget all pass — registration alone can never spend.
+// Registered dark in createProductionAthenaToolRegistry (Slice S-C): its
+// required feature flag reaches discovery/execution only while
+// ATHENA_WEB_RESEARCH_ENABLED is on, and the service additionally refuses
+// unless the per-org opt-in (default OFF), a corpus miss, PII-safe query
+// admission, and the atomic D4 budget reservation all pass — registration
+// alone can never spend. S-D gates launch on eval floor 1.0 + staging
+// evidence.
 //
 // Read-only by construction: the result is a pending-confirmation finding
 // with the D2 label verbatim. There is no action, price, or tool-parameter
@@ -54,6 +55,8 @@ const REFUSAL_SUMMARIES: Record<string, string> = {
   "sub-budget-exhausted": "Web research budget for today is used up.",
   "daily-cap-exhausted": "Athena's daily budget for today is used up.",
   "daily-cap-disabled": "Web research is not enabled.",
+  "query-empty-after-redaction":
+    "Not researched: the question did not contain enough technical subject to build a PII-safe query. Name the product, material, or code topic and try again.",
 };
 
 export function createWebResearchTool(

@@ -145,6 +145,53 @@ describe("verifyCodeInTransaction serialization (replay / lost increments)", () 
   });
 });
 
+describe("key-unavailable verification (custody prep, Dec 25)", () => {
+  it("returns unavailable, audits it, and never counts toward lockout", async () => {
+    // Credential sealed under a key id the server no longer holds
+    // (missing/rotated TOTP_SECRET_ENCRYPTION_KEY): fail closed, but a
+    // server fault must not burn the user's failure budget.
+    const broken = credentialRow({ secretKeyId: "missing-key-id", failedAttempts: 9 });
+    mockTx.userTotpCredential.findUnique.mockResolvedValue(broken);
+
+    const result = await verifyCodeInTransaction(
+      mockTx as never,
+      { id: USER_ID, email: "owner@example.com" },
+      broken,
+      totpCodeAt(SECRET, Date.now()),
+      { orgId: ORG_ID },
+    );
+
+    expect(result).toEqual({ ok: false, reason: "unavailable" });
+    expect(mockTx.userTotpCredential.update).not.toHaveBeenCalled();
+    expect(mockTx.authSecurityEvent.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          eventType: "totp_challenge_failed",
+          outcome: "denied",
+          metadata: { reason: "key_unavailable" },
+        }),
+      }),
+    );
+  });
+
+  it("still accepts a recovery code when the encryption key is unavailable", async () => {
+    const broken = credentialRow({ secretKeyId: "missing-key-id" });
+    mockTx.userTotpCredential.findUnique.mockResolvedValue(broken);
+    mockTx.userTotpRecoveryCode.updateMany.mockResolvedValue({ count: 1 });
+    mockTx.userTotpRecoveryCode.count.mockResolvedValue(9);
+
+    const result = await verifyCodeInTransaction(
+      mockTx as never,
+      { id: USER_ID, email: "owner@example.com" },
+      broken,
+      "ABCD-EFGH-JKLM-NPQR",
+      { orgId: ORG_ID },
+    );
+
+    expect(result).toMatchObject({ ok: true, via: "recovery_code", recoveryCodesRemaining: 9 });
+  });
+});
+
 describe("setOrgPolicy owner-role binding", () => {
   it("binds app.role from the verified owner membership before updating the organization", async () => {
     const passwordHash = await hashPassword("correct horse battery staple");

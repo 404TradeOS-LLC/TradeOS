@@ -20,23 +20,50 @@ test("Project detail only uses the canonical Lead overview for supported pre-est
   assert.match(page, /<LeadOverview/);
 });
 
-test("Lead overview stays Project-backed and does not invent a separate qualification model", async () => {
+test("Lead overview stays Project-backed with qualification stamped on the Project", async () => {
   const source = await readSource("./lead-overview.tsx");
 
   assert.match(source, /Project-backed lead/);
-  assert.match(source, /qualification is not a separate Lead-stage field/);
+  assert.match(source, /qualifiedAt/);
+  assert.match(source, /Qualify Lead/);
+  assert.match(source, /qualifyLeadAction/);
+  assert.match(source, /updateLeadOpportunityAction/);
   assert.match(source, /Lead progress/);
   assert.match(source, /label="Inquiry"/);
+  assert.match(source, /label="Qualified"/);
   assert.match(source, /label="Site Visit"/);
   assert.match(source, /label="Estimate"/);
   assert.match(source, /label="Won"/);
   assert.doesNotMatch(source, /leadId|opportunityId|crmStage/);
 });
 
+test("Lead overview opportunity card, Athena rail, and handoff checklist are deterministic", async () => {
+  const source = await readSource("./lead-overview.tsx");
+
+  // Editable/displayed opportunity facts.
+  assert.match(source, /name="budgetAmount"/);
+  assert.match(source, /name="timeline"/);
+  assert.match(source, /name="source"/);
+  assert.match(source, /Save opportunity/);
+  // Message / Respond actions from saved contact facts.
+  assert.match(source, /sms:/);
+  assert.match(source, />\s*Message/);
+  assert.match(source, />\s*Respond/);
+  // Athena rail: deterministic suggestions + recorded facts, no fake AI.
+  assert.match(source, /Athena/);
+  assert.match(source, /Deterministic checks from saved lead facts — no model call, nothing invented/);
+  assert.match(source, /Recorded facts/);
+  assert.match(source, /buildLeadQualificationModel/);
+  // Estimate handoff checklist + carry-over copy.
+  assert.match(source, /Estimate handoff checklist/);
+  assert.match(source, /carry into estimate creation/);
+  assert.doesNotMatch(source, /VISIT ACTIVE|active visit session/i);
+});
+
 test("Ready-to-estimate state uses the real Site Visit evidence and existing Estimate action", async () => {
   const source = await readSource("./lead-overview.tsx");
 
-  assert.match(source, /const readyToEstimate = Boolean\(latestVisit && estimates\.length === 0\)/);
+  assert.match(source, /const readyToEstimate = model\.readyToEstimate/);
   assert.match(source, /Ready to Estimate/);
   assert.match(source, /createEstimateAction/);
   assert.match(source, /Create Estimate/);
@@ -89,7 +116,9 @@ test("Site Visit intake hands off to Estimate instead of skipping to Proposal", 
   assert.match(source, /const latestProjectVisit = latestCapturedSiteVisit\(project\.siteVisits\)/);
   assert.match(source, /\{latestEstimate \? \(/);
   assert.match(source, /: !latestProjectVisit \? \(/);
-  assert.match(source, /they are not silently converted into priced line items/);
+  assert.match(source, /are not silently converted into priced line items/);
+  assert.match(source, /Estimate handoff checklist/);
+  assert.match(source, /buildLeadQualificationModel/);
   assert.doesNotMatch(source, /Continue to proposal draft|\/proposals\/new/);
 });
 

@@ -38,7 +38,7 @@ export function PaymentTermsDefaultsForm({ defaults, unavailable = false, readOn
     : null;
 
   return (
-    <Card id="payment-terms-defaults" className="mx-auto mb-4 w-full max-w-7xl scroll-mt-6 border-border/70">
+    <Card id="payment-terms-defaults" data-tour="tour-deposit-schedule" className="mx-auto mb-4 w-full max-w-7xl scroll-mt-6 border-border/70">
       <CardHeader>
         <CardTitle>Payment schedule defaults</CardTitle>
         <CardDescription>

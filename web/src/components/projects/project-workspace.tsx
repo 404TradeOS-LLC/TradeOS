@@ -5,6 +5,7 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { createEstimateAction, deleteProjectTaskAction, duplicateEstimateAction, rejectChangeOrderAction, updateProjectNotesAction, updateProjectStatusAction, updateProjectTaskStatusAction, approveChangeOrderAction } from "@/app/actions/projects";
 import { ChangeOrderLineItemForm, ChangeOrderCreateForm } from "@/components/projects/change-order-forms";
+import { AthenaActualsCloseoutPrompt } from "@/components/projects/athena-actuals-closeout-prompt";
 import { CloseoutStartForm, DeleteWarrantyForm, MarkCloseoutReadyForm, PunchItemCreateForm, PunchItemTransitionForm, RecordCloseoutHandoffForm, WarrantyCreateForm } from "@/components/projects/closeout-forms";
 import type { ProjectCloseoutData, ProjectJobExpensesData } from "@/components/projects/workspace-types";
 import { JobExpenseSection } from "@/components/field/job-expense-section";
@@ -959,6 +960,7 @@ function CloseoutTab({
       {!canWrite ? (
         <p className="text-sm text-muted-foreground">Your role can view closeout, punch items, and warranties but cannot change them.</p>
       ) : null}
+      <AthenaActualsCloseoutPrompt jobs={jobs} />
       {closeout ? (
         checklist ? (
         <Card className="border-border/70">

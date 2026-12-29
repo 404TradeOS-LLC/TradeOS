@@ -110,7 +110,16 @@ export const estimateEngineController = {
       eventType: "estimate.created",
       title: `Estimate v${estimate.version} created`,
       actorUserId: auth.userId,
-      metadata: { projectId: estimate.projectId },
+      // Lead handoff summary (no visit notes): proves which recorded lead
+      // facts carried into this draft's creation.
+      metadata: {
+        projectId: estimate.projectId,
+        leadQualified: Boolean(estimate.leadContext?.qualifiedAt),
+        leadBudgetAmount: estimate.leadContext?.budgetAmount ?? null,
+        leadTimeline: estimate.leadContext?.timeline ?? null,
+        leadSource: estimate.leadContext?.source ?? null,
+        siteVisitId: estimate.leadContext?.latestSiteVisit?.id ?? null,
+      },
     });
     res.status(201).json(estimate);
   },

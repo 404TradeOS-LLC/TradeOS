@@ -44,9 +44,11 @@ export async function createProjectAction(_prev: FormActionState, formData: Form
   const jobType = String(formData.get("jobType") ?? "").trim();
   const siteAddress = String(formData.get("siteAddress") ?? "").trim();
   const simpleScope = String(formData.get("simpleScope") ?? "").trim();
+  const leadFacts = parseLeadOpportunityFacts(formData);
   const createIntent = resolveNewProjectCreateIntent(String(formData.get("intent") ?? ""));
 
   if (!name) return { error: "Project name is required." };
+  if (!leadFacts.ok) return { error: leadFacts.error };
 
   let projectId = "";
 
@@ -60,6 +62,7 @@ export async function createProjectAction(_prev: FormActionState, formData: Form
         jobType: jobType || undefined,
         siteAddress: siteAddress || undefined,
         simpleScope: simpleScope || undefined,
+        ...leadFacts.facts,
       }),
     });
     projectId = project.id;
@@ -114,8 +117,12 @@ export async function updateProjectAction(_prev: FormActionState, formData: Form
   // unlinked by an unrelated edit. An explicit "No customer linked" pick
   // submits "" and unlinks.
   const customerId = formData.has("customerId") ? String(formData.get("customerId") ?? "").trim() : undefined;
+  // Lead opportunity facts ride along only when the form carries them
+  // (Edit project); an empty field clears the recorded value.
+  const leadFacts = parseLeadOpportunityFacts(formData, { clearEmpty: true });
 
   if (!name) return { error: "Project name is required." };
+  if (!leadFacts.ok) return { error: leadFacts.error };
 
   try {
     await apiFetch(`/api/v1/projects/${id}`, {
@@ -126,6 +133,7 @@ export async function updateProjectAction(_prev: FormActionState, formData: Form
         jobType: jobType || undefined,
         siteAddress: siteAddress || undefined,
         simpleScope: simpleScope || undefined,
+        ...leadFacts.facts,
         ...(customerId !== undefined ? { customerId: customerId || null } : {}),
       }),
     });
@@ -178,6 +186,90 @@ export async function updateProjectStatusAction(formData: FormData): Promise<voi
 
   revalidatePath(`/projects/${id}`);
   redirect(statusError ? `/projects/${id}?statusError=${statusError}` : `/projects/${id}`);
+}
+
+type LeadOpportunityFacts = {
+  budgetAmount?: number | null;
+  timeline?: string | null;
+  source?: string | null;
+};
+
+/**
+ * Parses budget/timeline/source form fields. Fields absent from the form
+ * are omitted (leave recorded values untouched); with `clearEmpty`, a
+ * present-but-empty field clears the value (null). Budget accepts plain
+ * numbers with optional $ and commas ("$12,500").
+ */
+function parseLeadOpportunityFacts(
+  formData: FormData,
+  options: { clearEmpty?: boolean } = {}
+): { ok: true; facts: LeadOpportunityFacts } | { ok: false; error: string } {
+  const facts: LeadOpportunityFacts = {};
+  if (formData.has("budgetAmount")) {
+    const raw = String(formData.get("budgetAmount") ?? "").trim().replace(/^\$/, "").replace(/,/g, "");
+    if (!raw) {
+      if (options.clearEmpty) facts.budgetAmount = null;
+    } else {
+      const budgetAmount = Number(raw);
+      if (!Number.isFinite(budgetAmount) || budgetAmount < 0) {
+        return { ok: false, error: "Budget must be a non-negative amount." };
+      }
+      facts.budgetAmount = budgetAmount;
+    }
+  }
+  for (const field of ["timeline", "source"] as const) {
+    if (!formData.has(field)) continue;
+    const value = String(formData.get(field) ?? "").trim();
+    if (value) facts[field] = value;
+    else if (options.clearEmpty) facts[field] = null;
+  }
+  return { ok: true, facts };
+}
+
+/** Opportunity-card save on the Lead overview (budget/timeline/source). */
+export async function updateLeadOpportunityAction(formData: FormData): Promise<void> {
+  const token = await getSessionToken();
+  const id = String(formData.get("projectId") ?? "");
+  const leadFacts = parseLeadOpportunityFacts(formData, { clearEmpty: true });
+  if (!leadFacts.ok) {
+    redirect(`/projects/${id}?leadError=budget`);
+  }
+  let failed = false;
+  try {
+    await apiFetch(`/api/v1/projects/${id}`, {
+      method: "PATCH",
+      token: token ?? undefined,
+      body: JSON.stringify(leadFacts.facts),
+    });
+  } catch (err) {
+    logActionError(err, { action: "updateLeadOpportunityAction", projectId: id });
+    failed = true;
+  }
+  revalidatePath(`/projects/${id}`);
+  redirect(failed ? `/projects/${id}?leadError=failed` : `/projects/${id}?lead=opportunity-saved`);
+}
+
+/** Qualify Lead: stamps qualifiedAt server-side, refreshing opportunity facts. */
+export async function qualifyLeadAction(formData: FormData): Promise<void> {
+  const token = await getSessionToken();
+  const id = String(formData.get("projectId") ?? "");
+  const leadFacts = parseLeadOpportunityFacts(formData, { clearEmpty: true });
+  if (!leadFacts.ok) {
+    redirect(`/projects/${id}?leadError=budget`);
+  }
+  let failed = false;
+  try {
+    await apiFetch(`/api/v1/projects/${id}/qualify`, {
+      method: "POST",
+      token: token ?? undefined,
+      body: JSON.stringify(leadFacts.facts),
+    });
+  } catch (err) {
+    logActionError(err, { action: "qualifyLeadAction", projectId: id });
+    failed = true;
+  }
+  revalidatePath(`/projects/${id}`);
+  redirect(failed ? `/projects/${id}?leadError=failed` : `/projects/${id}?lead=qualified`);
 }
 
 export async function createEstimateAction(formData: FormData): Promise<void> {
@@ -844,4 +936,30 @@ export async function assignProjectTaskAction(_previous: { error?: string; saved
   } catch (error) { return { error: actionErrorMessage(error, { action: "assignProjectTaskAction", projectId, taskId }, { fallbackMessage: "Assignment failed. Refresh before trying again." }) }; }
   for (const path of [`/projects/${projectId}`, "/dashboard", "/dashboard/work", "/dashboard/needs-you", "/field"]) revalidatePath(path);
   return { saved: true };
+}
+
+/**
+ * In-app project message send (staff side, dark behind
+ * PROJECT_MESSAGING_ENABLED — the API 404s while off). Redirects back
+ * to the Project with a fixed notice code; the raw API message is
+ * never echoed.
+ */
+export async function sendProjectMessageAction(formData: FormData): Promise<void> {
+  const token = await getSessionToken();
+  const id = String(formData.get("projectId") ?? "");
+  const body = String(formData.get("body") ?? "").trim();
+  if (!id || !body) redirect(`/projects/${id}?messageError=empty`);
+  let failed = false;
+  try {
+    await apiFetch(`/api/v1/projects/${id}/messages`, {
+      method: "POST",
+      token: token ?? undefined,
+      body: JSON.stringify({ body }),
+    });
+  } catch (err) {
+    logActionError(err, { action: "sendProjectMessageAction", projectId: id });
+    failed = true;
+  }
+  revalidatePath(`/projects/${id}`);
+  redirect(failed ? `/projects/${id}?messageError=failed` : `/projects/${id}?message=sent`);
 }

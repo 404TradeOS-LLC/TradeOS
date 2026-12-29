@@ -1540,6 +1540,21 @@ export const POLICY_MATRIX: TableDeclaration[] = [
     pendingReason: "S081 append-only pricing-policy audit: owner/admin SELECT, session-bound INSERT, no UPDATE/DELETE policy; behavioral coverage in app/tests/pricing-policy.rls.integration.ts, matrix cells pending.",
   },
   {
+    // S101: per-user tour progress, own-row RLS (org AND user) on every
+    // command. Behavioral cells land with the staging evidence run.
+    table: "user_tour_states",
+    rls: true,
+    forceRls: true,
+    policies: [
+      { name: "user_tour_states_delete_policy", cmd: "DELETE", permissive: "PERMISSIVE", roles: ["public"] },
+      { name: "user_tour_states_insert_policy", cmd: "INSERT", permissive: "PERMISSIVE", roles: ["public"] },
+      { name: "user_tour_states_select_policy", cmd: "SELECT", permissive: "PERMISSIVE", roles: ["public"] },
+      { name: "user_tour_states_update_policy", cmd: "UPDATE", permissive: "PERMISSIVE", roles: ["public"] },
+    ],
+    coverage: "pending",
+    pendingReason: "S101 supporting tenant surface; policy inventory declared, behavioral cells pending staging evidence (money/token/tenant surfaces prioritized).",
+  },
+  {
     table: "organization_settings",
     rls: true,
     forceRls: true,
@@ -1679,6 +1694,21 @@ export const POLICY_MATRIX: TableDeclaration[] = [
       update: row("0AAAA0000000AA"),
       delete: row("0AAAA0000000AA"),
     },
+  },
+  {
+    table: "project_messages",
+    rls: true,
+    forceRls: true,
+    policies: [
+      { name: "project_messages_customer_portal_scope_policy", cmd: "SELECT", permissive: "RESTRICTIVE", roles: ["public"] },
+      { name: "project_messages_portal_insert_policy", cmd: "INSERT", permissive: "PERMISSIVE", roles: ["public"] },
+      { name: "project_messages_portal_update_policy", cmd: "UPDATE", permissive: "PERMISSIVE", roles: ["public"] },
+      { name: "project_messages_select_policy", cmd: "SELECT", permissive: "PERMISSIVE", roles: ["public"] },
+      { name: "project_messages_staff_insert_policy", cmd: "INSERT", permissive: "PERMISSIVE", roles: ["public"] },
+      { name: "project_messages_staff_update_policy", cmd: "UPDATE", permissive: "PERMISSIVE", roles: ["public"] },
+    ],
+    coverage: "pending",
+    pendingReason: "Dark in-app project messaging (PROJECT_MESSAGING_ENABLED): forced-RLS policy inventory declared (org-scoped staff, own-customer portal scope, append-only read-stamp updates, no DELETE policy); behavioral coverage in app/tests/rls.integration.ts, matrix cells pending.",
   },
   {
     table: "project_tasks",

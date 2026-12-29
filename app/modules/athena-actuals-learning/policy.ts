@@ -53,9 +53,10 @@ export function isActualsProfileKind(kind: string): boolean {
 /**
  * Notice copy version. Bump when the shipped wording changes; the
  * acknowledgement record stores the version the actor actually saw.
- * Wording below is the approved 2026-12-23 consent-copy draft
- * (existing-org §2 + Settings §3 + closeout §4 + label §5); Billy
- * approves final wording before enablement.
+ * Wording below is the 2026-12-23 consent copy (existing-org §2 +
+ * Settings §3 + closeout §4 + label §5), approved by Billy as
+ * written 2026-12-25. Any wording edit bumps the version and needs
+ * re-approval; enablement still waits on staging proof.
  */
 export const ACTUALS_NOTICE_VERSION = "2026-12-23.1";
 

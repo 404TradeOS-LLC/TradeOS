@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { redirect } from "next/navigation";
 import { AppNav } from "@/components/shared/app-nav";
+import { AthenaActualsNotice } from "@/components/shared/athena-actuals-notice";
+import { GuidedTour } from "@/components/tour/guided-tour";
 import { TenantQueryProvider } from "@/components/shared/tenant-query-provider";
 import { type WorkspaceMembership } from "@/lib/api";
 import { ATHENA_CAPABILITY_TIMEOUT_MS, getCachedAthenaCapabilities, getCachedOrganizationSettings } from "@/lib/cached-org-reads";
@@ -166,7 +168,14 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         tabIndex={-1}
         className="mx-auto w-full max-w-[96rem] flex-1 px-4 py-5 pb-[var(--control-dock-clearance)] outline-none sm:px-6 sm:pt-6 sm:pb-[var(--control-dock-clearance)] lg:px-8"
       >
-        <TenantQueryProvider>{children}</TenantQueryProvider>
+        {/* S101 look-mode tour: dashboard offer banner + coach-mark overlay.
+            Fail-open — a tour-state failure renders nothing and never
+            blocks real work. */}
+        <GuidedTour />
+        <TenantQueryProvider>
+          <AthenaActualsNotice />
+          {children}
+        </TenantQueryProvider>
       </main>
     </div>
   );

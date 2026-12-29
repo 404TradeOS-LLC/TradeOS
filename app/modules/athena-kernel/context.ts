@@ -40,6 +40,18 @@ export function buildMinimalAthenaContext(input: BuildMinimalContextInput): Athe
     telemetry: { traceId: input.traceId, executionId: input.executionId },
   };
 
-  if (input.request.conversationId) context.conversation = { conversationId: input.request.conversationId };
+  if (input.request.conversationId) {
+    // Defensive bound at the context boundary (the transport service
+    // already windows to 20 turns / 12,000 chars): newest turns win.
+    const history = (input.request.conversationHistory ?? [])
+      .filter((turn) => turn.text.trim().length > 0)
+      .slice(-20)
+      .map((turn) => ({ role: turn.role, text: turn.text.slice(0, 8_000) }));
+    context.conversation = {
+      conversationId: input.request.conversationId,
+      ...(history.length > 0 ? { history } : {}),
+      ...(input.request.conversationHistoryTruncated ? { historyTruncated: true } : {}),
+    };
+  }
   return context;
 }

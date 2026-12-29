@@ -71,6 +71,7 @@ const STATUS_TONES: Record<string, string> = {
   proposal_draft: TONE_WARNING,
   proposal_sent: TONE_INFO,
   rejected: TONE_DESTRUCTIVE,
+  changes_requested: TONE_WARNING,
   declined: TONE_DESTRUCTIVE,
   expired: TONE_NEUTRAL,
   scheduled: TONE_INFO,
@@ -119,6 +120,7 @@ const STATUS_TONES: Record<string, string> = {
 
 const STATUS_LABELS: Record<string, string> = {
   cancelled: "Cancelled",
+  changes_requested: "Changes Requested",
   declined: "Declined",
   dispatched: "Dispatched",
   expired: "Expired",

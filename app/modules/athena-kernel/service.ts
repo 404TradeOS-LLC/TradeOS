@@ -23,6 +23,8 @@ import type { AthenaPlanCandidateTool } from "../athena-planner/types";
 import { evaluateAthenaPermission } from "../athena-permissions/policy";
 import { parseAssignCrewRequest, parseAssignTechnicianRequest } from "../athena-router/assignRequest";
 import { parseStatedTotalEstimateRequest } from "../athena-router/statedTotalRequest";
+import { parseFormulaRequest } from "../athena-router/formulaRequest";
+import { FORMULA_D2_LABEL, FORMULA_SAFETY_BANNER } from "../formula-registry/types";
 import { isInterrogativeDispatchQuestion, parseDispatchQuestionProjectId } from "../athena-router/dispatchQuestion";
 import { parseCodeReferenceQuery } from "../athena-router/codeReferences";
 import { jurisdictionKeysForLocation } from "../knowledge-runtime/documentSearch";
@@ -36,7 +38,7 @@ import { createLiveAthenaContextRegistry } from "./contextRegistry";
 import * as executionStore from "./executionStore";
 import type { PersistTelemetryInput } from "./executionStore";
 import { AthenaKernelError, athenaValidationError, normalizeAthenaError } from "./errors";
-import { getAthenaFlags } from "./flags";
+import { athenaToolFeatureFlags, getAthenaFlags } from "./flags";
 import { assertTransition, getMaxRoundTrips, isTerminalState, nextRoundTripCount } from "./lifecycle";
 import type { AthenaOrganizationPolicy } from "./organizationPolicy";
 import { classifyAthenaCapability, evaluateAthenaPolicy } from "./policy";
@@ -49,6 +51,9 @@ import { resolveAthenaConfiguration, type AthenaMonthlySpendConfiguration } from
 import { assertValidTelemetryRecord, buildTelemetryRecord } from "./telemetry";
 import { summarizeDraftEvidence, verifyDraftClaims } from "./truthprotocol";
 import { AthenaActorContext, AthenaAIContext, AthenaCancellationReason, AthenaClaim, AthenaContextUsedEntry, AthenaDraftEvidence, AthenaKernelRequest, AthenaKernelResult, AthenaKernelState, AthenaSelectedScope, AthenaTelemetryCost, AthenaToolError, AthenaVoiceConfirmationChallenge } from "./types";
+import { runWebResearch, WEB_RESEARCH_TOOL_ID, type WebResearchInput, type WebResearchOutcome } from "./webResearchService";
+import { createWebResearchDependenciesForScope } from "./webResearchStore";
+import { classifyWebResearchTrigger, deriveCorpusOutcome, renderAutomaticWebResearchFinding, webResearchOutcomeWarning, type WebResearchTrigger } from "./webResearchTrigger";
 
 export const ATHENA_MAX_MESSAGE_LENGTH = 4_000;
 const DEFAULT_REQUEST_DEADLINE_MS = 15_000;
@@ -188,6 +193,7 @@ const CODE_REFERENCES_TOOL_ID = "tradeos.athena.tools.costbook.code.references";
 const ASSIGN_CREW_TOOL_ID = "tradeos.athena.tools.scheduling.assign-crew";
 const ASSIGN_TECHNICIAN_TOOL_ID = "tradeos.athena.tools.dispatcher.assign-technician";
 const CREATE_STATED_TOTAL_ESTIMATE_TOOL_ID = "tradeos.athena.tools.estimator.create-stated-total-estimate";
+const FORMULA_TOOL_ID = "tradeos.athena.tools.calculator.evaluate-formula";
 const DISPATCH_OVERVIEW_TOOL_IDS: readonly string[] = [
   "tradeos.athena.tools.dispatcher.optimize-day",
   "tradeos.athena.tools.dispatcher.active-jobs",
@@ -199,6 +205,7 @@ function selectDiscoveredCandidateTools(
   actor: AthenaActorContext,
   codeQuery: ReturnType<typeof parseCodeReferenceQuery>,
   mutateRequest?: { toolId: string; input: Record<string, unknown> } | null,
+  formulaRequest?: { formulaId: string; inputs: Record<string, number>; inputsConfirmed: boolean } | null,
 ): AthenaPlanCandidateTool[] {
   const toolIds = codeQuery
     ? [CODE_REFERENCES_TOOL_ID]
@@ -206,12 +213,14 @@ function selectDiscoveredCandidateTools(
       ? DISPATCH_OVERVIEW_TOOL_IDS
       : intent === "mutate_business_record" && mutateRequest
         ? [mutateRequest.toolId]
-        : [];
+        : intent === "formula_calculation" && formulaRequest
+          ? [FORMULA_TOOL_ID]
+          : [];
   if (toolIds.length === 0) return [];
   return toolRegistry
-    .discover({ role: actor.role, featureFlags: [] })
+    .discover({ role: actor.role, featureFlags: athenaToolFeatureFlags() })
     .filter((tool) => toolIds.includes(tool.id))
-    .map((tool) => ({ toolId: tool.id, toolVersion: tool.version, summary: tool.description, input: codeQuery ?? mutateRequest?.input ?? {} }));
+    .map((tool) => ({ toolId: tool.id, toolVersion: tool.version, summary: tool.description, input: codeQuery ?? mutateRequest?.input ?? (formulaRequest ? { formulaId: formulaRequest.formulaId, inputs: formulaRequest.inputs, inputsConfirmed: formulaRequest.inputsConfirmed } : {}) }));
 }
 
 export interface AthenaKernelHandleInput {
@@ -232,6 +241,15 @@ export interface AthenaKernelHandleInput {
   auditStore?: AthenaAuditStore;
   memoryService?: Pick<AthenaMemoryService, "remember">;
   memoryCandidateExtractor?: AthenaMemoryCandidateExtractor;
+  /**
+   * Q3 automatic web-research runner override (tests). Production default
+   * is runWebResearch over createWebResearchDependenciesForScope, which
+   * fails closed without a matching ambient session actor. Only ever
+   * invoked while ATHENA_WEB_RESEARCH_ENABLED is on, the corpus missed,
+   * and every service gate (org opt-in, PII-safe query, atomic D4
+   * reservation) passes.
+   */
+  runWebResearchAutomatic?: (input: WebResearchInput) => Promise<WebResearchOutcome>;
 }
 
 export class AthenaKernelService {
@@ -489,7 +507,7 @@ export class AthenaKernelService {
             permissions: [...actor.permissions],
             selectedScope: context.selectedScope,
             interaction: safeInteraction(input.request),
-            featureFlags: [],
+            featureFlags: athenaToolFeatureFlags(),
             requestedIntents,
             enrichmentIntents,
             explicitSections,
@@ -561,6 +579,13 @@ export class AthenaKernelService {
         contextUsed = attachClaimsToContextUsed(contextUsed, claims);
       };
 
+      // Q3 automatic in-chat web research (dark): set only while the
+      // global flag is on and the turn is a researchable technical
+      // question on a draft/knowledge path. Setting it also forces a
+      // corpus search (knowledge_lookup) so the miss is proven, never
+      // assumed; a corpus hit then produces zero research calls.
+      let webResearchTrigger: WebResearchTrigger | null = null;
+
       if (!flags.routerPlannerEnabled || input.request.photo) {
         const capability = input.request.photo ? "draft_response" : classifyAthenaCapability(message);
         throwIfAborted();
@@ -586,6 +611,12 @@ export class AthenaKernelService {
         if (dispatchQuestion) {
           await assembleRequestedContext(["dispatch_overview"], [], []);
           buildContextClaims(null);
+        } else if (flags.webResearchEnabled && !input.request.photo && capability === "draft_response") {
+          webResearchTrigger = classifyWebResearchTrigger(message);
+          if (webResearchTrigger) {
+            await assembleRequestedContext(["knowledge_lookup"], [], []);
+            buildContextClaims(null);
+          }
         }
       } else {
         const routing = routeAthenaRequest(message);
@@ -609,6 +640,25 @@ export class AthenaKernelService {
             : statedTotal
               ? { toolId: CREATE_STATED_TOTAL_ESTIMATE_TOOL_ID, input: { ...statedTotal } }
               : null;
+        // Formula planner routing (Lane 6, dark): exactly-parsed asks
+        // only. While ATHENA_FORMULA_REGISTRY_ENABLED is off the tool
+        // stays undiscoverable (requiredFeatureFlags), so no candidate
+        // is offered and the turn keeps today's draft behavior. A
+        // sizing ask with the flag on gets the deterministic banner
+        // refusal below — never a model-sized wire/beam/footing/pier.
+        const parsedFormula = routerResult.intent === "formula_calculation" ? parseFormulaRequest(message) : null;
+        if (parsedFormula?.kind === "sizing_refusal" && flags.formulaRegistryEnabled) {
+          const refusal = this.buildClarificationResult(
+            executionId,
+            traceId,
+            null,
+            `I can't size a ${parsedFormula.subject} from the formula registry. ${FORMULA_SAFETY_BANNER} (${FORMULA_D2_LABEL})`,
+          );
+          await enterRoundTripState("needs_clarification", "formula_sizing_refused");
+          await executionStore.finalizeExecutionRecord({ executionId, safeSummary: refusal.summary });
+          return refusal;
+        }
+        const formulaRequest = parsedFormula?.kind === "formula" ? parsedFormula : null;
         const toolRegistry = input.toolRegistry ?? createAthenaToolRegistry();
         // Row 12b: a dispatch start-time question is answered by the
         // draft from the assembled dispatch context (which carries each
@@ -622,7 +672,7 @@ export class AthenaKernelService {
         // request (e.g. a stated-total line that mentions dispatch
         // scheduling) is a mutation, not a dispatch question, and its
         // discovered candidate must not be zeroed by the phrase match.
-        const candidateTools = input.candidateTools ?? (dispatchQuestion && !mutateRequest ? [] : selectDiscoveredCandidateTools(routerResult.intent, toolRegistry, actor, codeQuery, mutateRequest));
+        const candidateTools = input.candidateTools ?? (dispatchQuestion && !mutateRequest ? [] : selectDiscoveredCandidateTools(routerResult.intent, toolRegistry, actor, codeQuery, mutateRequest, formulaRequest));
 
         if (codeLookup && (!codeQuery || !flags.actionEngineEnabled || candidateTools.length === 0)) {
           const reason = !codeQuery ? "code_reference_location_required" : "code_reference_lookup_unavailable";
@@ -638,6 +688,16 @@ export class AthenaKernelService {
         // exact same authorized snapshot reaches tools and model generation.
         // Mobile is explicit-only and is requested only for mobile/voice
         // channels, so normal text dispatch requests do not pay for it.
+        if (
+          flags.webResearchEnabled &&
+          !input.request.photo &&
+          !dispatchQuestion &&
+          !mutateRequest &&
+          !formulaRequest &&
+          (routerResult.intent === "draft_response" || routerResult.intent === "knowledge_lookup")
+        ) {
+          webResearchTrigger = classifyWebResearchTrigger(message);
+        }
         const mobileInteraction = input.request.interaction?.channel === "mobile" || input.request.interaction?.channel === "voice";
         // DES-4 D3: an attached job/estimate/customer grounds the turn
         // even when the message text matches no keyword intent. The
@@ -648,9 +708,11 @@ export class AthenaKernelService {
           (intent) => !routerResult.requestedContextIntents.includes(intent)
         );
         const requestedContextIntents = [...new Set([...routerResult.requestedContextIntents, ...enrichmentContextIntents])];
-        if (requestedContextIntents.length > 0 || mobileInteraction) {
+        if (requestedContextIntents.length > 0 || mobileInteraction || webResearchTrigger) {
           await assembleRequestedContext(
-            routerResult.requestedContextIntents,
+            webResearchTrigger && !routerResult.requestedContextIntents.includes("knowledge_lookup")
+              ? [...routerResult.requestedContextIntents, "knowledge_lookup"]
+              : routerResult.requestedContextIntents,
             enrichmentContextIntents,
             mobileInteraction ? ["mobile"] : [],
             { routingStrategy: routerDecision.strategyId, fallbackApplied: routerDecision.fallbackApplied },
@@ -835,7 +897,12 @@ export class AthenaKernelService {
                 permissionDecision: stepDecision,
                 approvalId: input.approvalId,
                 idempotencyKey: input.idempotencyKey,
-                featureFlags: [],
+                // Global-flag working default: the formula tool's
+                // required feature flag is granted only while
+                // ATHENA_FORMULA_REGISTRY_ENABLED is on (default OFF =
+                // dispatch-blocked). No other tool declares required
+                // flags, so this is a no-op for the rest of the registry.
+                featureFlags: athenaToolFeatureFlags(env),
                 clientSignal: controller.signal,
               }
             );
@@ -949,6 +1016,117 @@ export class AthenaKernelService {
 
       if (Date.now() > deadline.getTime() || controller.signal.aborted) throw new AthenaAbortedError(cancellationReason ?? "deadline_exceeded");
 
+      // Q3 automatic trigger: corpus miss + researchable technical
+      // question + flag on => research runs without a tap (Billy D-1).
+      // A finding returns deterministically (the model never paraphrases
+      // untrusted web text, and no draft spend follows). Any refusal /
+      // rejection / unavailability falls through to the normal draft
+      // with a warning that the answer is not web-verified — orgs that
+      // never opted in keep today's Athena, they just do not get
+      // research. Budget failure is fail-closed inside the service:
+      // no reservation, no dispatch.
+      let webResearchWarning: string | null = null;
+      if (webResearchTrigger && flags.webResearchEnabled && actor.permissions.includes("costbook.read")) {
+        const corpusOutcome = deriveCorpusOutcome(
+          context.knowledgeEngine?.data,
+          context.knowledgeEngine !== undefined,
+        );
+        const remainingMs = deadline.getTime() - Date.now();
+        if (corpusOutcome === "miss" || corpusOutcome === "low_confidence") {
+          if (remainingMs < 5_000) {
+            webResearchWarning =
+              "Not in my corpus, and there was not enough time left in this request to research it; this answer is not web-verified.";
+          } else {
+            const researchStart = Date.now();
+            await recordAudit("action_attempted", {
+              toolId: WEB_RESEARCH_TOOL_ID,
+              questionClass: webResearchTrigger.questionClass,
+              corpusOutcome,
+              automatic: true,
+            });
+            const runner =
+              input.runWebResearchAutomatic ??
+              ((researchInput: WebResearchInput) =>
+                runWebResearch(
+                  researchInput,
+                  createWebResearchDependenciesForScope({
+                    orgId: actor.orgId,
+                    actorUserId: actor.userId,
+                  }),
+                ));
+            let outcome: WebResearchOutcome;
+            try {
+              outcome = await runner({
+                orgId: actor.orgId,
+                actorUserId: actor.userId,
+                requestId: input.requestId,
+                traceId,
+                question: webResearchTrigger.question,
+                questionClass: webResearchTrigger.questionClass,
+                corpusOutcome,
+                signal: controller.signal,
+                // Reserve time for the fallback draft if research fails.
+                deadline: new Date(deadline.getTime() - 3_000),
+              });
+            } catch {
+              outcome = { status: "unavailable", reason: "web_research_unavailable" };
+            }
+            await emitSpan(
+              "action",
+              outcome.status === "finding" ? "ok" : outcome.status === "refused" ? "denied" : "degraded",
+              Date.now() - researchStart,
+              {
+                toolId: WEB_RESEARCH_TOOL_ID,
+                questionClass: webResearchTrigger.questionClass,
+                corpusOutcome,
+                outcome: outcome.status,
+                ...(outcome.status === "refused" || outcome.status === "rejected"
+                  ? { reasonCode: outcome.reason }
+                  : {}),
+              },
+            );
+            if (outcome.status === "finding") {
+              const rendered = renderAutomaticWebResearchFinding(outcome.finding);
+              await recordAudit("execution_completed", {
+                toolId: WEB_RESEARCH_TOOL_ID,
+                questionClass: webResearchTrigger.questionClass,
+                corpusOutcome,
+                findingId: outcome.finding.id ?? null,
+              });
+              await applyTransition("succeeded", "web_research_finding_completed");
+              await executionStore.finalizeExecutionRecord({ executionId, safeSummary: rendered });
+              return {
+                success: true,
+                executionId,
+                traceId,
+                state: "succeeded",
+                summary: rendered,
+                message: rendered,
+                warnings: [
+                  {
+                    code: "athena_web_research_unverified",
+                    message: `Web research finding: ${outcome.finding.label}.`,
+                  },
+                ],
+                followUps: [],
+                contextUsed,
+                claims,
+                webResearch: {
+                  status: "finding",
+                  findingId: outcome.finding.id ?? null,
+                  label: outcome.finding.label,
+                  expiresAt: outcome.finding.expiresAt,
+                  confirmationRequired: true,
+                },
+                telemetry: { traceId, executionId },
+              };
+            }
+            webResearchWarning = webResearchOutcomeWarning(outcome);
+          }
+        }
+        // corpus hit / not_searched: zero research calls by construction.
+      }
+
       const draftResult = await this.produceDraftResponse({
         message,
         photo: input.request.photo,
@@ -986,7 +1164,9 @@ export class AthenaKernelService {
         state: "succeeded",
         summary: draftResult.summary,
         message: draftResult.message,
-        warnings: draftResult.warnings,
+        warnings: webResearchWarning
+          ? [{ code: "athena_web_research_not_verified", message: webResearchWarning }, ...draftResult.warnings]
+          : draftResult.warnings,
         followUps: [],
         contextUsed: draftResult.message === null ? [] : reportedContext,
         claims: draftResult.message === null ? [] : claims,

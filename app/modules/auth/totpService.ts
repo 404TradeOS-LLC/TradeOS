@@ -24,6 +24,7 @@ import {
   isTotpEnrollmentEnabled,
   lockoutDurationMs,
   sealTotpSecret,
+  totpSealingKeyId,
   TOTP_MAX_FAILED_ATTEMPTS,
   TotpKeyError,
   unsealTotpSecret,
@@ -97,6 +98,7 @@ const AUDIT_METADATA_KEYS = new Set([
   "retryAfterSeconds",
   "noticeQueued",
   "plane",
+  "reason",
 ]);
 
 export async function auditSecurityEvent(
@@ -225,14 +227,30 @@ export async function verifyCodeInTransaction(
   let matchedStep: number | null = null;
   let recoveryCodesRemaining: number | undefined;
 
+  let unsealedSecret: Buffer | null = null;
   if (/^\d{6}$/.test(trimmed)) {
     let secret: Buffer;
     try {
       secret = unsealTotpSecret(credential.secretEncrypted, credential.secretKeyId);
     } catch (error) {
-      if (error instanceof TotpKeyError) return { ok: false, reason: "unavailable" };
+      if (error instanceof TotpKeyError) {
+        // Server-side key fault, not a wrong code: never counts toward the
+        // per-account lockout budget, but must be visible in the audit
+        // trail — a silent unavailable path would hide a broken/missing
+        // TOTP_SECRET_ENCRYPTION_KEY behind generic 503s. Recovery codes
+        // remain usable (they never unseal the secret).
+        await auditSecurityEvent(transaction, {
+          userId: user.id,
+          orgId: options.orgId,
+          eventType: "totp_challenge_failed",
+          outcome: "denied",
+          metadata: { reason: "key_unavailable" },
+        });
+        return { ok: false, reason: "unavailable" };
+      }
       throw error;
     }
+    unsealedSecret = secret;
     matchedStep = verifyTotpCode(secret, trimmed, now.getTime());
     if (matchedStep !== null && credential.lastUsedStep !== null && BigInt(matchedStep) <= credential.lastUsedStep) {
       matchedStep = null; // replay
@@ -252,12 +270,22 @@ export async function verifyCodeInTransaction(
   }
 
   if (via) {
+    // Opportunistic re-seal onto the current sealing key (_NEXT during
+    // overlap rotation): a successful verify is the one moment the
+    // plaintext secret is legitimately in hand. Best-effort shape only
+    // — sealTotpSecret cannot fail here (unseal just succeeded, so a
+    // sealing key exists); same transaction, row already locked.
+    const reseal =
+      via === "totp" && unsealedSecret && credential.secretKeyId !== totpSealingKeyId()
+        ? sealTotpSecret(unsealedSecret)
+        : null;
     await transaction.userTotpCredential.update({
       where: { id: credential.id },
       data: {
         failedAttempts: 0,
         lockedUntil: null,
         ...(matchedStep !== null ? { lastUsedStep: BigInt(matchedStep) } : {}),
+        ...(reseal ? { secretEncrypted: reseal.secretEncrypted, secretKeyId: reseal.secretKeyId } : {}),
       },
     });
     if (via === "recovery_code") {
@@ -609,11 +637,14 @@ export class TotpService {
         };
       }
       const now = new Date();
+      // Seal fresh under the current sealing key (_NEXT during overlap)
+      // rather than promoting the pending ciphertext verbatim.
+      const promoted = sealTotpSecret(pendingSecret);
       await transaction.userTotpCredential.update({
         where: { id: credential.id },
         data: {
-          secretEncrypted: credential.pendingSecretEncrypted,
-          secretKeyId: credential.pendingSecretKeyId,
+          secretEncrypted: promoted.secretEncrypted,
+          secretKeyId: promoted.secretKeyId,
           pendingSecretEncrypted: null,
           pendingSecretKeyId: null,
           pendingExpiresAt: null,

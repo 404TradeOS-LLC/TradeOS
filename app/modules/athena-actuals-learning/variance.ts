@@ -173,6 +173,8 @@ export interface ActualsJobFact {
 
 export interface ActualsVarianceSignal {
   sampleJobs: number;
+  /** Jobs with spend in this type but $0 estimated (S3 forgotten category). */
+  unestimatedJobs: number;
   medianVariancePct: number | null;
   freshWeight: number;
   suggestible: boolean;
@@ -210,7 +212,9 @@ export function aggregateSignals(
     const samples: number[] = [];
     const sourceJobIds: string[] = [];
     let freshWeight = 0;
+    let unestimatedJobs = 0;
     for (const j of real) {
+      if (j.variance?.byType?.[t]?.unestimatedSpend) unestimatedJobs += 1;
       const v = j.variance?.byType?.[t]?.variancePct;
       if (v == null) continue;
       const ageDays = (now.getTime() - new Date(j.closedAt).getTime()) / DAY_MS;
@@ -222,6 +226,7 @@ export function aggregateSignals(
     }
     varianceByType[t] = {
       sampleJobs: samples.length,
+      unestimatedJobs,
       medianVariancePct: median(samples),
       freshWeight: round2(freshWeight),
       suggestible: samples.length >= minJobs && freshWeight >= minJobs * 0.5,

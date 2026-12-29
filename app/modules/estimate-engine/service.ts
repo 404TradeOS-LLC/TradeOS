@@ -32,6 +32,7 @@ import {
   CreateStatedTotalInput,
   EstimateComparisonDTO,
   EstimateDTO,
+  EstimateLeadContextDTO,
   EstimateLineItemDTO,
   EstimateQueueFilters,
   EstimateQueueItemDTO,
@@ -134,7 +135,56 @@ export class EstimateEngineService {
       },
     });
     const athenaEvent = await this.publishEstimateEvent(input.orgId, "EstimateStarted", row.id, `estimate:${row.id}:started:v1`, { projectId: row.projectId, version: row.version });
-    return { ...toEstimateDTO(row), athenaEvent };
+    return { ...toEstimateDTO(row), athenaEvent, leadContext: await this.leadContextForProject(project) };
+  }
+
+  /**
+   * Lead -> Estimate handoff context for the create response: recorded
+   * opportunity facts (budget/timeline/source/qualifiedAt), scope, and the
+   * latest captured Site Visit. Context only — visit findings are never
+   * converted into priced line items here.
+   */
+  private async leadContextForProject(project: {
+    id: string;
+    budgetAmount?: unknown;
+    timeline?: string | null;
+    source?: string | null;
+    qualifiedAt?: Date | string | null;
+    simpleScope?: string | null;
+    jobType?: string | null;
+    siteAddress?: string | null;
+  }): Promise<EstimateLeadContextDTO> {
+    let latestSiteVisit: EstimateLeadContextDTO["latestSiteVisit"] = null;
+    if (typeof prisma.siteVisit?.findFirst === "function") {
+      const visit = await prisma.siteVisit.findFirst({
+        where: { projectId: project.id, OR: [{ capturedAt: { not: null } }, { confidenceScore: { not: null } }] },
+        orderBy: { createdAt: "desc" },
+      });
+      if (visit) {
+        latestSiteVisit = {
+          id: visit.id,
+          capturedAt: visit.capturedAt ? new Date(visit.capturedAt).toISOString() : null,
+          notes: visit.notes ?? null,
+          measurements:
+            visit.measurementsJson && typeof visit.measurementsJson === "object" && !Array.isArray(visit.measurementsJson)
+              ? (visit.measurementsJson as Record<string, unknown>)
+              : null,
+          missingInfo: Array.isArray(visit.missingInfoJson) ? visit.missingInfoJson.map(String) : [],
+          aiQuestions: Array.isArray(visit.aiQuestionsJson) ? visit.aiQuestionsJson.map(String) : [],
+          confidenceScore: visit.confidenceScore != null ? Number(visit.confidenceScore) : null,
+        };
+      }
+    }
+    return {
+      budgetAmount: project.budgetAmount != null ? Number(project.budgetAmount) : null,
+      timeline: project.timeline ?? null,
+      source: project.source ?? null,
+      qualifiedAt: project.qualifiedAt ? new Date(project.qualifiedAt).toISOString() : null,
+      simpleScope: project.simpleScope ?? null,
+      jobType: project.jobType ?? null,
+      siteAddress: project.siteAddress ?? null,
+      latestSiteVisit,
+    };
   }
 
   /**

@@ -153,6 +153,42 @@ export function completeOnboarding(token: string, input: CompleteOnboardingInput
   });
 }
 
+export interface TourStateResponse {
+  state: import("@/lib/tour").TourState;
+}
+
+/**
+ * S101 guided first-run tour state (per user). GET always returns a state
+ * plus the server-computed dashboard offer; look mode writes only this
+ * row — never a project/estimate/proposal/invoice/job, never an email.
+ */
+export function getTourState(token: string, signal?: AbortSignal) {
+  return apiFetch<TourStateResponse>("/api/v1/tours/first-run/state", { token, signal });
+}
+
+export function saveTourProgress(
+  token: string,
+  input: { status?: "in_progress" | "dismissed"; currentStep?: string },
+) {
+  return apiFetch<TourStateResponse>("/api/v1/tours/first-run/state", {
+    token,
+    method: "PATCH",
+    body: JSON.stringify(input),
+  });
+}
+
+export function skipTour(token: string) {
+  return apiFetch<TourStateResponse>("/api/v1/tours/first-run/skip", { token, method: "POST" });
+}
+
+export function completeTour(token: string) {
+  return apiFetch<TourStateResponse>("/api/v1/tours/first-run/complete", { token, method: "POST" });
+}
+
+export function relaunchTour(token: string) {
+  return apiFetch<TourStateResponse>("/api/v1/tours/first-run/relaunch", { token, method: "POST" });
+}
+
 export interface AthenaCapabilities {
   kernelEnabled: boolean;
   draftConfiguration?: unknown;
@@ -163,6 +199,7 @@ export interface AthenaCapabilities {
     materialIntakeLiveExtractionEnabled?: boolean;
     talkthroughEstimateEnabled?: boolean;
     manualDiscountEnabled?: boolean;
+    webResearchEnabled?: boolean;
   };
 }
 
@@ -584,6 +621,12 @@ export interface Project {
   simpleScope: string | null;
   regionId: string | null;
   status: ProjectStatus;
+  // Lead-qualification opportunity facts. Optional because customer-portal
+  // project payloads deliberately exclude them (internal only).
+  budgetAmount?: number | null;
+  timeline?: string | null;
+  source?: string | null;
+  qualifiedAt?: string | null;
   createdAt: string;
 }
 
@@ -1511,6 +1554,8 @@ export interface Proposal {
   signatureDataUrl?: string | null;
   signedAt?: string | null;
   declinedReason?: string | null;
+  changeRequestNote?: string | null;
+  changesRequestedAt?: string | null;
   createdAt: string;
   // DES-10-F7: the revision the customer reviewed. Optional because web
   // and API deploy independently — an older API omits it and the form
@@ -1954,6 +1999,35 @@ export function getContract(token: string, id: string) {
     ...contract,
     status: normalizeStatus(contract.status, legacyContractStatusMap, contractStatuses, "draft"),
   }));
+}
+
+export interface ProjectMessage {
+  id: string;
+  projectId: string;
+  authorKind: "staff" | "customer";
+  authorName: string;
+  body: string;
+  staffReadAt: string | null;
+  customerReadAt: string | null;
+  createdAt: string;
+}
+
+export interface ProjectMessageThread {
+  messages: ProjectMessage[];
+  unreadCount: number;
+  truncated: boolean;
+}
+
+/** Staff thread read (dark behind PROJECT_MESSAGING_ENABLED; 404 while off). */
+export function listProjectMessages(token: string, projectId: string) {
+  return apiFetch<ProjectMessageThread>(`/api/v1/projects/${projectId}/messages`, { token });
+}
+
+/** Portal thread read for the session customer's own Project. */
+export function listPortalProjectMessages(projectId: string) {
+  return customerPortalApiFetch<ProjectMessageThread>(
+    `/api/v1/customer-portal/projects/${projectId}/messages`
+  );
 }
 
 export function getPortalProjects() {

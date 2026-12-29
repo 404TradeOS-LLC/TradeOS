@@ -129,12 +129,12 @@ export type FormulaComputeOutcome =
   | { ok: false; error: string };
 
 /**
- * Guarded computation for the eval runner ONLY. Not a caller API: it is
- * exported so eval.ts (same module) can run fixed synthetic fixtures;
- * nothing outside this module may import it, and a test pins that the
- * public entrypoint above still refuses the same inputs.
+ * Guarded deterministic computation. Callers: the fixed-fixture eval
+ * runner (eval.ts) and the gated approved path (evaluation.ts, flag +
+ * ask-first inputs). Nothing else may import it; `evaluateFormula`
+ * above still refuses unconditionally.
  */
-export function computeForEvalOnly(
+export function computeGuardedFormula(
   definition: FormulaDefinition,
   inputs: FormulaInputs,
 ): FormulaComputeOutcome {
@@ -176,3 +176,6 @@ export function computeForEvalOnly(
 export function calculatorIdsForEvalOnly(): readonly string[] {
   return Object.keys(COMPUTE);
 }
+
+/** Eval-runner alias kept for eval.ts readability. */
+export const computeForEvalOnly = computeGuardedFormula;

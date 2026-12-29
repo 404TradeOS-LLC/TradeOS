@@ -56,6 +56,10 @@ import { createCostbookLookupTool } from "./costbook/lookup.tool";
 import { createCostbookCodeReferencesTool } from "./costbook/codeReferences.tool";
 import { createCostbookAnalyzeMarginTool } from "./costbook/analyzeMargin.tool";
 import { createCostbookRecommendPriceTool } from "./costbook/recommendPrice.tool";
+import { createWebResearchTool } from "./research/webResearch.tool";
+import { createWebResearchDependenciesForScope } from "../athena-kernel/webResearchStore";
+
+import { createFormulaTool } from "./calculator/formula.tool";
 
 export function createProductionAthenaToolRegistry(): AthenaToolRegistry {
   const registry = createAthenaToolRegistry();
@@ -98,6 +102,20 @@ export function createProductionAthenaToolRegistry(): AthenaToolRegistry {
     createCostbookCodeReferencesTool(),
     createCostbookAnalyzeMarginTool({ costDatabase }),
     createCostbookRecommendPriceTool({ costDatabase }),
+
+    // Q3 web research (Slice S-C): registered dark. Its required feature
+    // flag is only passed to discovery/execution while
+    // ATHENA_WEB_RESEARCH_ENABLED is on (athenaToolFeatureFlags), and the
+    // service additionally refuses without per-org opt-in, a corpus miss,
+    // and an atomic D4 budget reservation. Registration alone spends
+    // nothing and surfaces nothing.
+    createWebResearchTool({ resolveDependencies: createWebResearchDependenciesForScope }),
+    // Formula registry (31 Billy-approved definitions): registered DARK.
+    // requiredFeatureFlags + ATHENA_FORMULA_REGISTRY_ENABLED (default
+    // OFF) keep it undiscoverable/dispatch-blocked/refusing, and no
+    // planner intent routes to it yet. Staging proof + Billy's word
+    // precede any enablement; rollback is flag-off.
+    createFormulaTool(),
   ];
 
   for (const tool of tools) {

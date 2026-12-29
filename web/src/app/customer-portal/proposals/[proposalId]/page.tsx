@@ -29,7 +29,7 @@ export default async function CustomerPortalProposalPage({ params }: { params: P
     <CardHeader><CardTitle>Approval</CardTitle></CardHeader>
     <CardContent className="space-y-4">
       {(proposal.status === "sent" || proposal.status === "viewed") ? (
-        <PortalProposalApprovalForm proposalId={proposal.id} projectId={project.id} expectedUpdatedAt={proposal.updatedAt} />
+        <PortalProposalApprovalForm proposalId={proposal.id} projectId={project.id} expectedUpdatedAt={proposal.updatedAt} requestChangesEnabled={process.env.PORTAL_PROPOSAL_REQUEST_CHANGES_ENABLED === "true"} />
       ) : proposal.status === "accepted" ? (
         <div className="space-y-2 text-sm">
           <p className="text-muted-foreground">Accepted by {proposal.signerName ?? "the customer"}{proposal.signedAt ? ` on ${formatDateTime(proposal.signedAt)}` : ""}.</p>
@@ -46,6 +46,11 @@ export default async function CustomerPortalProposalPage({ params }: { params: P
               <p className="text-muted-foreground">The signature is recorded with this proposal, together with the portal link it was accepted from.</p>
             </>
           ) : null}
+        </div>
+      ) : proposal.status === "changes_requested" ? (
+        <div className="space-y-2 text-sm">
+          <p className="text-muted-foreground">Changes requested{proposal.changesRequestedAt ? ` on ${formatDateTime(proposal.changesRequestedAt)}` : proposal.respondedAt ? ` on ${formatDateTime(proposal.respondedAt)}` : ""}. Your contractor will revise and resend the proposal — nothing is accepted and no payment is due.</p>
+          {proposal.changeRequestNote ? <p className="whitespace-pre-wrap text-muted-foreground">{proposal.changeRequestNote}</p> : null}
         </div>
       ) : proposal.status === "declined" ? (
         <div className="space-y-2 text-sm">

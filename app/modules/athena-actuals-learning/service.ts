@@ -7,6 +7,7 @@ import { createAthenaMemoryService, type AthenaMemoryService } from "../athena-m
 import {
   ACTUALS_MIN_JOBS,
   ACTUALS_NOTICE_COPY,
+  ACTUALS_SUGGESTION_LABEL,
   ACTUALS_NOTICE_VERSION,
   ACTUALS_PROFILE_KINDS,
   actualsNoticeOwed,
@@ -24,8 +25,11 @@ import {
   aggregateSignals,
   computeJobVariance,
   effectiveMarkupPct,
+  markupSuggestion,
+  type ActualsCostType,
   type ActualsJobFact,
   type JobVariance,
+  type MarkupHabitSuggestion,
 } from "./variance";
 
 /**
@@ -37,8 +41,8 @@ import {
  * 2026-12-23, including existing beta orgs). Facts land in
  * athena_job_actuals (tenant-isolated, forced RLS); profile aggregates
  * are written through the governed athena-memory service — no parallel
- * memory system. Nothing here surfaces a suggestion or applies a
- * learned value; surfacing is a later slice and stays ask-first.
+ * memory system. Suggestion surfacing (getSuggestions) is read-only
+ * and ask-first: it never applies a learned value.
  *
  * Interim capture gaps (design §2): no labor-hours or
  * quantity-consumed capture exists yet, so facts carry cost variance
@@ -83,6 +87,30 @@ export interface ActualsStatusDTO {
   /** Cold-start gate: suggestions may only exist at/above minJobs. */
   suggestionsReady: boolean;
   excludedJobCount: number;
+  /** Own-org job ids, so closeout UI prompts only unconfirmed jobs. */
+  confirmedJobIds: string[];
+  excludedJobIds: string[];
+}
+
+export interface ActualsVarianceHeadsUp {
+  costType: ActualsCostType;
+  kind: "variance" | "unestimated";
+  /** Median variance % (variance kind) or null (unestimated kind). */
+  medianVariancePct: number | null;
+  sampleJobs: number;
+  basis: string;
+  label: string;
+  requiresAccept: true;
+  silentApply: false;
+}
+
+export interface ActualsSuggestionsDTO {
+  label: string;
+  confirmedJobs: number;
+  minJobs: number;
+  /** Null while dark, opted out, cold-start (<minJobs), or no habit. */
+  markup: MarkupHabitSuggestion | null;
+  varianceHeadsUps: ActualsVarianceHeadsUp[];
 }
 
 export class AthenaActualsLearningService {
@@ -146,6 +174,10 @@ export class AthenaActualsLearningService {
     });
     const enabledInEnvironment = isActualsLearningEnabled(this.env);
     const orgEnabled = resolveActualsOrgEnabled(state);
+    const confirmed = await prisma.athenaJobActual.findMany({
+      where: { orgId: actor.orgId, actualsComplete: true, isSynthetic: false },
+      select: { jobId: true },
+    });
     return {
       enabledInEnvironment,
       orgEnabled,
@@ -156,6 +188,8 @@ export class AthenaActualsLearningService {
       minJobs: ACTUALS_MIN_JOBS,
       suggestionsReady: enabledInEnvironment && orgEnabled && confirmedJobs >= ACTUALS_MIN_JOBS,
       excludedJobCount: state.excludedJobIds?.length ?? 0,
+      confirmedJobIds: confirmed.map((row) => row.jobId),
+      excludedJobIds: state.excludedJobIds ?? [],
     };
   }
 
@@ -182,6 +216,69 @@ export class AthenaActualsLearningService {
     assertManager(actor);
     await this.saveConsent(actor.orgId, { enabled });
     return this.getStatus(actor);
+  }
+
+  /**
+   * Ask-first suggestion surfacing for the estimate builder. Read-only:
+   * returns labelled suggestions the author may tap; nothing is applied
+   * here. Cold-start silence is total — while dark, opted out, or
+   * below ACTUALS_MIN_JOBS confirmed jobs the DTO carries no markup
+   * suggestion and no heads-ups (not even counts beyond confirmedJobs,
+   * which Settings already shows as progress).
+   */
+  async getSuggestions(
+    actor: ActualsActor,
+    options: { currentMarkupPct?: number; orgDefaultMarkupPct?: number | null } = {},
+  ): Promise<ActualsSuggestionsDTO> {
+    assertManager(actor);
+    const confirmedJobs = await this.confirmedCount(actor.orgId);
+    const silent: ActualsSuggestionsDTO = {
+      label: ACTUALS_SUGGESTION_LABEL,
+      confirmedJobs,
+      minJobs: ACTUALS_MIN_JOBS,
+      markup: null,
+      varianceHeadsUps: [],
+    };
+    if (!isActualsLearningEnabled(this.env)) return silent;
+    const { state } = await this.loadConsent(actor.orgId);
+    if (!resolveActualsOrgEnabled(state)) return silent;
+    if (confirmedJobs < ACTUALS_MIN_JOBS) return silent;
+
+    const signals = aggregateSignals(await this.loadFacts(actor.orgId), { now: this.now() });
+    const varianceHeadsUps: ActualsVarianceHeadsUp[] = [];
+    for (const costType of ACTUALS_COST_TYPES) {
+      const signal = signals.varianceByType[costType];
+      if (signal.suggestible && signal.medianVariancePct != null && Math.abs(signal.medianVariancePct) >= 5) {
+        varianceHeadsUps.push({
+          costType,
+          kind: "variance",
+          medianVariancePct: signal.medianVariancePct,
+          sampleJobs: signal.sampleJobs,
+          basis: `${costType} ran a median ${signal.medianVariancePct > 0 ? "+" : ""}${signal.medianVariancePct}% vs estimate on your last ${signal.sampleJobs} completed jobs`,
+          label: ACTUALS_SUGGESTION_LABEL,
+          requiresAccept: true,
+          silentApply: false,
+        });
+      }
+      // S3 forgotten category: spend with $0 estimated on >=minJobs jobs.
+      if (signal.unestimatedJobs >= ACTUALS_MIN_JOBS) {
+        varianceHeadsUps.push({
+          costType,
+          kind: "unestimated",
+          medianVariancePct: null,
+          sampleJobs: signal.unestimatedJobs,
+          basis: `${costType} was spent but not estimated on ${signal.unestimatedJobs} of your completed jobs`,
+          label: ACTUALS_SUGGESTION_LABEL,
+          requiresAccept: true,
+          silentApply: false,
+        });
+      }
+    }
+    return {
+      ...silent,
+      markup: markupSuggestion(signals, options),
+      varianceHeadsUps,
+    };
   }
 
   /**
@@ -393,6 +490,30 @@ export class AthenaActualsLearningService {
     });
   }
 
+  private async loadFacts(orgId: string): Promise<ActualsJobFact[]> {
+    const rows = await prisma.athenaJobActual.findMany({
+      where: { orgId, actualsComplete: true, isSynthetic: false },
+      orderBy: { closedAt: "desc" },
+    });
+    return rows.map((row: {
+      jobId: string;
+      closedAt: Date;
+      actualsComplete: boolean;
+      isSynthetic: boolean;
+      effectiveMarkupPct: unknown;
+      varianceByType: unknown;
+      vendors: unknown;
+    }) => ({
+      jobId: row.jobId,
+      closedAt: row.closedAt,
+      actualsComplete: row.actualsComplete,
+      isSynthetic: row.isSynthetic,
+      markupPct: row.effectiveMarkupPct == null ? null : decimalToNumber(row.effectiveMarkupPct),
+      variance: { byType: row.varianceByType } as unknown as JobVariance,
+      vendors: Array.isArray(row.vendors) ? (row.vendors as string[]) : [],
+    }));
+  }
+
   /**
    * Recompute profile aggregates from this org's facts only and write
    * them through governed athena-memory (trusted application_record
@@ -420,21 +541,7 @@ export class AthenaActualsLearningService {
       return;
     }
 
-    const rows = await prisma.athenaJobActual.findMany({
-      where: { orgId: actor.orgId, actualsComplete: true, isSynthetic: false },
-      orderBy: { closedAt: "desc" },
-    });
-    const facts: ActualsJobFact[] = rows.map((row) => ({
-      jobId: row.jobId,
-      closedAt: row.closedAt,
-      actualsComplete: row.actualsComplete,
-      isSynthetic: row.isSynthetic,
-      markupPct: row.effectiveMarkupPct == null ? null : decimalToNumber(row.effectiveMarkupPct),
-      variance: {
-        byType: row.varianceByType,
-      } as unknown as JobVariance,
-      vendors: Array.isArray(row.vendors) ? (row.vendors as string[]) : [],
-    }));
+    const facts = await this.loadFacts(actor.orgId);
     const signals = aggregateSignals(facts, { now: this.now() });
     const memoryActor = {
       userId: actor.userId,

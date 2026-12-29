@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, Fragment, useCallback, useRef, useState } from "react";
+import { FormEvent, Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { AlertTriangle, ArrowRight, CheckCircle2, CircleSlash2, ImagePlus, Layers, Sparkles, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -10,15 +10,17 @@ import {
   describeAthenaClientError,
   isAthenaRetryableClientError,
   sendAthenaMessage,
+  type AthenaDictationInput,
   type AthenaKernelResult,
   type AthenaKernelState,
   type AthenaSelectedScope,
 } from "@/lib/athena-client";
+import { clientFetch } from "@/lib/clientApi";
 import type { AthenaScopeOption } from "@/lib/athena-scope-options";
 import { cn } from "@/lib/utils";
 import { ATHENA_REVIEW_NOTES_KEY, makeAthenaReviewNotes } from "@/lib/athena-estimate-handoff";
 import { AthenaConfirmationCard, type SaveJobNoteResult } from "./athena-confirmation-card";
-import { AthenaDictation } from "./athena-dictation";
+import { AthenaDictation, type AthenaDictationProvenance } from "./athena-dictation";
 import { prepareAthenaPhoto } from "@/lib/athena-photo";
 import { AthenaContextUsed } from "./athena-context-used";
 import { AthenaTalkthroughReview } from "./athena-talkthrough-review";
@@ -28,6 +30,13 @@ import {
   type TalkthroughTurn,
   type TalkthroughWritePlan,
 } from "@/lib/athena-talkthrough-client";
+import {
+  attachmentLabel,
+  conversationTitle,
+  parseConversationList,
+  parseConversationTurns,
+  type AthenaConversationSummary,
+} from "@/lib/athena-conversations";
 
 interface JobWriteTarget {
   jobId: string;
@@ -82,6 +91,8 @@ interface ConversationTurn {
   id: number;
   role: "user" | "athena" | "error";
   text: string;
+  /** Resumed-turn attachment label ("Project photo attached"); never a path. */
+  attachmentLabel?: string;
   result?: AthenaKernelResult;
   /** False for a verbatim starter prompt: starters are real chat requests,
    *  not contractor-authored scope, so they can never be added to the
@@ -97,6 +108,8 @@ interface ContractorNote {
 interface RetrySubmission {
   message: string;
   photo?: string;
+  dictation?: AthenaDictationInput;
+  conversationId?: string;
   idempotencyKey: string;
   /** Scope the failed request was actually submitted with. A retry replays
    *  the original operation, so it must reuse this scope — not the picker's
@@ -340,6 +353,124 @@ export function AthenaWorkspace({
   const [talkthroughPlan, setTalkthroughPlan] = useState<TalkthroughWritePlan | null>(null);
   const [talkthroughBusy, setTalkthroughBusy] = useState(false);
   const [talkthroughError, setTalkthroughError] = useState<string | null>(null);
+  // Dark transport slices (capabilities-gated, default off): voice-channel
+  // sends with dictation provenance, and durable conversations. While the
+  // flags are off the workspace keeps its legacy behavior exactly —
+  // channel "text", each submission independent, nothing persisted.
+  const [transport, setTransport] = useState({ voiceEnabled: false, conversationsEnabled: false });
+  const [conversationId, setConversationId] = useState<string | null>(null);
+  const [dictated, setDictated] = useState<{ text: string; provenance: AthenaDictationProvenance } | null>(null);
+  const [transportNotice, setTransportNotice] = useState("");
+  useEffect(() => {
+    let cancelled = false;
+    clientFetch<{ transport?: { voiceEnabled?: unknown; conversationsEnabled?: unknown } }>(
+      "/api/v1/athena/capabilities",
+    )
+      .then((capabilities) => {
+        if (cancelled) return;
+        setTransport({
+          voiceEnabled: capabilities.transport?.voiceEnabled === true,
+          conversationsEnabled: capabilities.transport?.conversationsEnabled === true,
+        });
+      })
+      .catch(() => undefined);
+    return () => { cancelled = true; };
+  }, []);
+  // Conversation list/resume/archive (dark): only fetched/rendered while
+  // conversationsEnabled is on. Archived conversations are view-only —
+  // the API refuses appends (409) and there is no unarchive — so viewing
+  // one blocks sending until a new/active conversation is chosen.
+  const [conversations, setConversations] = useState<AthenaConversationSummary[]>([]);
+  const [conversationsBusy, setConversationsBusy] = useState(false);
+  const [viewingArchivedId, setViewingArchivedId] = useState<string | null>(null);
+  const refreshConversations = useCallback(async () => {
+    try {
+      const body = await clientFetch<unknown>("/api/v1/athena/conversations");
+      setConversations(parseConversationList(body));
+    } catch {
+      setTransportNotice("Conversation history could not be loaded.");
+    }
+  }, []);
+  useEffect(() => {
+    if (transport.conversationsEnabled && !compact) void refreshConversations();
+  }, [transport.conversationsEnabled, compact, refreshConversations]);
+
+  const startNewConversation = () => {
+    setConversationId(null);
+    setViewingArchivedId(null);
+    setTurns([]);
+    setRetrySubmission(null);
+    setTransportNotice("");
+  };
+
+  const resumeConversation = async (conversation: AthenaConversationSummary) => {
+    if (isSending || conversationsBusy) return;
+    setConversationsBusy(true);
+    try {
+      const body = await clientFetch<unknown>(
+        `/api/v1/athena/conversations/${encodeURIComponent(conversation.id)}`,
+      );
+      const records = parseConversationTurns(body);
+      setTurns(
+        records.map((record) => ({
+          id: nextTurnIdRef.current++,
+          role: record.role,
+          text: record.text,
+          attachmentLabel: attachmentLabel(record) ?? undefined,
+          canAddToEstimate: false,
+        })),
+      );
+      if (conversation.status === "archived") {
+        setConversationId(null);
+        setViewingArchivedId(conversation.id);
+        setTransportNotice("This conversation is archived and read-only. Start a new conversation to continue.");
+      } else {
+        setConversationId(conversation.id);
+        setViewingArchivedId(null);
+        setTransportNotice("");
+      }
+      setRetrySubmission(null);
+    } catch {
+      setTransportNotice("That conversation could not be loaded.");
+    } finally {
+      setConversationsBusy(false);
+    }
+  };
+
+  const archiveConversation = async (conversation: AthenaConversationSummary) => {
+    if (conversationsBusy) return;
+    setConversationsBusy(true);
+    try {
+      await clientFetch<unknown>(`/api/v1/athena/conversations/${encodeURIComponent(conversation.id)}/archive`, {
+        method: "POST",
+        body: JSON.stringify({}),
+      });
+      if (conversationId === conversation.id) startNewConversation();
+      await refreshConversations();
+    } catch {
+      setTransportNotice("That conversation could not be archived.");
+    } finally {
+      setConversationsBusy(false);
+    }
+  };
+
+  const deleteConversation = async (conversation: AthenaConversationSummary) => {
+    if (conversationsBusy) return;
+    setConversationsBusy(true);
+    try {
+      await clientFetch<unknown>(`/api/v1/athena/conversations/${encodeURIComponent(conversation.id)}`, {
+        method: "DELETE",
+      });
+      if (conversationId === conversation.id || viewingArchivedId === conversation.id) {
+        startNewConversation();
+      }
+      await refreshConversations();
+    } catch {
+      setTransportNotice("That conversation could not be deleted.");
+    } finally {
+      setConversationsBusy(false);
+    }
+  };
   const fileInputRef = useRef<HTMLInputElement>(null);
   const effectiveScope = scopeOverride?.scope ?? selectedScope;
   // The scope picker is a Today control: only Today supplies scopeOptions
@@ -405,10 +536,14 @@ export function AthenaWorkspace({
 
   const submitMessage = async (
     message: string,
-    options: { idempotencyKey?: string; addUserTurn?: boolean; selectedScope?: AthenaSelectedScope; photo?: string } = {}
+    options: { idempotencyKey?: string; addUserTurn?: boolean; selectedScope?: AthenaSelectedScope; photo?: string; dictation?: AthenaDictationInput; conversationId?: string } = {}
   ) => {
     const trimmed = message.trim();
     if (!trimmed || isSending || isSavingNote || dictating || photoBusy) return;
+    if (viewingArchivedId) {
+      setTransportNotice("This conversation is archived and read-only. Start a new conversation to continue.");
+      return;
+    }
 
     const idempotencyKey = options.idempotencyKey ?? createAthenaIdempotencyKey();
     // A retry replays the scope the original request was submitted with
@@ -432,7 +567,10 @@ export function AthenaWorkspace({
       const isStarterPrompt = (starters ?? STARTERS).some(
         (starter) => normalizeStarterText(starter) === normalized
       );
-      setTurns([{ id: userId, role: "user", text: trimmed, canAddToEstimate: !options.photo && trimmed !== selectedStarter && !isStarterPrompt }]);
+      const userTurn: ConversationTurn = { id: userId, role: "user", text: trimmed, canAddToEstimate: !options.photo && trimmed !== selectedStarter && !isStarterPrompt };
+      // Durable-conversation mode keeps the visible exchange; legacy mode
+      // replaces it (each submission independent).
+      setTurns((current) => (transport.conversationsEnabled ? [...current, userTurn] : [userTurn]));
       setSelectedStarter(null);
       setHandoffError(null);
     } else {
@@ -442,19 +580,47 @@ export function AthenaWorkspace({
     }
     setRetrySubmission(null);
     setDraft("");
+    setDictated(null);
     setIsSending(true);
+
+    // Voice provenance applies only to an unedited dictated draft and
+    // only while the voice flag is on; otherwise this is a text send
+    // (the server 404s voice sends while dark).
+    const dictation = options.dictation
+      ?? (transport.voiceEnabled && dictated && dictated.text.trim() === trimmed
+        ? { transcript: trimmed, ...dictated.provenance }
+        : undefined);
+    let activeConversationId = options.conversationId ?? conversationId ?? undefined;
+    if (!activeConversationId && transport.conversationsEnabled && options.addUserTurn !== false) {
+      try {
+        const created = await clientFetch<{ conversation: { id: string } }>("/api/v1/athena/conversations", {
+          method: "POST",
+          body: JSON.stringify({ selectedScope: submittedScope }),
+        });
+        activeConversationId = created.conversation.id;
+        setConversationId(activeConversationId);
+        setTransportNotice("");
+      } catch {
+        // Chat still works without persistence; say so instead of
+        // implying the exchange was preserved.
+        setTransportNotice("Conversation history could not be started; this exchange will not be preserved.");
+      }
+    }
 
     try {
       const result = await sendAthenaMessage({
         message: trimmed,
         photo: options.photo,
+        dictation,
+        conversationId: activeConversationId,
         selectedScope: submittedScope,
-        channel: "text",
+        channel: dictation ? "voice" : "text",
         viewportClass: typeof window !== "undefined" && window.innerWidth < 768 ? "compact" : "regular",
         idempotencyKey,
       });
       const resultId = nextTurnIdRef.current++;
       setTurns((current) => [...current, { id: resultId, role: "athena", text: result.summary, result }]);
+      if (transport.conversationsEnabled && !compact) void refreshConversations();
       // A typed terminal envelope means the backend outcome is known. Do not
       // replay that recorded result with the same idempotency key. Same-key
       // retry is reserved for thrown transport/runtime failures where the
@@ -464,7 +630,7 @@ export function AthenaWorkspace({
       // ambiguous/retryable. Validation, auth, feature-disabled, and conflict
       // responses require a changed input/session/deployment state instead.
       if (isAthenaRetryableClientError(error)) {
-        setRetrySubmission({ message: trimmed, idempotencyKey, selectedScope: submittedScope, photo: options.photo });
+        setRetrySubmission({ message: trimmed, idempotencyKey, selectedScope: submittedScope, photo: options.photo, dictation, conversationId: activeConversationId });
       } else {
         setRetrySubmission(null);
       }
@@ -602,6 +768,51 @@ export function AthenaWorkspace({
 
       <div className={cn(sheetMode ? "flex flex-1 flex-col" : "grid gap-4", !compact && "xl:grid-cols-[220px_minmax(0,1fr)]")}>
         {!compact ? <aside className="grid content-start gap-4">
+          {transport.conversationsEnabled ? (
+          <section aria-label="Conversations" className="rounded-2xl border border-border/70 bg-card p-4">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">Conversations</p>
+              <Button type="button" size="sm" variant="outline" onClick={startNewConversation} disabled={isSending || conversationsBusy}>
+                New
+              </Button>
+            </div>
+            <div className="mt-3 grid gap-2">
+              {conversations.length === 0 ? (
+                <p className="text-xs leading-5 text-muted-foreground">No saved conversations yet. Your next exchange starts one.</p>
+              ) : conversations.map((conversation) => {
+                const isCurrent = conversationId === conversation.id || viewingArchivedId === conversation.id;
+                return (
+                  <div key={conversation.id} className={cn("rounded-xl border px-3 py-2.5", isCurrent ? "border-primary/50 bg-primary/5" : "border-border/60 bg-background/70")}>
+                    <button
+                      type="button"
+                      className="block w-full text-left"
+                      onClick={() => void resumeConversation(conversation)}
+                      disabled={isSending || conversationsBusy}
+                      aria-current={isCurrent ? "true" : undefined}
+                    >
+                      <span className="block truncate text-sm font-medium text-foreground">{conversationTitle(conversation)}</span>
+                      <span className="mt-0.5 block text-xs text-muted-foreground">
+                        {conversation.status === "archived" ? "Archived · " : ""}{conversation.turnCount} turns
+                        {conversation.lastActivityAt ? ` · ${new Date(conversation.lastActivityAt).toLocaleDateString()}` : ""}
+                      </span>
+                    </button>
+                    <div className="mt-2 flex gap-2">
+                      {conversation.status === "active" ? (
+                        <Button type="button" size="sm" variant="outline" onClick={() => void archiveConversation(conversation)} disabled={conversationsBusy}>
+                          Archive
+                        </Button>
+                      ) : null}
+                      <Button type="button" size="sm" variant="outline" onClick={() => void deleteConversation(conversation)} disabled={conversationsBusy}>
+                        Delete
+                      </Button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+            <p className="mt-3 text-xs leading-5 text-muted-foreground">Saved for your account only. Delete removes a conversation and its turns.</p>
+          </section>
+          ) : null}
           <section className="rounded-2xl border border-border/70 bg-card p-4">
             <div className="flex items-center justify-between gap-2">
               <p className="text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">Selected context</p>
@@ -628,6 +839,7 @@ export function AthenaWorkspace({
                   onClick={() => {
                     setDraft(starter);
                     setSelectedStarter(starter);
+                    setDictated(null);
                   }}
                   className="flex min-h-11 items-center justify-between gap-3 rounded-xl border border-border/70 bg-background/70 px-3 py-2 text-left text-sm font-medium text-foreground transition-colors hover:border-primary/40 hover:bg-muted/40"
                 >
@@ -644,7 +856,7 @@ export function AthenaWorkspace({
           <div className="border-b border-border/70 px-4 py-4 sm:px-5">
             <h2 id="athena-workspace-heading" className="font-heading text-lg font-semibold">Athena Workspace</h2>
             <p className="mt-1 text-sm text-muted-foreground">Tell me what you’re trying to build or fix, and I’ll turn it into TradeOS work.</p>
-            <p className="mt-1 text-xs text-muted-foreground">Each submission is independent in this build; include the detail Athena needs in each request.</p>
+            <p className="mt-1 text-xs text-muted-foreground">{transport.conversationsEnabled ? "This conversation is preserved for your account; Athena can use earlier turns in it." : "Each submission is independent in this build; include the detail Athena needs in each request."}</p>
           </div>
           ) : null}
 
@@ -669,7 +881,7 @@ export function AthenaWorkspace({
                   <button
                     key={starter}
                     type="button"
-                    onClick={() => { setDraft(starter); setSelectedStarter(starter); }}
+                    onClick={() => { setDraft(starter); setSelectedStarter(starter); setDictated(null); }}
                     className="inline-flex min-h-11 items-center rounded-lg border border-border bg-background/70 px-3 py-2 text-left text-sm text-foreground transition-colors hover:border-primary/40 hover:bg-muted/40"
                   >
                     {starter}
@@ -697,6 +909,7 @@ export function AthenaWorkspace({
                     <div className="ml-auto max-w-[88%] rounded-2xl rounded-br-md bg-foreground px-4 py-3 text-sm leading-6 text-background">
                       <p className="mb-1 text-[10px] font-semibold uppercase tracking-[0.15em] text-background/65">You</p>
                       {turn.text}
+                      {turn.attachmentLabel ? <p className="mt-1 text-xs text-background/70">{turn.attachmentLabel}</p> : null}
                     </div>
                     {canCreateEstimate && estimateHandoffIdentity && turn.canAddToEstimate ? (
                       <div className="flex justify-end">
@@ -760,6 +973,8 @@ export function AthenaWorkspace({
                       addUserTurn: false,
                       selectedScope: retrySubmission.selectedScope,
                       photo: retrySubmission.photo,
+                      dictation: retrySubmission.dictation,
+                      conversationId: retrySubmission.conversationId,
                     })
                   }
                 >
@@ -866,6 +1081,7 @@ export function AthenaWorkspace({
                       onChange={(event) => {
                         setDraft(event.target.value);
                         setSelectedStarter(null);
+                        if (dictated && event.target.value !== dictated.text) setDictated(null);
                       }}
                       placeholder={talkthroughMode ? "Give the scope in one go — customer, address, rate, work…" : composerPlaceholder ?? "Ask about your work…"}
                       maxLength={4000}
@@ -917,7 +1133,8 @@ export function AthenaWorkspace({
                     <Layers size={15} aria-hidden="true" /> Add scope
                   </Button>
                 ) : null}
-                {canOfferScope ? <p className="mt-3 text-xs leading-5 text-muted-foreground">Each submission is independent in this build. Selected scope and your authenticated permissions travel with this request; prior response text does not.</p> : null}
+                {canOfferScope ? <p className="mt-3 text-xs leading-5 text-muted-foreground">{transport.conversationsEnabled ? "Selected scope and your authenticated permissions travel with this request; earlier turns in this conversation are preserved for your account." : "Each submission is independent in this build. Selected scope and your authenticated permissions travel with this request; prior response text does not."}</p> : null}
+                {transportNotice ? <p role="status" className="mt-2 text-xs leading-5 text-muted-foreground">{transportNotice}</p> : null}
               </>
             ) : (
               <>
@@ -928,6 +1145,7 @@ export function AthenaWorkspace({
                   onChange={(event) => {
                     setDraft(event.target.value);
                     setSelectedStarter(null);
+                    if (dictated && event.target.value !== dictated.text) setDictated(null);
                   }}
                   placeholder={talkthroughMode ? "Give the scope in one go — customer, address, rate, work…" : composerPlaceholder ?? (selectedScope ? "Ask about the selected TradeOS work…" : "Ask Athena about your business or describe work to estimate…")}
                   maxLength={4000}
@@ -958,8 +1176,15 @@ export function AthenaWorkspace({
               <Button type="button" variant="outline" size="sm" disabled={isSending || isSavingNote || photoBusy} onClick={() => fileInputRef.current?.click()}>
                 <ImagePlus size={15} aria-hidden="true" /> {photoBusy ? "Preparing photo…" : "Add photo"}
               </Button>
-              <AthenaDictation disabled={isSending || isSavingNote} onListeningChange={setDictating} onTranscript={(text) => {
-                setDraft((current) => [current.trimEnd(), text].filter(Boolean).join(" ").slice(0, 4000));
+              <AthenaDictation disabled={isSending || isSavingNote} onListeningChange={setDictating} onTranscript={(text, provenance) => {
+                setDraft((current) => {
+                  const next = [current.trimEnd(), text].filter(Boolean).join(" ").slice(0, 4000);
+                  // Provenance covers the whole draft only when the draft
+                  // is exactly the dictated text; typed prefix text makes
+                  // this a text send (server enforces transcript match).
+                  setDictated(current.trim() ? null : { text: next, provenance });
+                  return next;
+                });
                 setSelectedStarter(null);
               }} />
               {talkthroughEnabled ? (
