@@ -397,6 +397,38 @@ staging or production, no merge/deploy while serving is paused.
 ## Manual discount / stated total — Lane A (2026-12-26, local/unpushed, dark)
 
 Contractor-entered discount or stated pre-tax total in the estimate builder Price stage (Crowell pattern: 27h × $30 = $810 → Discount −$10.00 → $800.00), distinct from the Athena stated-total parser whose variance≠0 refusal (§12) is untouched. Fixed dollars off the pre-tax sell price in `recalculate()`; proposal/portal (whole-dollar)/PDF summary/send snapshot/invoice `Discount` line all foot. Guards refuse over-discount, negative, NaN/Infinity, and past-`Decimal(14,2)` values in controller + service. Additive migration `20261226210000_add_estimate_manual_discount`; entry dark behind `ESTIMATE_MANUAL_DISCOUNT_ENABLED` (default OFF), stored discount always foots, clearing always works. Built local/unpushed on `local/lane-a-stated-total-dec26`; not merged, not deployed, production entry still blocked by the serving pause.
+## Simplified Site Visit capture — implemented in draft PR #1670, not merged (2026-12-27)
+
+Branch `prep/site-visit-simple-dec27` (draft PR #1670, `status:do-not-merge`,
+stacked on `prep/lane6-athena-enable-dec26` / #1631) simplifies project
+intake per Billy's approved Dec 27, 2026 mockup: header
+(project/customer/address/time) with Start capture/Reschedule, one Capture
+card (photos plus exactly two note boxes — Scope notes and
+Punch/materials), a Last visit strip, photos linked to the visit, and
+Finish Visit → Build estimate. Cut from the page: summary tiles,
+readiness/summary/measurements cards, the Athena material-intake panel
+mount, GPS, arrival/departure, measurements inputs/readout, and the
+transcript/customer/safety/materials note boxes; the workspace Site Visits
+tab becomes a read-only list linking to intake. Stored
+`detailsJson`/`measurementsJson` stay readable there because capture now
+merges server-side instead of replacing. The latest visit can be edited in
+place via `?edit=latest` (pending scheduled visit takes precedence);
+Finish Visit semantics (`complete: true`) and `?job=` continuity (S067)
+are unchanged. Three audit traps are fixed: capture gating mirrors the
+backend exactly (`canCaptureSiteVisit` — `crm.write` roles
+owner/admin/dispatcher/estimator capture; technician/viewer see a
+read-only notice, no ungated 403); completing a scheduled visit preserves
+schedule prep notes into `detailsJson.prepNotes` instead of overwriting
+them, with `photoFileIds` unioned across retries/edits; and a
+photo-failure retry reuses the saved visit (`savedSiteVisitId` plus a
+per-submission `captureRequestKey` idempotency check) instead of creating
+a duplicate. Photos link via `detailsJson.photoFileIds` — no migration, no
+`siteVisitId` column; legacy unlinked photos fall back to a "Project
+photos" panel. Not merged, not deployed, nothing enabled: Billy's pixel
+pass and, at serving restore, #1631 landing (or retarget/rebase) plus
+staging signed-in proof (capture → linked photos → Finish Visit → Build
+estimate; technician read-only view; prep notes preserved) remain the
+gates.
 
 ## Athena Q4 actuals learning — first slice on branch, dark, not enabled (2026-12-24)
 

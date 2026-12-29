@@ -74,7 +74,10 @@ test("cleanup failures cannot replace the original intake error", () => {
   const catchSource = source.slice(catchIndex);
 
   assert.match(catchSource, /try \{[\s\S]*const \{ error: removeError \} = await supabase\.storage\.from\(bucket\)\.remove\(\[\.\.\.storagePathsToRemove\]\)[\s\S]*\} catch \(cleanupError\) \{/);
-  assert.match(catchSource, /return \{ error: actionErrorMessage\(err, \{ action: "createSiteVisitAction", projectId \}\) \}/);
+  // The original error is preserved verbatim in the returned message; when
+  // the visit already saved, its id rides along so the retry reuses it.
+  assert.match(catchSource, /const message = actionErrorMessage\(err, \{ action: "createSiteVisitAction", projectId \}\)/);
+  assert.match(catchSource, /savedSiteVisitId,/);
 });
 
 test("document upload proves project visibility before creating a storage object", () => {
@@ -152,12 +155,22 @@ test("Finish Visit submits explicit completion so notes-only capture completes t
   assert.match(readCreateSiteVisitActionSource(), /complete: true/);
 });
 
-test("site visit capture strictly parses arrival and departure in org timezone", () => {
+test("simplified capture sends two note boxes and reuses the visit on photo-failure retry", () => {
   const source = readCreateSiteVisitActionSource();
-  assert.match(source, /parseZonedDateTimeLocal\(arrivalAt, timeZone\)/);
-  assert.match(source, /parseZonedDateTimeLocal\(departureAt, timeZone\)/);
-  assert.match(source, /Departure must be at or after arrival/);
-  assert.match(source, /scheduledVisitId \? "PATCH" : "POST"/);
+  // Exactly two note boxes: scope notes + punch/materials. Arrival/departure
+  // and the other cut fields are no longer parsed or sent (stored values
+  // stay readable; the backend merges detailsJson).
+  assert.match(source, /formData\.get\("notes"\)/);
+  assert.match(source, /splitTextareaLines\(String\(formData\.get\("punchMaterials"\)/);
+  assert.doesNotMatch(source, /arrivalAt|departureAt|formData\.get\("gps"\)|formData\.get\("transcript"\)/);
+  assert.match(source, /visitId \? "PATCH" : "POST"/);
+  // Photo failure after the visit saved hands the id back for reuse, and
+  // the captureRequestKey covers a lost response.
+  assert.match(source, /savedSiteVisitId/);
+  assert.match(source, /captureRequestKey/);
+  assert.match(source, /won’t create a duplicate/);
+  // Uploaded photos link to the visit.
+  assert.match(source, /photoFileIds: persistedPhotoFiles\.map/);
 });
 
 test("project-file storage mutations use the service-role admin client, not the user-token client", () => {
