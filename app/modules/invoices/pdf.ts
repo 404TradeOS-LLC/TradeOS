@@ -97,7 +97,7 @@ export async function renderInvoicePdf(invoice: InvoiceForPdf, opts: { brand: Do
     }
 
     drawPaymentFocus(doc, fonts, invoice);
-    drawSectionHeading(doc, fonts, "Scope", 40);
+    drawSectionHeading(doc, fonts, "Scope", 40, brand.colors.accent);
     drawLineItemTable(
       doc,
       fonts,
@@ -110,8 +110,8 @@ export async function renderInvoicePdf(invoice: InvoiceForPdf, opts: { brand: Do
         };
       }),
     );
-    drawPaymentSchedule(doc, fonts, invoice);
-    if (invoice.notes) drawInvoiceNotes(doc, fonts, invoice.notes);
+    drawPaymentSchedule(doc, fonts, invoice, brand.colors.accent);
+    if (invoice.notes) drawInvoiceNotes(doc, fonts, invoice.notes, brand.colors.accent);
     // No Terms section: the invoice record carries no terms text, and the
     // design's "Due within 7 calendar days…" copy is Figma copy, not a
     // product fact — rendering it would put payment terms in the
@@ -180,11 +180,11 @@ function drawPaymentFocus(doc: any, fonts: CopperlineFonts, invoice: InvoiceForP
 }
 
 /** Payment schedule section (invoice body `430:4380`). */
-function drawPaymentSchedule(doc: any, fonts: CopperlineFonts, invoice: InvoiceForPdf): void {
+function drawPaymentSchedule(doc: any, fonts: CopperlineFonts, invoice: InvoiceForPdf, accentColor?: string | null): void {
   // No due date and nothing paid: omit the section rather than printing
   // a "to be confirmed" placeholder (Dec 27, no placeholder sections).
   if (!invoice.dueDate && invoice.paidAmount <= 0) return;
-  drawSectionHeading(doc, fonts, "Payment Schedule", 24);
+  drawSectionHeading(doc, fonts, "Payment Schedule", 24, accentColor);
   const { left } = bounds(doc);
   if (invoice.dueDate) {
     doc
@@ -200,8 +200,8 @@ function drawPaymentSchedule(doc: any, fonts: CopperlineFonts, invoice: InvoiceF
 }
 
 /** Customer-facing notes section, only when the contractor wrote one. */
-function drawInvoiceNotes(doc: any, fonts: CopperlineFonts, notes: string): void {
-  drawSectionHeading(doc, fonts, "Notes", 24);
+function drawInvoiceNotes(doc: any, fonts: CopperlineFonts, notes: string, accentColor?: string | null): void {
+  drawSectionHeading(doc, fonts, "Notes", 24, accentColor);
   const { left, right } = bounds(doc);
   doc.font(fonts.body).fontSize(10).fillColor(COPPERLINE_INK).text(notes, left, doc.y, { width: right - left });
   doc.moveDown(1);

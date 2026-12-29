@@ -290,11 +290,11 @@ function drawItemLine(
   doc.moveDown(0.45);
 }
 
-function drawSignatureBlock(doc: any, fonts: CopperlineFonts, labels: string[]): void {
+function drawSignatureBlock(doc: any, fonts: CopperlineFonts, labels: string[], accentColor?: string | null): void {
   const { left, right } = bounds(doc);
   // NO SPLIT: signatures stay together on one page.
   ensureSpace(doc, 44 + labels.length * 52);
-  drawSectionHeading(doc, fonts, "Sign-off", 40);
+  drawSectionHeading(doc, fonts, "Sign-off", 40, accentColor);
   const colWidth = (right - left - 24) / 2;
   labels.forEach((label, index) => {
     const x = left + (index % 2) * (colWidth + 24);
@@ -333,7 +333,7 @@ async function renderFieldDoc(
     drawTitleRow(doc, opts.brand, fonts, title, input);
     drawBody(doc, fonts);
     if (input.notes) {
-      drawSectionHeading(doc, fonts, "Notes");
+      drawSectionHeading(doc, fonts, "Notes", 24, opts.brand.accent);
       drawParagraph(doc, fonts, input.notes);
     }
     stampPageNumbers(doc, fonts);
@@ -353,7 +353,7 @@ export function renderScopeOfWorkPdf(input: ScopeOfWorkInput, opts: CopperlineFi
   const excluded = visible.filter((item) => item.disposition === "excluded");
   return renderFieldDoc(opts, "Scope of Work", input, (doc, fonts) => {
     drawBaseMeta(doc, fonts, input);
-    drawSectionHeading(doc, fonts, "Included Work", 40);
+    drawSectionHeading(doc, fonts, "Included Work", 40, opts.brand.accent);
     if (included.length === 0) {
       drawParagraph(doc, fonts, "No included work recorded.", true);
     } else {
@@ -376,7 +376,7 @@ export function renderScopeOfWorkPdf(input: ScopeOfWorkInput, opts: CopperlineFi
         drawItemLine(doc, fonts, item.title, item.detail, item.unverified);
       }
     }
-    drawSectionHeading(doc, fonts, "Exclusions", 32);
+    drawSectionHeading(doc, fonts, "Exclusions", 32, opts.brand.accent);
     drawParagraph(
       doc,
       fonts,
@@ -390,7 +390,7 @@ export function renderScopeOfWorkPdf(input: ScopeOfWorkInput, opts: CopperlineFi
         drawItemLine(doc, fonts, item.title, item.detail, item.unverified);
       }
     }
-    drawSectionHeading(doc, fonts, "Assumptions");
+    drawSectionHeading(doc, fonts, "Assumptions", 24, opts.brand.accent);
     drawBulletList(doc, fonts, input.assumptions ?? [], "No assumptions recorded.");
   });
 }
@@ -405,7 +405,7 @@ export function renderWorkOrderPdf(input: WorkOrderInput, opts: CopperlineFieldO
       { label: "Assigned To", value: input.assignedTo ?? "Not assigned" },
       { label: "Scheduled", value: input.scheduledFor ? formatDocumentDate(input.scheduledFor) : "Not scheduled" },
     ]);
-    drawSectionHeading(doc, fonts, "Tasks", 40);
+    drawSectionHeading(doc, fonts, "Tasks", 40, opts.brand.accent);
     if (input.tasks.length === 0) {
       drawParagraph(doc, fonts, "No tasks recorded.", true);
     } else {
@@ -415,11 +415,11 @@ export function renderWorkOrderPdf(input: WorkOrderInput, opts: CopperlineFieldO
         drawItemLine(doc, fonts, `${mark} ${task.title}${area}`, task.detail);
       }
     }
-    drawSectionHeading(doc, fonts, "Materials");
+    drawSectionHeading(doc, fonts, "Materials", 24, opts.brand.accent);
     drawBulletList(doc, fonts, input.materials ?? [], "No materials recorded.");
-    drawSectionHeading(doc, fonts, "Safety Notes");
+    drawSectionHeading(doc, fonts, "Safety Notes", 24, opts.brand.accent);
     drawBulletList(doc, fonts, input.safetyNotes ?? [], "No safety notes recorded.");
-    drawSignatureBlock(doc, fonts, ["Crew lead", "Customer / site contact"]);
+    drawSignatureBlock(doc, fonts, ["Crew lead", "Customer / site contact"], opts.brand.accent);
   });
 }
 
@@ -435,7 +435,7 @@ export function renderSiteVisitReportPdf(
     drawBaseMeta(doc, fonts, input, [
       { label: "Visited By", value: input.visitedBy ?? "Not recorded" },
     ]);
-    drawSectionHeading(doc, fonts, "Observations", 40);
+    drawSectionHeading(doc, fonts, "Observations", 40, opts.brand.accent);
     if (input.observations.length === 0) {
       drawParagraph(doc, fonts, "No observations recorded.", true);
     } else {
@@ -446,16 +446,16 @@ export function renderSiteVisitReportPdf(
         drawItemLine(doc, fonts, observation.area, parts.join(" — ") || null, observation.unverified);
       }
     }
-    drawSectionHeading(doc, fonts, "Measurements");
+    drawSectionHeading(doc, fonts, "Measurements", 24, opts.brand.accent);
     drawBulletList(
       doc,
       fonts,
       (input.measurements ?? []).map((m) => `${m.label}: ${m.value}`),
       "No measurements recorded.",
     );
-    drawSectionHeading(doc, fonts, "Access Notes");
+    drawSectionHeading(doc, fonts, "Access Notes", 24, opts.brand.accent);
     drawBulletList(doc, fonts, input.accessNotes ?? [], "No access notes recorded.");
-    drawSectionHeading(doc, fonts, "Follow-ups");
+    drawSectionHeading(doc, fonts, "Follow-ups", 24, opts.brand.accent);
     drawBulletList(doc, fonts, input.followUps ?? [], "No follow-ups recorded.");
   });
 }
@@ -467,14 +467,14 @@ export function renderSiteVisitReportPdf(
 export function renderHandoverPdf(input: HandoverInput, opts: CopperlineFieldOptions): Promise<Buffer> {
   return renderFieldDoc(opts, "Project Handover", input, (doc, fonts) => {
     drawBaseMeta(doc, fonts, input);
-    drawSectionHeading(doc, fonts, "Completed Work", 40);
+    drawSectionHeading(doc, fonts, "Completed Work", 40, opts.brand.accent);
     drawBulletList(doc, fonts, input.completedItems, "No completed work recorded.");
-    drawSectionHeading(doc, fonts, "Punch Items Remaining");
+    drawSectionHeading(doc, fonts, "Punch Items Remaining", 24, opts.brand.accent);
     drawBulletList(doc, fonts, input.punchItems ?? [], "No punch items remaining recorded.");
-    drawSectionHeading(doc, fonts, "Care Notes");
+    drawSectionHeading(doc, fonts, "Care Notes", 24, opts.brand.accent);
     drawBulletList(doc, fonts, input.careNotes ?? [], "No care notes recorded.");
-    drawSectionHeading(doc, fonts, "Access Returned");
+    drawSectionHeading(doc, fonts, "Access Returned", 24, opts.brand.accent);
     drawBulletList(doc, fonts, input.accessReturned ?? [], "No access items recorded.");
-    drawSignatureBlock(doc, fonts, ["Contractor", "Customer"]);
+    drawSignatureBlock(doc, fonts, ["Contractor", "Customer"], opts.brand.accent);
   });
 }

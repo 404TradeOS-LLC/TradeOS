@@ -328,18 +328,18 @@ function drawItemLine(
 }
 
 /** Work Covered / Exclusions from scope items; removed filtered upstream. */
-function drawScopeSections(doc: any, fonts: CopperlineFonts, items: MoneyScopeItem[]): void {
+function drawScopeSections(doc: any, fonts: CopperlineFonts, items: MoneyScopeItem[], accentColor?: string | null): void {
   if (items.length === 0) return;
   const included = items.filter((item) => item.disposition === "included");
   const excluded = items.filter((item) => item.disposition === "excluded");
-  drawSectionHeading(doc, fonts, "Work Covered", 40);
+  drawSectionHeading(doc, fonts, "Work Covered", 40, accentColor);
   if (included.length === 0) {
     drawParagraph(doc, fonts, "No covered work recorded.", true);
   } else {
     for (const item of included) drawItemLine(doc, fonts, item.title, item.detail, item.unverified);
   }
   if (excluded.length > 0) {
-    drawSectionHeading(doc, fonts, "Exclusions", 32);
+    drawSectionHeading(doc, fonts, "Exclusions", 32, accentColor);
     drawParagraph(doc, fonts, "The following are not covered by this document.", true);
     for (const item of excluded) drawItemLine(doc, fonts, item.title, item.detail, item.unverified);
   }
@@ -364,7 +364,7 @@ async function renderMoneyDoc(
     drawTitleRow(doc, opts.brand, fonts, title, input);
     drawBody(doc, fonts);
     if (input.notes) {
-      drawSectionHeading(doc, fonts, "Notes");
+      drawSectionHeading(doc, fonts, "Notes", 24, opts.brand.accent);
       drawParagraph(doc, fonts, input.notes);
     }
     stampPageNumbers(doc, fonts);
@@ -392,7 +392,7 @@ export function renderPaymentReceiptPdf(
       { label: "Reference", value: input.reference?.trim() || "No reference recorded" },
       { label: "Invoice", value: input.invoiceNumber?.trim() || "Invoice not recorded" },
     ]);
-    drawSectionHeading(doc, fonts, "Amount Received", 40);
+    drawSectionHeading(doc, fonts, "Amount Received", 40, opts.brand.accent);
     const rows: Array<{ label: string; amount: string; emphasized?: boolean }> = [];
     if (input.invoiceTotal !== null && input.invoiceTotal !== undefined) {
       rows.push({ label: "INVOICE TOTAL", amount: formatAmount(input.invoiceTotal) });
@@ -413,7 +413,7 @@ export function renderPaymentReceiptPdf(
     if (input.unverified) {
       drawParagraph(doc, fonts, COPPERLINE_MONEY_UNVERIFIED_LABEL, true);
     }
-    drawScopeSections(doc, fonts, scopeItems);
+    drawScopeSections(doc, fonts, scopeItems, opts.brand.accent);
     drawParagraph(
       doc,
       fonts,
@@ -450,7 +450,7 @@ export function renderAccountStatementPdf(
       { label: "Period", value: period },
     ]);
 
-    drawSectionHeading(doc, fonts, "Activity", 40);
+    drawSectionHeading(doc, fonts, "Activity", 40, opts.brand.accent);
     const { left, right } = bounds(doc);
     const dateWidth = 78;
     const amountWidth = 110;
@@ -551,7 +551,7 @@ export function renderAccountStatementPdf(
       }
     }
 
-    drawSectionHeading(doc, fonts, "Summary", 40);
+    drawSectionHeading(doc, fonts, "Summary", 40, opts.brand.accent);
     const openingCents = parseMoneyToCents(input.openingBalance);
     const rows: Array<{ label: string; amount: string; emphasized?: boolean }> = [];
     if (openingCents !== null) {
@@ -583,7 +583,7 @@ export function renderAccountStatementPdf(
         true,
       );
     }
-    drawScopeSections(doc, fonts, scopeItems);
+    drawScopeSections(doc, fonts, scopeItems, opts.brand.accent);
     drawParagraph(
       doc,
       fonts,
@@ -788,7 +788,7 @@ export function renderCreditNotePdf(
     }
 
     if (lines.length > 0) {
-      drawSectionHeading(doc, fonts, "Credited Items", 40);
+      drawSectionHeading(doc, fonts, "Credited Items", 40, opts.brand.accent);
       for (const line of lines) {
         const amountText = formatAmount(line.amount);
         const title = `${line.description} — ${amountText}`;
@@ -815,7 +815,7 @@ export function renderCreditNotePdf(
       }
     }
 
-    drawSectionHeading(doc, fonts, "Credit", 40);
+    drawSectionHeading(doc, fonts, "Credit", 40, opts.brand.accent);
     // On a voided note every retained credit/balance figure is
     // historical only — the note applies no credit (4.6).
     const hist = isVoid ? " (VOID — HISTORICAL)" : "";
@@ -868,7 +868,7 @@ export function renderCreditNotePdf(
     if (input.unverified) {
       drawParagraph(doc, fonts, COPPERLINE_MONEY_UNVERIFIED_LABEL, true);
     }
-    drawScopeSections(doc, fonts, scopeItems);
+    drawScopeSections(doc, fonts, scopeItems, opts.brand.accent);
     drawParagraph(
       doc,
       fonts,

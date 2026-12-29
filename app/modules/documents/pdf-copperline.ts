@@ -550,7 +550,7 @@ export function drawMetaGrid(
  * hairline rule beneath, kept with the first `firstRowHeight` points of
  * content (the KEEP rule). Leaves `doc.y` below the rule.
  */
-export function drawSectionHeading(doc: any, fonts: CopperlineFonts, title: string, firstRowHeight = 24): void {
+export function drawSectionHeading(doc: any, fonts: CopperlineFonts, title: string, firstRowHeight = 24, accentColor?: string | null): void {
   const { left, right } = bounds(doc);
   const titleHeight = doc.font(fonts.displayBold).fontSize(12).heightOfString(title);
   ensureSpace(doc, titleHeight + 8 + firstRowHeight);
@@ -563,7 +563,7 @@ export function drawSectionHeading(doc: any, fonts: CopperlineFonts, title: stri
   doc.moveDown(0.35);
   // Copper rule (print style: rules carry the accent, never fills).
   doc.save();
-  doc.strokeColor(COPPERLINE_COPPER).lineWidth(1.5).moveTo(left, doc.y).lineTo(right, doc.y).stroke();
+  doc.strokeColor(resolveCopperlineAccent(accentColor)?.accent ?? COPPERLINE_COPPER).lineWidth(1.5).moveTo(left, doc.y).lineTo(right, doc.y).stroke();
   doc.restore();
   doc.moveDown(0.55);
 }

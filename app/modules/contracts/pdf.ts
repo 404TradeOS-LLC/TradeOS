@@ -83,8 +83,8 @@ export async function renderContractPdf(
     }
     drawDatumNavigation(doc, fonts, contract);
     drawScopeAndFinancial(doc, fonts, contract, opts.amountClaimLabel);
-    drawPaymentSchedule(doc, fonts, contract);
-    drawTermsAndAction(doc, fonts, contract);
+    drawPaymentSchedule(doc, fonts, contract, brand.colors.accent);
+    drawTermsAndAction(doc, fonts, contract, brand.colors.accent);
     drawSignatureBlocks(doc, brand, fonts, contract);
     drawTrustFooter(doc, brand, fonts);
 
@@ -204,11 +204,11 @@ function drawScopeAndFinancial(doc: any, fonts: CopperlineFonts, contract: Contr
  * surfaces (2026-12-21 decision; cent-exact ledger stays API-side).
  * Absent snapshot (legacy contract) renders nothing — no invented rows.
  */
-function drawPaymentSchedule(doc: any, fonts: CopperlineFonts, contract: ContractForPdf): void {
+function drawPaymentSchedule(doc: any, fonts: CopperlineFonts, contract: ContractForPdf, accentColor?: string | null): void {
   const milestones = contract.paymentMilestones ?? [];
   const note = contract.paymentTermsNote?.trim() ? contract.paymentTermsNote.trim() : null;
   if (milestones.length === 0 && !note) return;
-  drawSectionHeading(doc, fonts, "Payment schedule", 60);
+  drawSectionHeading(doc, fonts, "Payment schedule", 60, accentColor);
   const { left, right } = bounds(doc);
   for (const milestone of milestones) {
     const amount =
@@ -244,13 +244,13 @@ function drawPaymentSchedule(doc: any, fonts: CopperlineFonts, contract: Contrac
  * terms text can run for pages, and a side column would strand the
  * action panel on the first page while terms flow on.
  */
-function drawTermsAndAction(doc: any, fonts: CopperlineFonts, contract: ContractForPdf): void {
+function drawTermsAndAction(doc: any, fonts: CopperlineFonts, contract: ContractForPdf, accentColor?: string | null): void {
   // Contract terms are real contract body and render verbatim when
   // supplied; an empty terms text renders no section at all rather
   // than a "Terms unavailable." placeholder (Dec 27).
   const termsText = contract.termsText?.trim();
   if (termsText) {
-    drawSectionHeading(doc, fonts, "Terms", 60);
+    drawSectionHeading(doc, fonts, "Terms", 60, accentColor);
     doc.font(fonts.body).fontSize(10).fillColor(COPPERLINE_INK).text(termsText, bounds(doc).left, doc.y, { lineGap: 3 });
     doc.moveDown(1);
   }
@@ -286,7 +286,7 @@ function drawSignatureBlocks(doc: any, brand: DocumentFrameBrand, fonts: Copperl
   const blockHeight = 92;
   // KEEP + NO SPLIT: heading and both blocks stay on one page.
   ensureSpace(doc, 24 + blockHeight);
-  drawSectionHeading(doc, fonts, "Signatures", 40);
+  drawSectionHeading(doc, fonts, "Signatures", 40, brand.colors.accent);
   const top = doc.y;
   drawOneSignatureBlock(doc, fonts, left, top, blockWidth, blockHeight, `Contractor — ${brand.companyName}`, null, null);
   const customerName = contract.project.customer?.name ?? "Customer";

@@ -358,10 +358,10 @@ function drawRowRule(doc: any): void {
   doc.moveDown(0.45);
 }
 
-function drawSignatureBlock(doc: any, fonts: CopperlineFonts, labels: string[]): void {
+function drawSignatureBlock(doc: any, fonts: CopperlineFonts, labels: string[], accentColor?: string | null): void {
   const { left, right } = bounds(doc);
   ensureSpace(doc, 44 + labels.length * 52);
-  drawSectionHeading(doc, fonts, "Sign-off", 40);
+  drawSectionHeading(doc, fonts, "Sign-off", 40, accentColor);
   const colWidth = (right - left - 24) / 2;
   labels.forEach((label, index) => {
     const x = left + (index % 2) * (colWidth + 24);
@@ -386,12 +386,12 @@ function drawEstimatorAndTerms(
 ): void {
   const estimatorLines = resolveCopperlineEstimatorLines(opts);
   if (estimatorLines) {
-    drawSectionHeading(doc, fonts, "Estimator");
+    drawSectionHeading(doc, fonts, "Estimator", 24, opts.brand.accent);
     for (const line of estimatorLines) drawParagraph(doc, fonts, line);
   }
   const terms = resolveCopperlineTerms(opts.terms);
   if (terms) {
-    drawSectionHeading(doc, fonts, "Terms");
+    drawSectionHeading(doc, fonts, "Terms", 24, opts.brand.accent);
     drawParagraph(doc, fonts, terms);
   }
 }
@@ -440,7 +440,7 @@ async function renderRemainingDoc(
     ]);
     drawBody(doc, fonts, accent);
     if (input.notes) {
-      drawSectionHeading(doc, fonts, "Notes");
+      drawSectionHeading(doc, fonts, "Notes", 24, opts.brand.accent);
       drawParagraph(doc, fonts, input.notes);
     }
     drawEstimatorAndTerms(doc, fonts, opts);
@@ -487,12 +487,14 @@ export function renderSelectionsSignOffPdf(
       const y = doc.y;
       doc.font(fonts.bodyBold).fontSize(10.5).fillColor(COPPERLINE_INK)
         .text(item.label, left, y, { width: 262 });
+      let rowBottom = doc.y;
       doc.font(fonts.body).fontSize(9.5).fillColor(COPPERLINE_MUTED)
         .text(formatDocumentStatus(item.status ?? "action_required"), left + 270, y, { width: 110 });
+      rowBottom = Math.max(rowBottom, doc.y);
       doc.font(fonts.bodyBold).fontSize(10.5).fillColor(COPPERLINE_INK)
         .text(item.allowanceAmount == null ? "—" : formatDocumentWholeDollars(item.allowanceAmount),
           right - 108, y, { width: 100, align: "right" });
-      doc.y = Math.max(doc.y, y + 16);
+      doc.y = Math.max(rowBottom, doc.y, y + 16);
       if (detail) {
         doc.font(fonts.body).fontSize(9.5).fillColor(COPPERLINE_MUTED)
           .text(detail, left, doc.y + 1, { width: right - left });
@@ -509,10 +511,11 @@ export function renderSelectionsSignOffPdf(
         const y = doc.y;
         doc.font(fonts.body).fontSize(10).fillColor(COPPERLINE_INK)
           .text(allowance.description, left, y, { width: right - left - 120 });
+        const rowBottom = doc.y;
         doc.font(fonts.bodyBold).text(
           allowance.amount == null ? "Amount unavailable" : formatDocumentWholeDollars(allowance.amount),
           right - 108, y, { width: 100, align: "right" });
-        doc.y = Math.max(doc.y, y + 16);
+        doc.y = Math.max(rowBottom, doc.y, y + 16);
         doc.x = left;
         drawD2(doc, fonts, allowance);
         drawRowRule(doc);
@@ -525,7 +528,7 @@ export function renderSelectionsSignOffPdf(
       drawParagraph(doc, fonts,
         "Allowances are carried amounts for the selections above; differences are settled by change order.", true);
     }
-    drawSignatureBlock(doc, fonts, ["Customer", "Contractor"]);
+    drawSignatureBlock(doc, fonts, ["Customer", "Contractor"], accent.accent);
   });
 }
 
@@ -562,12 +565,14 @@ export function renderProjectSchedulePdf(
       const y = doc.y;
       doc.font(fonts.bodyBold).fontSize(10.5).fillColor(COPPERLINE_INK)
         .text(`${index + 1}. ${milestone.title}`, left, y, { width: 252 });
+      let rowBottom = doc.y;
       doc.font(fonts.body).fontSize(9.5).fillColor(COPPERLINE_MUTED)
         .text(when, left + 260, y, { width: 140 });
+      rowBottom = Math.max(rowBottom, doc.y);
       doc.font(fonts.body).fontSize(9.5)
         .text(milestone.status ? formatDocumentStatus(milestone.status) : "Planned",
           right - 108, y, { width: 100, align: "right" });
-      doc.y = Math.max(doc.y, y + 16);
+      doc.y = Math.max(rowBottom, doc.y, y + 16);
       if (detail) {
         doc.font(fonts.body).fontSize(9.5).fillColor(COPPERLINE_MUTED)
           .text(detail, left, doc.y + 1, { width: right - left });
@@ -577,9 +582,9 @@ export function renderProjectSchedulePdf(
       drawD2(doc, fonts, milestone);
       drawRowRule(doc);
     });
-    drawSectionHeading(doc, fonts, "Schedule Notes");
+    drawSectionHeading(doc, fonts, "Schedule Notes", 24, accent.accent);
     drawBulletList(doc, fonts, input.caveats ?? [], "No schedule notes recorded.");
-    drawSignatureBlock(doc, fonts, ["Customer acknowledgement", "Contractor"]);
+    drawSignatureBlock(doc, fonts, ["Customer acknowledgement", "Contractor"], accent.accent);
   });
 }
 
@@ -595,11 +600,11 @@ export function renderChangeOrderPdf(
   const lineTotal = (line: ChangeOrderLine): number | null =>
     line.lineCost ?? (line.quantity != null && line.unitCost != null ? line.quantity * line.unitCost : null);
   const total = lines.reduce((sum, line) => sum + (lineTotal(line) ?? 0), 0);
-  const hasTotal = lines.some((line) => lineTotal(line) != null);
+  const hasTotal = lines.length > 0 && lines.every((line) => lineTotal(line) != null);
   const title = input.coNumber != null ? `Change Order #${input.coNumber}` : "Change Order";
   return renderRemainingDoc(opts, title, "CHANGE ORDER", input, false, (doc, fonts, accent) => {
     const { left, right } = bounds(doc);
-    drawSectionHeading(doc, fonts, "Change");
+    drawSectionHeading(doc, fonts, "Change", 24, accent.accent);
     drawParagraph(doc, fonts, input.description);
     if (input.reason) drawParagraph(doc, fonts, `Reason: ${input.reason}`, true);
     drawTableBar(doc, fonts, accent, [
@@ -614,17 +619,20 @@ export function renderChangeOrderPdf(
       const y = doc.y;
       doc.font(fonts.bodyBold).fontSize(10.5).fillColor(COPPERLINE_INK)
         .text(line.description, left, y, { width: 242 });
+      let rowBottom = doc.y;
       doc.font(fonts.body).fontSize(10)
         .text(line.quantity == null ? "—"
           : `${formatDocumentNumber(line.quantity)}${line.unitOfMeasure ? ` ${line.unitOfMeasure}` : ""}`,
           left + 250, y, { width: 80 });
+      rowBottom = Math.max(rowBottom, doc.y);
       doc.text(line.unitCost == null ? "—" : formatDocumentCurrency(line.unitCost),
         left + 340, y, { width: 80 });
+      rowBottom = Math.max(rowBottom, doc.y);
       const amount = lineTotal(line);
       doc.font(fonts.bodyBold)
         .text(amount == null ? "Amount unavailable" : formatDocumentWholeDollars(amount),
           right - 88, y, { width: 80, align: "right" });
-      doc.y = Math.max(doc.y, y + 16);
+      doc.y = Math.max(rowBottom, doc.y, y + 16);
       doc.x = left;
       drawD2(doc, fonts, line);
       drawRowRule(doc);
@@ -645,7 +653,7 @@ export function renderChangeOrderPdf(
       }
     }
     drawFinancialSummary(doc, fonts, summary);
-    drawSectionHeading(doc, fonts, "Schedule Impact");
+    drawSectionHeading(doc, fonts, "Schedule Impact", 24, accent.accent);
     drawParagraph(doc, fonts,
       input.scheduleImpactDays == null
         ? "Schedule impact not recorded."
@@ -654,6 +662,6 @@ export function renderChangeOrderPdf(
           : `Adds ${input.scheduleImpactDays} day${Math.abs(input.scheduleImpactDays) === 1 ? "" : "s"} to the project schedule.`);
     drawParagraph(doc, fonts,
       "Work in this change order proceeds after customer signature. Amounts above are whole dollars; any resulting invoice is cent-exact.", true);
-    drawSignatureBlock(doc, fonts, ["Customer approval", "Contractor"]);
+    drawSignatureBlock(doc, fonts, ["Customer approval", "Contractor"], accent.accent);
   });
 }
