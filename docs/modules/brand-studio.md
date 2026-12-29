@@ -171,3 +171,16 @@ As of 2026-12-27, the following draft PRs were `status:do-not-merge` — not mer
 | --- | --- |
 | #1643 | feat(documents): dark Copperline field renderers — scope, work order, site visit, handover |
 | #1645 | feat(documents): dark Copperline money renderers — payment receipt, account statement |
+| #1669 | feat(documents): dark Copperline credit note renderer, synthetic only |
+
+Draft #1669 extends the Copperline money-document renderers with
+`renderCreditNotePdf` (`app/modules/documents/pdf-copperline-money.ts`),
+a dark, synthetic-only credit note presentation following Billy's
+Dec 27, 2026 decisions in `docs/copperline-credit-note-spec-dec26.md`
+(invoice-linked; positive "Credit" with ledger-supplied balances; tax
+mirrors the original invoice; fixed reasons plus note;
+credit-on-account only; CN numbering with void-and-reissue). Brand
+Studio remains the single branding/document-settings source for the
+renderer. No model, migration, route, send path, or ledger effect is
+wired — those stay separately gated, so no customer-facing credit note
+can be issued from this draft.

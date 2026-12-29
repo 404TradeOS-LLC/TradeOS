@@ -1,6 +1,16 @@
-# Copperline Credit Note — staged spec, GATE OPEN (Dec 26, 2026)
+# Copperline Credit Note — spec decided Dec 27, 2026; dark renderer built, model gated
 
-**Status: NOT BUILT. Blocked on Billy's accounting/money word.**
+**Status (Dec 27, 2026): Billy approved all 7 recommendations** —
+invoice-linked; positive "Credit" with ledger-supplied balances;
+tax mirrors the original invoice; fixed reasons + note;
+credit-on-account only (refunds separate); CN numbering with
+void-and-reissue; dedicated model LATER. The dark, synthetic-only
+renderer `renderCreditNotePdf` is built in
+`app/modules/documents/pdf-copperline-money.ts` (branch
+`copperline-creditnote-dec27`, stacked on `copperline-money-dec26`).
+**No model, migration, route, send path, or ledger effect exists** —
+each remains separately gated. The Dec 26 gate history below is kept
+for the record.
 Billy's Dec 26 22:32 EST approval covered git + npm in
 `~/workspace/tradeos-copperline-money-dec26` for Lane 1 Copperline money
 documents, local-only/unpushed. It did **not** approve Credit Note
@@ -54,8 +64,10 @@ drafted on request), the build mirrors the Receipt/Statement lane:
 
 ## Gate
 
-**Blocked:** Billy's accounting/money word on items 1–6.
-**Next:** Billy decides (options with Forge recommendation on
-request); then a dark renderer lane, then model/route lanes under
-their own gates. Merge order: after the print-header fix and the
-Receipt/Statement lane (see copperline promotion packet Dec 26).
+**Decided Dec 27, 2026:** Billy approved all 7 recommendations
+(packet `~/workspace/prep-dec27/copperline-decisions-packet.md` §4).
+Dark renderer lane done in this branch. **Still gated:** dedicated
+model + migration rehearsal (item 7, its own lane, Billy's production
+click), route/send wiring, and accountant confirmation of the tax
+treatment before first real use. Merge order: after the print-header
+fix and the Receipt/Statement lane (#1645).
