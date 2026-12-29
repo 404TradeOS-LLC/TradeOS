@@ -164,6 +164,26 @@ redirect), and Tier 1 items 1, 2, 8 gate dark enablement
 coverage). Dark features do not enable until their gates clear,
 staging proof passes, and Billy gives the enablement word.
 
+## Auth confirm public-origin redirect — draft held (2026-12-29)
+
+Branch `fix/auth-confirm-origin-dec29` (draft, held
+`status:do-not-merge`, not merged or deployed) fixes the sibling of the
+Tier 1 portal-redemption redirect (#1743, on `main` via #1747):
+`GET /auth/confirm` built both its success redirect and its
+`invalid-link` redirect from `request.url`, which behind Render's edge
+is `https://localhost:<port>`, sending password-recovery users to their
+own machine. The route now resolves the redirect target through
+`resolvePublicRedirectOrigin` (`web/src/lib/proxy-origin.ts`) — configured
+`APP_BASE_URL`/`NEXT_PUBLIC_APP_URL` first (HTTPS in production), then the
+edge-forwarded origin under `TRUST_PROXY` only, then a public request
+origin — and fails closed with a 500 before the single-use recovery
+code/token is consumed when no trusted public origin exists. Recovery
+identity verification, the `tradeos-recovery` marker cookie, and the
+`/reset-password` allowlist are unchanged; no flag, no send, no schema
+change. Regression coverage in
+`web/src/app/auth/confirm/route.test.ts` (APP_BASE_URL, trusted forwarded,
+invalid-link, fail-closed-without-consuming, local-dev).
+
 ## Project-detail payload narrowing + tenant-index declarations — draft PR #1666 (2026-12-27)
 
 Draft PR #1666 (`prep/quality-remainder-dec27`, held
