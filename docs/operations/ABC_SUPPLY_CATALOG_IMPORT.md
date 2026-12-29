@@ -80,7 +80,7 @@ only, `abc-sandbox` environment, exact confirmation
 | Input | Meaning |
 |---|---|
 | `dry_run` (default `true`) | Count what would change; write nothing, create no run row. Always run this first. |
-| `max_pages` (default `3`) | Bound the run to N 1000-item pages. `0` = all 259 pages (~1.5 h provider time). |
+| `max_pages` (default `3`) | Bound the run to N 1000-item pages. `0` = all pages (263 at the 2026-12-14 total of 262,865 items, ~1.5 h provider time). |
 | `resume_run_id` | Resume an interrupted run by its run id — only against a persistent database that holds the run row (not this workflow's disposable database, which does not persist between dispatches). |
 | `resume_to_completion` (default `false`) | After a bounded write ends `partial`, resume it to completion in the same job against the same disposable database. |
 | `second_run` (default `false`) | After a full import, run the identical import again and require 0 adds / 0 updates. |
@@ -196,7 +196,9 @@ Not yet wired (deliberate; each needs its own reviewed step):
 ## The recommended sequence for a first full import
 
 1. **Dry-run, bounded:** dispatch with `dry_run = true`, `max_pages = 3`.
-   Verify the summary: provider totals 258,494 items / 259 pages, counts
+   Verify the summary: current provider totals (262,865 items / 263 pages
+   at the 2026-12-14 import; totals move, so reconcile against the
+   run's own reported total, not a number in this runbook), counts
    sane, stored rows still 0 (the workflow asserts this).
 2. **Bounded write, then resume in the same dispatch:** dispatch with
    `dry_run = false`, `max_pages = 3`, `resume_to_completion = true`.
@@ -240,26 +242,28 @@ included storage from the dashboard for refs `qfbgdkbamfaasmtjfyru`
 (staging) / `kssaceuetdjwfqnbzhly` (prod) — record the numbers on #735
 when the check runs.
 
-## Staging target is blocked (exact owner action)
+## Staging target placement (resolved 2026-12-05; first import 2026-12-14)
 
-No single GitHub environment holds both halves of a staging import: the
-`abc-sandbox` environment holds only the ABC client credentials (no
-database secret) and the `staging` environment holds only
-`STAGING_DATABASE_ADMIN_URL` / `STAGING_APP_DB_ROLE_PASSWORD` (no ABC
-credentials); a job runs under exactly one environment, and passing
+No single GitHub environment originally held both halves of a staging
+import: the `abc-sandbox` environment held only the ABC client
+credentials (no database secret) and the `staging` environment held
+only `STAGING_DATABASE_ADMIN_URL` / `STAGING_APP_DB_ROLE_PASSWORD` (no
+ABC credentials); a job runs under exactly one environment, and passing
 258k provider items between jobs would need a payload upload, which is
-forbidden. **Decision (recorded 2026-12-04, this PR's workflow):** the
-Layerbase writer URL goes into the `abc-sandbox` environment as
+forbidden. **Decision (recorded 2026-12-04):** the Layerbase writer URL
+goes into the `abc-sandbox` environment as
 `ABC_CATALOG_WRITE_DATABASE_URL`, beside the ABC credentials already
 there — the minimal change, keeping the `staging` environment free of
-sandbox API credentials. The persistent workflow
-`.github/workflows/abc-layerbase-staging-import.yml` is written for that
-placement (see "Persistent Layerbase staging workflow" below).
-**Owner action still open:** the secret does not exist yet — no
-passwords or connection URLs exist in any accessible store, and the
-Layerbase hostname lives only in Billy's Layerbase dashboard. Until the
-owner places it, the workflow fails closed at its wiring step and must
-not be dispatched.
+sandbox API credentials. That placement is done: the #1305 bootstrap
+was applied and verified and the writer secret placed on 2026-12-05,
+and the first full import into the persistent Layerbase staging
+database completed on 2026-12-14 (262,865 items, zero drift). The
+persistent workflow `.github/workflows/abc-layerbase-staging-import.yml`
+is the governed path for every refresh (see "Persistent Layerbase
+staging workflow" below); it still fails closed at its wiring step if
+the secret is ever missing or malformed. Keeping the catalog current
+from here is the maintain leg: see "Staleness and the 7-day delta
+window" below.
 
 ## Persistent Layerbase staging workflow (separate from the disposable workflow)
 
@@ -269,16 +273,19 @@ not be dispatched.
 staging database `tradeos_abc_catalog_staging` (5 GiB Free shared cap)
 and is the only workflow that may write to it. It never touches the
 disposable workflow's database, the application's Supabase database, or
-production. Prerequisites, in order: the #1305 bootstrap applied to the
-Layerbase database; the owner-placed `ABC_CATALOG_WRITE_DATABASE_URL`
-secret in `abc-sandbox` (writer-role URL, `sslmode=verify-full`); ABC
-supplier clearance for the interim store still standing. Until the
-secret exists the workflow fails closed at its wiring step.
+production. Prerequisites, all in place since the 2026-12-14 full
+import and re-asserted by the preflight job on every dispatch: the
+#1305 bootstrap applied to the Layerbase database (including the
+hierarchy-seed checkpoint columns); the owner-placed
+`ABC_CATALOG_WRITE_DATABASE_URL` secret in `abc-sandbox` (writer-role
+URL, `sslmode=verify-full`); ABC supplier clearance for the interim
+store still standing. If the secret is ever missing or malformed the
+workflow fails closed at its wiring step.
 
 | Input | Meaning |
 |---|---|
 | `dry_run` (default `true`) | Count what would change; write nothing, create no run row. Always run this first. On a persistent database the workflow asserts stored counts UNCHANGED (not zero — a previous import may already hold rows). |
-| `max_pages` (default `3`) | Bound the run to N 1000-item pages. `0` = all 259 pages (~1.5 h provider time). |
+| `max_pages` (default `3`) | Bound the run to N 1000-item pages. `0` = all pages (263 at the 2026-12-14 total of 262,865 items, ~1.5 h provider time). |
 | `resume_run_id` | Resume an interrupted run by its run id — runs the separate `resume` job, which continues from `checkpoint_page + 1` against this persistent database. This is the durable-path proof the disposable workflow cannot do. |
 | `resume_to_completion` (default `false`) | After a bounded write ends `partial`, resume it to completion in the same job. Bounded stops only — a capacity pause is never resumed automatically. |
 | `second_run` (default `false`) | After a full import, run the identical import again and require 0 adds / 0 updates. |
@@ -299,13 +306,12 @@ probe row left behind. The headroom gate measures live usage and
 requires `capacity − used ≥ db_min_free_bytes`; without a capacity
 figure the run fails closed.
 
-Capacity (`#1267` reconciliation): the workflow adopts #1267's reserve
-semantics (256 MiB default, 128 MiB minimum, per-batch checks inside
-the importer once #1267 lands) without assuming #1267 merged. It
-always exports `ABC_CATALOG_DB_MIN_FREE_BYTES` and passes
-`--db-min-free-bytes` only when the checked-out CLI supports the flag
-(on `main` the flag is unknown and would throw); the preflight reserve
-gate holds either way, and on `main` the importer's 2 GiB startup gate
+Capacity (`#1267`, landed): reserve semantics are 256 MiB default,
+128 MiB minimum, with per-batch checks inside the importer. The
+workflow always exports `ABC_CATALOG_DB_MIN_FREE_BYTES` and passes
+`--db-min-free-bytes` when the checked-out CLI supports the flag (the
+grep guard stays so an older checkout cannot throw); the preflight
+reserve gate holds either way, and the importer's 2 GiB startup gate
 additionally applies. A capacity pause
 (`catalog_import_capacity_pause`, #1267 only) ends a run `partial`
 with its checkpoint preserved and is never resumed automatically: the
@@ -316,7 +322,8 @@ Recommended sequence for a first durable import (same shapes as the
 disposable workflow, against the persistent target):
 
 1. **Dry-run, bounded:** dispatch with `dry_run = true`,
-   `max_pages = 3`. Verify provider totals 258,494 items / 259 pages
+   `max_pages = 3`. Verify the current provider totals (262,865 items /
+   263 pages at the 2026-12-14 import; totals move)
    and stored counts unchanged.
 2. **Bounded write, then cross-dispatch resume:** dispatch with
    `dry_run = false`, `max_pages = 3`. Note the run id from the step
@@ -336,6 +343,134 @@ Failure codes and recovery are the same table as above, plus
 — free space, then resume manually with `--resume <run-id>`; never
 auto-resumed. `catalog_import_headroom_unconfigured` on this workflow
 means `db_capacity_bytes` was not supplied.
+
+## Staleness and the 7-day delta window (maintain leg)
+
+Current state (2026-12-24): the first full import completed on
+2026-12-14 — 262,865 items stored in the staging Layerbase database,
+zero drift — and nothing has refreshed the catalog since. There is no
+delta sync and no schedule yet: every `.github/workflows/abc-*.yml`
+workflow is `workflow_dispatch`-only, so the catalog is ~10 days stale
+and ages until an operator dispatches a refresh. This is the interim
+sandbox store only; ABC production access is separate issue #719 and
+is not touched by anything in this section.
+
+### The 7-day rule
+
+ABC's delta read (`sinceLastModifiedDateTime`) reaches back **at most
+7 days**. That makes the age of the last *successful* sync the deciding
+fact for every refresh:
+
+| Age of last successful sync | Refresh path |
+|---|---|
+| Under 5 days | Delta is safe once the delta importer lands; daily cadence keeps it here. |
+| 5 to under 7 days | Delta is still valid but urgent — fewer than 2 days of slack; repair the sync path now. |
+| **7 days or more** | **Delta can no longer reconcile the catalog.** Changes older than the window would be silently missed. Run a **full reconciliation first** (below), then resume daily delta. |
+| No successful sync recorded | Full import first; a delta cannot establish the catalog. |
+
+A full reconciliation is not a wipe-and-reload: dispatch
+`abc-layerbase-staging-import.yml` with `dry_run = false`,
+`max_pages = 0` (add `second_run = true` when proving idempotence).
+The content-hash upsert reconciles provider rows against the stored
+rows — unchanged items are 0 adds / 0 updates, changed items update in
+place, new items insert. Never truncate or purge the stored catalog to
+"start clean"; there is no delete path by design (see "Rollback").
+
+As of 2026-12-24 the last successful sync is ~10 days old, so the next
+refresh is a full reconciliation, not a delta — even after the delta
+importer lands, its first run must wait for that full pass to bring
+the catalog back inside the window.
+
+### How to check the last sync
+
+Read-only against `tradeos_abc_catalog_staging` (reader role or an
+operator session; timestamps and counts only):
+
+```sql
+-- Last successful sync and its age. last_full_sync_at advances only on
+-- a succeeded full run; last_delta_at is still null until a delta
+-- importer exists and succeeds. A failed or partial run advances
+-- neither, so this age is the honest staleness figure.
+select id,
+  last_full_sync_at,
+  last_delta_at,
+  greatest(last_full_sync_at, last_delta_at) as last_successful_sync_at,
+  now() - greatest(last_full_sync_at, last_delta_at) as sync_age,
+  last_seen_total_items,
+  last_seen_total_pages,
+  last_successful_run_id
+from abc_catalog_sync_state
+where id = 'abc-catalog';
+```
+
+Cross-check with the latest run rows ("Inspecting a run" below): the
+newest `succeeded` run's `finished_at` should match
+`last_successful_sync_at`. If `sync_age` is 7 days or more, follow the
+full-reconciliation path above — do not dispatch a delta and hope the
+provider returns more than its window.
+
+### Scheduled delta (gated draft, not enabled)
+
+`.github/workflows/abc-layerbase-delta-sync.yml` drafts the daily
+maintain leg: a daily 08:17 UTC schedule plus manual dispatch, in the
+`abc-sandbox` environment with the same secret names as the full
+import. It is **fail-closed and not enabled**: the job is skipped
+unless the repository variable
+`TRADEOS_ABC_CATALOG_DELTA_SYNC_ENABLED` is exactly `true` (repo
+convention, cf. `TRADEOS_MERGE_QUEUE_ENABLED`), a manual dispatch also
+requires the exact confirmation `SYNC_ABC_SANDBOX_CATALOG_DELTA`, the
+job refuses to run while no delta importer exists in the checkout, it
+refuses when the last successful sync is outside the 7-day window
+(naming the full-reconciliation recovery), and its final step is an
+explicit not-implemented failure. Enabling the variable early yields
+red runs and zero writes, never a silent partial sync.
+
+Enabling order (also in the workflow header): land the delta importer
+(`sinceLastModifiedDateTime` support, a `--delta` CLI mode, run kind
+`delta`, `last_delta_at` advanced only on success, same advisory lock /
+headroom / price-key guards as full import); replace the
+not-implemented step with the real invocation and report validation;
+full-reconcile first if outside the window; prove one manual
+`dry_run = true` dispatch and one live manual dispatch; only then set
+the enable variable. Unsetting the variable disables the schedule.
+
+### Inactive items and tombstones
+
+Deactivation is a tombstone, never a delete. When the provider returns
+an item with status `Inactive`, the importer stores/updates its row
+with `is_displayable = false` and counts it in `items_deactivated`;
+the row, its history, and any tenant links survive, and a later
+reactivation is an ordinary hash update back to displayable. The
+delta importer must keep exactly this semantics.
+
+One gap to know before relying on freshness: the current full importer
+does **not** sweep items that simply stop appearing in the provider
+listing. An absent item keeps its previous row (displayable if it was
+active) with an aging `last_seen_at`. Detect candidates after a full
+reconciliation with:
+
+```sql
+-- Stored items not seen by the latest full sync (absent from the
+-- provider listing, or short of the checkpoint). Compare against the
+-- run's started_at, not last_full_sync_at: last_seen_at is stamped per
+-- page during the run, before the finish timestamp is recorded.
+-- Investigate before treating any of them as withdrawn; do not
+-- delete them.
+select count(*) as not_seen_in_latest_full_sync
+from abc_catalog_items
+where last_seen_at < (select r.started_at
+                      from abc_catalog_sync_state s
+                      join abc_catalog_sync_runs r
+                        on r.id = s.last_successful_run_id
+                      where s.id = 'abc-catalog');
+```
+
+Whether absent items should be tombstoned automatically (and after how
+many consecutive absences) is a delta-importer design decision to make
+explicitly — never a silent purge, and never a hard delete. If ABC
+narrows or withdraws permission for the interim store, disable the
+delta schedule, stop dispatching, and handle the stored copy per ABC's
+direction as a deliberate operation (design #1271 §6; see "Rollback").
 
 ## Inspecting a run
 

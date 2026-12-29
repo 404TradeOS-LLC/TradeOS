@@ -7,15 +7,33 @@ name: ABC Layerbase staging catalog import (persistent DB)
 # shared, org-less reference tables — never prices, never
 # SupplierProduct/Material rows, never customer data.
 #
-# PREREQUISITES (none of these exist yet — do NOT dispatch until all hold):
-# 1. Draft #1305 merged and its bootstrap applied to the Layerbase
-#    database by a reviewed operator session (four catalog tables,
-#    forced RLS, ingestion-flag policies, reader/writer grants).
-# 2. The owner placed the writer connection URL as the
+# STATUS (2026-12-24): this workflow HAS run live. The #1305 bootstrap
+# was applied and verified and the writer secret placed in `abc-sandbox`
+# (2026-12-05), and the first full import completed on 2026-12-14:
+# 262,865 items stored in the staging Layerbase database, zero drift.
+# There is still no delta sync and no schedule — every `abc-*.yml`
+# workflow is `workflow_dispatch`-only — so the stored catalog ages from
+# the last successful full import until an operator dispatches a
+# refresh. ABC's delta window (`sinceLastModifiedDateTime`) reaches back
+# at most 7 days, so once the last successful sync is more than 7 days
+# old a delta can no longer reconcile the catalog: run a FULL import
+# through this workflow first (the content-hash upsert makes it a
+# reconciliation against the stored rows, not a reload from empty),
+# then daily delta once the delta importer lands. As of 2026-12-24 the
+# catalog is ~10 days stale, so the next refresh is a full
+# reconciliation. See "Staleness and the 7-day delta window" in
+# docs/operations/ABC_SUPPLY_CATALOG_IMPORT.md and the gated draft
+# `.github/workflows/abc-layerbase-delta-sync.yml`.
+#
+# PREREQUISITES (all in place since the 2026-12-14 import; the
+# preflight job re-asserts 1 and 2 on every dispatch and fails closed):
+# 1. #1305 bootstrap applied to the Layerbase database (four catalog
+#    tables, forced RLS, ingestion-flag policies, reader/writer grants),
+#    including the hierarchy-seed checkpoint columns
+#    (app/scripts/sql/abc-layerbase-hierarchy-checkpoint.sql).
+# 2. The writer connection URL placed as the
 #    `ABC_CATALOG_WRITE_DATABASE_URL` secret in the `abc-sandbox`
-#    GitHub environment (see "SECRET PLACEMENT" below). There is no
-#    database connection and no credential placement yet; this workflow
-#    is ready to run the moment they land, and has never run live.
+#    GitHub environment (see "SECRET PLACEMENT" below).
 # 3. ABC supplier clearance for the interim Layerbase store stands
 #    (Billy, 2026-12-04; design #1271 §6). If ABC narrows or withdraws
 #    permission, stop dispatching and handle the stored copy per ABC's
@@ -30,7 +48,7 @@ name: ABC Layerbase staging catalog import (persistent DB)
 # half. The workflow expects exactly these secrets in `abc-sandbox`:
 #   ABC_SUPPLY_SANDBOX_CLIENT_ID / ABC_SUPPLY_SANDBOX_CLIENT_SECRET
 #     (already present; required by the importer)
-#   ABC_CATALOG_WRITE_DATABASE_URL (NEW — owner action)
+#   ABC_CATALOG_WRITE_DATABASE_URL (placed 2026-12-05)
 #     Writer-role connection URL for database
 #     `tradeos_abc_catalog_staging` on the Layerbase host, with
 #     `sslmode=verify-full` in the URL. The workflow fails closed when
@@ -51,19 +69,18 @@ name: ABC Layerbase staging catalog import (persistent DB)
 # bounded write can also be resumed in the same job with
 # `resume_to_completion` (bounded stops only — see below).
 #
-# HEADROOM / CAPACITY (#1267 reconciliation): the workflow adopts draft
-# #1267's reserve semantics — default reserve 256 MiB, absolute minimum
-# 128 MiB, checked before every write batch inside the importer once
-# #1267 lands — but does NOT assume #1267 merged:
-# - The workflow always exports ABC_CATALOG_DB_MIN_FREE_BYTES (consumed
-#   by #1267's importer, ignored on main) and passes
-#   --db-min-free-bytes only when the checked-out CLI supports the flag
-#   (on main the flag is unknown and would throw invalid_import_arguments).
-# - The workflow's own preflight headroom step enforces the configured
-#   reserve before any write, so the reserve holds even on main.
-# - On main the importer additionally enforces its 2 GiB startup gate;
-#   both gates fail closed and neither guesses a capacity figure.
-# - A capacity pause (catalog_import_capacity_pause, #1267 only) ends a
+# HEADROOM / CAPACITY (#1267, landed): reserve semantics are default
+# reserve 256 MiB, absolute minimum 128 MiB, checked before every write
+# batch inside the importer:
+# - The workflow always exports ABC_CATALOG_DB_MIN_FREE_BYTES and passes
+#   --db-min-free-bytes when the checked-out CLI supports the flag (the
+#   grep guard stays so an older checkout cannot throw
+#   invalid_import_arguments).
+# - The workflow's own preflight headroom step also enforces the
+#   configured reserve before any write.
+# - The importer additionally enforces its 2 GiB startup gate; both
+#   gates fail closed and neither guesses a capacity figure.
+# - A capacity pause (catalog_import_capacity_pause) ends a
 #   run `partial` with its checkpoint preserved and is NEVER resumed
 #   automatically: the step fails and names the code, so an operator
 #   frees space (or records a smaller shared-cap figure) and resumes
@@ -90,7 +107,7 @@ on:
         required: true
         default: true
       max_pages:
-        description: Bound the run to this many 1000-item pages (0 = all 259 pages, ~1.5 h provider time)
+        description: Bound the run to this many 1000-item pages (0 = all pages, 263 at the 2026-12-14 total of 262,865 items, ~1.5 h provider time)
         type: number
         required: true
         default: 3
