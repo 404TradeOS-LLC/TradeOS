@@ -252,6 +252,8 @@ describe("estimateEngineController", () => {
     expect(addLineItemMock).not.toHaveBeenCalled();
     expect(updateLineItemMock).not.toHaveBeenCalled();
     expect(setPricingModeMock).not.toHaveBeenCalled();
+  });
+
   // Lane A: manual discount/stated-total money must be finite and
   // Decimal(14,2)-bounded at the HTTP boundary — z.coerce would
   // otherwise accept the string "Infinity" (Lane B finding).

@@ -460,6 +460,8 @@ function displayedLinesSubtotal(
     cents += Math.round(value * 100);
   }
   return cents / 100;
+}
+
 /**
  * Financial-summary rows with a manual discount (Lane A). When a
  * discount exists the summary must foot exactly:
