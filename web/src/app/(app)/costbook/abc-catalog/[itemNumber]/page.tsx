@@ -111,7 +111,7 @@ export default async function AbcProductDetailPage({
       />
 
       <div className="flex gap-3 rounded-xl border border-border/70 bg-card p-4">
-        <ShieldCheck className="mt-0.5 size-5 shrink-0 text-primary" aria-hidden="true" />
+        <ShieldCheck className="mt-0.5 size-5 shrink-0 text-accent-foreground" aria-hidden="true" />
         <div>
           <h2 className="text-sm font-semibold text-foreground">
             {listingOnly ? "Verified catalog listing — full item access may be restricted" : "Product details are not a priced Costbook Material"}
@@ -127,7 +127,7 @@ export default async function AbcProductDetailPage({
 
       <section className="grid gap-4 lg:grid-cols-2" aria-label="ABC product attributes">
         <article className="rounded-xl border border-border/70 bg-card p-4">
-          <div className="flex items-center gap-2 text-sm font-semibold"><Package className="size-4 text-primary" /> Product identity</div>
+          <div className="flex items-center gap-2 text-sm font-semibold"><Package className="size-4 text-accent-foreground" /> Product identity</div>
           <dl className="mt-4 grid gap-3 text-sm">
             <div><dt className="text-muted-foreground">ABC item number</dt><dd className="break-all font-mono font-medium">{product.itemNumber}</dd></div>
             <div><dt className="text-muted-foreground">Manufacturer</dt><dd>{product.manufacturer || "Not provided"}</dd></div>
@@ -216,11 +216,11 @@ export default async function AbcProductDetailPage({
           This does not confirm inventory quantities, your authorized Ship-To location, or pricing.
         </p>
         <div className="mt-3 flex flex-wrap items-center gap-4">
-          <Link className="text-sm font-semibold text-primary underline underline-offset-4"
+          <Link className="text-sm font-semibold text-accent-foreground underline underline-offset-4"
             href={"/costbook/abc-catalog/" + encodeURIComponent(product.itemNumber) + "/availability"}>
             Check ABC listed branches
           </Link>
-          <Link className="text-sm font-semibold text-primary underline underline-offset-4" href="/settings">
+          <Link className="text-sm font-semibold text-accent-foreground underline underline-offset-4" href="/settings">
             Connect ABC pricing in Settings
           </Link>
         </div>

@@ -101,7 +101,7 @@ export default async function JobAthenaPage({
           title="Athena isn't enabled for this workspace yet"
           description="The Athena kernel is disabled, so this job workspace can't answer right now. Ask an owner or admin to enable it, or go back to the job."
           action={
-            <Link href={`/projects/${projectId}/jobs/${jobId}`} className="font-medium text-copper underline">
+            <Link href={`/projects/${projectId}/jobs/${jobId}`} className="font-medium text-accent-foreground underline">
               Back to the job
             </Link>
           }

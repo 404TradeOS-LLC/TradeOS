@@ -72,7 +72,7 @@ export function CollapsibleCard({ id, title, description, children, className }:
           aria-expanded={!collapsed}
           aria-controls={`${id}-content`}
           onClick={() => setCollapsed(id, !collapsed)}
-          className="flex size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
+          className="flex size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring"
         >
           <ChevronDown className={cn("size-4 transition-transform duration-(--dur-2)", collapsed && "-rotate-90")} aria-hidden="true" />
           <span className="sr-only">{collapsed ? `Expand ${title}` : `Collapse ${title}`}</span>

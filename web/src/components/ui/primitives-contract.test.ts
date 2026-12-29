@@ -33,7 +33,7 @@ test("tabs triggers keep 44px targets and active state tokens", async () => {
   assert.match(source, /min-h-11/);
   assert.match(source, /data-active:bg-card/);
   assert.match(source, /data-active:border-primary/, "active tab carries the copper indicator");
-  assert.match(source, /focus-visible:ring-ring\/50/);
+  assert.match(source, /focus-visible:ring-ring(?!\/)/);
 });
 
 test("toast sits above control dock and maps types to semantic tokens", async () => {

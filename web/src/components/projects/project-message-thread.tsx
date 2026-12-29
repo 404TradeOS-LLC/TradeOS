@@ -37,7 +37,7 @@ export function ProjectMessageThreadPanel({
           <MessageSquare className="size-4" aria-hidden="true" />
           Messages
           {thread.unreadCount > 0 ? (
-            <Badge variant="outline" className="border-primary/30 bg-primary/10 text-primary">
+            <Badge variant="outline" className="border-primary/30 bg-primary/10 text-accent-foreground">
               {thread.unreadCount} new
             </Badge>
           ) : null}
@@ -100,7 +100,7 @@ export function ProjectMessageThreadPanel({
               maxLength={PROJECT_MESSAGE_MAX_LENGTH}
               rows={3}
               placeholder={viewerKind === "staff" ? "Thanks for reaching out — …" : "Hi, I had a question about …"}
-              className="w-full rounded-xl border border-border/70 bg-background px-3 py-2 text-sm text-foreground outline-none placeholder:text-muted-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
+              className="w-full rounded-xl border border-border/70 bg-background px-3 py-2 text-sm text-foreground outline-none placeholder:text-muted-foreground focus-visible:ring-3 focus-visible:ring-ring"
             />
             <div className="flex items-center justify-between gap-3">
               <p className="text-xs text-muted-foreground">Up to {PROJECT_MESSAGE_MAX_LENGTH} characters.</p>

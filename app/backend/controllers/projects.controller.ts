@@ -87,6 +87,17 @@ const siteVisitDetailsSchema = z.object({
   safetyNotes: z.array(z.string().trim().min(1)).optional(),
   punchList: z.array(z.string().trim().min(1)).optional(),
   voiceNoteStatus: z.enum(siteVisitVoiceNoteStatuses).optional(),
+  // Schedule prep notes, preserved here when capture completes a scheduled
+  // visit so finishing the visit never overwrites what was written to
+  // prepare for it (the capture scope notes take over `notes`).
+  prepNotes: z.string().trim().optional(),
+  // ProjectFile ids uploaded during this visit's capture — the explicit
+  // photo↔visit link (legacy rows without it stay project-level photos).
+  photoFileIds: z.array(z.guid()).max(50).optional(),
+  // Client-generated idempotency key for one capture submission: a retry
+  // after a photo-upload failure (visit already saved) reuses the saved
+  // visit instead of creating a duplicate.
+  captureRequestKey: z.string().trim().min(8).max(128).optional(),
 });
 
 const siteVisitSchema = z.object({
@@ -228,6 +239,26 @@ function buildIntakeScopeText(...parts: Array<string | null | undefined>): strin
 // via intakeResultJson.missingInformation for any consumer that wants it.
 function toMissingInfoStrings(missingInformation: ReturnType<typeof buildProjectIntake>["missingInformation"]): string[] {
   return missingInformation.map((item) => item.reason);
+}
+
+/**
+ * Capture writes merge into the stored detailsJson instead of replacing it:
+ * fields the simplified capture form no longer sends (arrival/departure,
+ * GPS, customer/safety notes, prepNotes) stay readable on the record, and
+ * photoFileIds accumulate across retries/edits instead of resetting.
+ */
+function mergeSiteVisitDetails(
+  existing: Record<string, unknown> | null,
+  input: Record<string, unknown> | undefined
+): Record<string, unknown> | undefined {
+  if (!existing && !input) return undefined;
+  const merged: Record<string, unknown> = { ...(existing ?? {}), ...(input ?? {}) };
+  const existingPhotos = Array.isArray(existing?.photoFileIds) ? existing.photoFileIds : [];
+  const inputPhotos = Array.isArray(input?.photoFileIds) ? input.photoFileIds : [];
+  if (existingPhotos.length > 0 || inputPhotos.length > 0) {
+    merged.photoFileIds = [...new Set([...existingPhotos, ...inputPhotos])];
+  }
+  return merged;
 }
 
 const projectListQuerySchema = z.object({
@@ -561,6 +592,51 @@ export const siteVisitsController = {
       const job = await prisma.job.findFirst({ where: { id: input.jobId, orgId: requireOrgId(req), projectId: project.id, archivedAt: null } });
       if (!job) throw new ApiError(404, `Job ${input.jobId} not found`);
     }
+    // Idempotent capture retry: the visit is saved before its photos upload,
+    // so a photo failure leaves a captured visit behind. The capture form
+    // carries one captureRequestKey per submission; a retry with the same
+    // key reuses (and refreshes) that visit instead of duplicating it.
+    const captureRequestKey = input.detailsJson?.captureRequestKey;
+    if (captureRequestKey) {
+      const existing = await prisma.siteVisit.findFirst({
+        where: {
+          projectId: project.id,
+          detailsJson: { path: ["captureRequestKey"], equals: captureRequestKey },
+        },
+      });
+      if (existing) {
+        const mergedNotes = input.notes ?? existing.notes;
+        const mergedTranscript = input.transcript ?? existing.transcript;
+        const mergedDetails = mergeSiteVisitDetails(asRecord(existing.detailsJson), input.detailsJson);
+        const intakeResult = input.complete
+          ? buildProjectIntake(buildIntakeScopeText(project.simpleScope, mergedNotes, mergedTranscript))
+          : null;
+        const reused = await prisma.siteVisit.update({
+          where: { id: existing.id },
+          data: {
+            jobId: input.jobId ?? existing.jobId,
+            transcript: mergedTranscript,
+            notes: mergedNotes,
+            detailsJson: toInputJson(mergedDetails),
+            measurementsJson: toInputJson(
+              input.measurementsJson
+                ? { ...(asRecord(existing.measurementsJson) ?? {}), ...input.measurementsJson }
+                : asRecord(existing.measurementsJson) ?? undefined
+            ),
+            ...(intakeResult
+              ? {
+                  aiQuestionsJson: toInputJson(intakeResult.followUpQuestions),
+                  missingInfoJson: toInputJson(toMissingInfoStrings(intakeResult.missingInformation)),
+                  confidenceScore: intakeResult.confidenceScore.score,
+                  intakeResultJson: toInputJson(intakeResult),
+                }
+              : {}),
+          },
+        });
+        res.status(200).json({ ...reused, confidenceScore: toNullableNumber(reused.confidenceScore) });
+        return;
+      }
+    }
     const scheduledAt = input.scheduledAt ? new Date(input.scheduledAt) : null;
     const hasCaptureEvidence = Boolean(
       input.detailsJson?.arrivalAt ||
@@ -652,10 +728,15 @@ export const siteVisitsController = {
       });
       if (!job) throw new ApiError(404, `Job ${input.jobId} not found`);
     }
-    const mergedMeasurements = (input.measurementsJson ?? asRecord(existing.measurementsJson) ?? undefined) as Record<string, unknown> | undefined;
+    // Merge, never replace: a capture/edit that omits measurements or
+    // details fields (the simplified form sends only scope + punch/materials)
+    // must not erase what is already stored on the visit.
+    const mergedMeasurements = (input.measurementsJson
+      ? { ...(asRecord(existing.measurementsJson) ?? {}), ...input.measurementsJson }
+      : asRecord(existing.measurementsJson) ?? undefined) as Record<string, unknown> | undefined;
     const mergedNotes = input.notes ?? existing.notes;
     const mergedTranscript = input.transcript ?? existing.transcript;
-    const mergedDetails = input.detailsJson ?? asRecord(existing.detailsJson) ?? undefined;
+    let mergedDetails = mergeSiteVisitDetails(asRecord(existing.detailsJson), input.detailsJson);
     const mergedArrivalAt = typeof mergedDetails?.arrivalAt === "string" ? mergedDetails.arrivalAt : null;
     const mergedDepartureAt = typeof mergedDetails?.departureAt === "string" ? mergedDetails.departureAt : null;
     if (mergedArrivalAt && mergedDepartureAt && Date.parse(mergedDepartureAt) < Date.parse(mergedArrivalAt)) {
@@ -689,6 +770,21 @@ export const siteVisitsController = {
       existing.capturedAt || hadCaptureEvidence || existing.confidenceScore != null || existing.intakeResultJson || !existing.scheduledAt
     );
     const captured = Boolean(wasCaptured || input.complete || hasCaptureEvidence);
+    // Completing a scheduled visit: its `notes` held schedule prep notes.
+    // Capture scope notes take over `notes`, so preserve the prep text in
+    // detailsJson.prepNotes instead of overwriting it. A prep-notes edit
+    // (not captured) and an edit of an already-captured visit leave this
+    // alone — the first is still prep, the second already preserved it.
+    if (
+      captured &&
+      !wasCaptured &&
+      existing.notes?.trim() &&
+      input.notes !== undefined &&
+      input.notes !== existing.notes &&
+      !mergedDetails?.prepNotes
+    ) {
+      mergedDetails = { ...(mergedDetails ?? {}), prepNotes: existing.notes };
+    }
     const scheduleOnly = !captured;
     const intakeResult = scheduleOnly
       ? null

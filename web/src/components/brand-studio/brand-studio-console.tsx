@@ -373,7 +373,7 @@ export function BrandStudioConsole({ initialSettings, canManageWorkspace = false
         <Card className="border border-border/70 bg-[linear-gradient(140deg,rgba(17,24,39,0.03),rgba(217,119,6,0.14),rgba(255,255,255,0.94))]">
           <CardHeader>
             <CardTitle className="flex items-center gap-2 text-xl">
-              <SwatchBook className="h-5 w-5 text-primary" />
+              <SwatchBook className="h-5 w-5 text-accent-foreground" />
               Brand Studio
             </CardTitle>
             <CardDescription>
@@ -448,7 +448,7 @@ export function BrandStudioConsole({ initialSettings, canManageWorkspace = false
           <Card id="colors">
             <CardHeader>
               <CardTitle className="flex items-center gap-2">
-                <Palette className="h-4 w-4 text-primary" />
+                <Palette className="h-4 w-4 text-accent-foreground" />
                 Colors
               </CardTitle>
               <CardDescription>Set the colors that every branded frame should inherit first. This is the highest-visibility skin control after the company name.</CardDescription>
@@ -483,7 +483,7 @@ export function BrandStudioConsole({ initialSettings, canManageWorkspace = false
           <Card id="logos">
             <CardHeader>
               <CardTitle className="flex items-center gap-2">
-                <ImagePlus className="h-4 w-4 text-primary" />
+                <ImagePlus className="h-4 w-4 text-accent-foreground" />
                 Logos
               </CardTitle>
               <CardDescription>Primary source assets plus backend-derived favicon, monochrome, and print-safe variants.</CardDescription>
@@ -549,7 +549,7 @@ export function BrandStudioConsole({ initialSettings, canManageWorkspace = false
           <Card id="typography">
             <CardHeader>
               <CardTitle className="flex items-center gap-2">
-                <Type className="h-4 w-4 text-primary" />
+                <Type className="h-4 w-4 text-accent-foreground" />
                 Typography
               </CardTitle>
               <CardDescription>Choose the document voice family once, then reuse it across proposals, change orders, warranties, and maintenance guides.</CardDescription>
@@ -610,7 +610,7 @@ export function BrandStudioConsole({ initialSettings, canManageWorkspace = false
           <Card id="trust-signals">
             <CardHeader>
               <CardTitle className="flex items-center gap-2">
-                <ShieldCheck className="h-4 w-4 text-primary" />
+                <ShieldCheck className="h-4 w-4 text-accent-foreground" />
                 Trust Signals
               </CardTitle>
               <CardDescription>Surface the proof that helps homeowners and buyers feel safe signing.</CardDescription>
@@ -682,7 +682,7 @@ export function BrandStudioConsole({ initialSettings, canManageWorkspace = false
                         <div className="space-y-1">
                           <p className="font-medium capitalize">{asset.label || asset.type.replaceAll("-", " ")}</p>
                           <p className="text-xs uppercase tracking-[0.2em] text-muted-foreground">{asset.type}</p>
-                          <a href={asset.url} target="_blank" rel="noreferrer" className="rounded-sm break-all text-sm text-accent-foreground underline-offset-4 outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/50">
+                          <a href={asset.url} target="_blank" rel="noreferrer" className="rounded-sm break-all text-sm text-accent-foreground underline-offset-4 outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring">
                             {asset.url}
                           </a>
                         </div>
@@ -840,11 +840,12 @@ function TextareaField({
   hint?: string;
 }) {
   const id = useId();
+  const hintId = useId();
   return (
     <div className="space-y-2">
       <Label htmlFor={id}>{label}</Label>
-      <Textarea id={id} value={value} onChange={(event) => onChange(event.target.value)} className="min-h-28" />
-      {hint ? <p className="text-xs text-muted-foreground">{hint}</p> : null}
+      <Textarea id={id} aria-describedby={hint ? hintId : undefined} value={value} onChange={(event) => onChange(event.target.value)} className="min-h-28" />
+      {hint ? <p id={hintId} className="text-xs text-muted-foreground">{hint}</p> : null}
     </div>
   );
 }

@@ -42,7 +42,7 @@ function SheetContent({ className, children, side = "right", showCloseButton = t
       >
         {children}
         {showCloseButton ? (
-          <DialogPrimitive.Close aria-label="Close sheet" className="absolute top-2 right-2 inline-flex size-11 items-center justify-center rounded-lg text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50">
+          <DialogPrimitive.Close aria-label="Close sheet" className="absolute top-2 right-2 inline-flex size-11 items-center justify-center rounded-lg text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring">
             <X className="size-4" aria-hidden="true" />
           </DialogPrimitive.Close>
         ) : null}

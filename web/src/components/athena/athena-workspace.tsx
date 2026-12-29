@@ -146,6 +146,11 @@ function scopeLabel(scope?: AthenaSelectedScope) {
   return "Whole business";
 }
 
+/** A record (not just a page) is attached to this workspace's requests. */
+function hasRecordScope(scope?: AthenaSelectedScope) {
+  return Boolean(scope?.jobId || scope?.customerId || scope?.projectId || scope?.estimateId || scope?.invoiceId);
+}
+
 function scopeRows(scope?: AthenaSelectedScope, details?: Record<string, string>) {
   const rows: Array<{ label: string; detail: string }> = [];
   if (scope?.jobId) rows.push({ label: "Job", detail: details?.Job ?? "Selected Job attached" });
@@ -170,7 +175,7 @@ function statePresentation(state: AthenaKernelState) {
     case "partially_succeeded":
       return { label: "Partially complete", icon: AlertTriangle, className: "border-warning/30 bg-warning/10 text-warning" };
     case "needs_clarification":
-      return { label: "Needs one answer", icon: Sparkles, className: "border-primary/30 bg-primary/10 text-primary" };
+      return { label: "Needs one answer", icon: Sparkles, className: "border-primary/30 bg-primary/10 text-accent-foreground" };
     case "awaiting_approval":
       return { label: "Confirmation required", icon: AlertTriangle, className: "border-warning/30 bg-warning/10 text-warning" };
     case "degraded":
@@ -227,7 +232,7 @@ function ResultCard({
   return (
     <article className="rounded-2xl border border-border/70 bg-card p-4 sm:p-5">
       <div className="flex flex-wrap items-center gap-2">
-        <span className="text-xs font-semibold uppercase tracking-[0.16em] text-primary">✦ Understanding</span>
+        <span className="text-xs font-semibold uppercase tracking-[0.16em] text-accent-foreground">✦ Understanding</span>
         <span className={cn("inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-medium", presentation.className)}>
           <StateIcon className="size-3.5" aria-hidden="true" />
           {presentation.label}
@@ -690,6 +695,14 @@ export function AthenaWorkspace({
     void submitMessage(message, { photo: photoData });
   };
 
+  // Starters only fill the composer. Nothing is sent until Send is tapped,
+  // and a verbatim starter is never contractor scope (see canAddToEstimate).
+  const applyStarter = (starter: string) => {
+    setDraft(starter);
+    setSelectedStarter(starter);
+    setDictated(null);
+  };
+
   const addPhoto = async (file?: File) => {
     if (!file) return;
     setPhotoBusy(true);
@@ -708,7 +721,7 @@ export function AthenaWorkspace({
       {!compact ? (
       <header className="flex flex-wrap items-end justify-between gap-4 border-b border-border/70 pb-5">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-[0.2em] text-primary">Athena</p>
+          <p className="text-xs font-semibold uppercase tracking-[0.2em] text-accent-foreground">Athena</p>
           <h1 className="mt-1 font-heading text-2xl font-semibold tracking-tight sm:text-3xl">Work with the context TradeOS already knows.</h1>
           <p className="mt-2 max-w-2xl text-sm leading-6 text-muted-foreground">
             Ask from the whole business or attach a TradeOS record. Athena should resolve toward real work, drafts, recommendations, or explicit next actions.
@@ -827,20 +840,31 @@ export function AthenaWorkspace({
               ))}
               <AthenaContextUsed result={latestResult} />
             </div>
+            {hasRecordScope(selectedScope) ? (
+              <p className="mt-3 text-xs leading-5 text-muted-foreground">
+                Requests include the attached record above.{" "}
+                {!jobWriteTarget ? (
+                  <a href="/athena" className="font-medium text-foreground underline underline-offset-2">
+                    Clear scope and ask about the whole business
+                  </a>
+                ) : null}
+              </p>
+            ) : (
+              <p className="mt-3 text-xs leading-5 text-muted-foreground">
+                No record is attached, so Athena answers from the whole business. Open Athena from a job, project, or customer to attach that record instead.
+              </p>
+            )}
           </section>
 
           <section className="rounded-2xl border border-border/70 bg-card p-4">
             <p className="text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">Start something</p>
+            <p className="mt-1 text-xs leading-5 text-muted-foreground">Tap one to fill the composer. Edit it, then Send — tapping never sends.</p>
             <div className="mt-3 grid gap-2">
               {(starters ?? STARTERS).map((starter) => (
                 <button
                   key={starter}
                   type="button"
-                  onClick={() => {
-                    setDraft(starter);
-                    setSelectedStarter(starter);
-                    setDictated(null);
-                  }}
+                  onClick={() => applyStarter(starter)}
                   className="flex min-h-11 items-center justify-between gap-3 rounded-xl border border-border/70 bg-background/70 px-3 py-2 text-left text-sm font-medium text-foreground transition-colors hover:border-primary/40 hover:bg-muted/40"
                 >
                   <span>{starter}</span>
@@ -894,13 +918,31 @@ export function AthenaWorkspace({
           <div className={cn("grid content-start gap-4 p-4 sm:p-5", compact ? "min-h-0" : "min-h-[28rem]", sheetMode && "flex-1")} aria-live="polite">
             {turns.length === 0 ? (
               compact ? null : <div className="flex min-h-72 flex-col items-center justify-center rounded-2xl border border-dashed border-border/70 bg-muted/20 px-5 text-center">
-                <div className="flex size-11 items-center justify-center rounded-xl bg-primary/10 text-primary">
+                <div className="flex size-11 items-center justify-center rounded-xl bg-primary/10 text-accent-foreground">
                   <Sparkles className="size-5" aria-hidden="true" />
                 </div>
                 <h3 className="mt-4 font-heading text-lg font-semibold">Start with the work, not AI settings.</h3>
                 <p className="mt-2 max-w-md text-sm leading-6 text-muted-foreground">
                   Describe the job, ask what needs attention, or request a draft. Athena will use the authenticated TradeOS kernel and existing business-tool boundaries.
                 </p>
+                <p className="mt-2 max-w-md text-xs leading-5 text-muted-foreground">
+                  {hasRecordScope(selectedScope)
+                    ? "Scope: the attached record in Selected context travels with each request."
+                    : "Scope: whole business — no record is attached to this page."}
+                </p>
+                <div className="mt-5 flex flex-wrap justify-center gap-2">
+                  {(starters ?? STARTERS).map((starter) => (
+                    <button
+                      key={starter}
+                      type="button"
+                      onClick={() => applyStarter(starter)}
+                      className="inline-flex min-h-11 items-center rounded-lg border border-border bg-background/70 px-3 py-2 text-left text-sm text-foreground transition-colors hover:border-primary/40 hover:bg-muted/40"
+                    >
+                      {starter}
+                    </button>
+                  ))}
+                </div>
+                <p className="mt-3 text-xs text-muted-foreground">Starters fill the composer below. Nothing sends until you tap Send.</p>
               </div>
             ) : (
               turns.map((turn) =>

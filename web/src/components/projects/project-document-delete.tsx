@@ -25,7 +25,7 @@ export function ProjectDocumentDelete({ projectId, fileId, fileName }: ProjectDo
         type="button"
         disabled={isPending}
         aria-label={`Delete ${fileName}`}
-        className="inline-flex rounded-md border border-destructive/30 px-3 py-1.5 text-sm text-destructive outline-none transition-colors hover:bg-destructive/10 focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-60"
+        className="inline-flex rounded-md border border-destructive/30 px-3 py-1.5 text-sm text-destructive outline-none transition-colors hover:bg-destructive/10 focus-visible:ring-3 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60"
         onClick={() => {
           if (
             !window.confirm(

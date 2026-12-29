@@ -91,7 +91,7 @@ export function JobAthenaSheet({
         <button
           type="button"
           onClick={handleClose}
-          className="min-h-11 shrink-0 rounded-lg px-3 text-sm text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
+          className="min-h-11 shrink-0 rounded-lg px-3 text-sm text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring"
         >
           Close
         </button>

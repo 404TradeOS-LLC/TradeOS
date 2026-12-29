@@ -33,7 +33,7 @@ export function ConnectionLine(props: ConnectionLineProps) {
         <span className="shrink-0 text-sm text-foreground">{props.sourceLabel}</span>
         <svg
           aria-hidden="true"
-          className="h-4 min-w-12 flex-1 text-primary"
+          className="h-4 min-w-12 flex-1 text-accent-foreground"
           viewBox="0 0 100 4"
           preserveAspectRatio="none"
         >
@@ -61,7 +61,7 @@ export function ConnectionLine(props: ConnectionLineProps) {
             <button
               type="button"
               onClick={props.onRetry}
-              className="font-medium text-primary underline underline-offset-2"
+              className="font-medium text-accent-foreground underline underline-offset-2"
             >
               Retry
             </button>

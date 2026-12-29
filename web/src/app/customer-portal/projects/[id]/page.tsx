@@ -61,7 +61,7 @@ function DocumentRow({
   return (
     <Link
       href={href}
-      className="group flex min-h-24 items-center gap-3 px-4 py-4 outline-none transition-colors hover:bg-muted/30 focus-visible:ring-3 focus-visible:ring-inset focus-visible:ring-ring/50 sm:px-5"
+      className="group flex min-h-24 items-center gap-3 px-4 py-4 outline-none transition-colors hover:bg-muted/30 focus-visible:ring-3 focus-visible:ring-inset focus-visible:ring-ring sm:px-5"
     >
       <span className="flex size-10 shrink-0 items-center justify-center rounded-xl border border-border/70 bg-muted/30 text-muted-foreground">
         {icon}
@@ -142,7 +142,7 @@ export default async function CustomerPortalProjectPage({
           <Link href="/customer-portal" className="text-sm text-muted-foreground underline-offset-4 hover:underline">
             ← All projects
           </Link>
-          <p className="mt-5 text-xs font-semibold uppercase tracking-[0.2em] text-primary">Customer portal</p>
+          <p className="mt-5 text-xs font-semibold uppercase tracking-[0.2em] text-accent-foreground">Customer portal</p>
           <h1 className="mt-1 font-heading text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
             {customerGreeting(project.customer?.name)}
           </h1>

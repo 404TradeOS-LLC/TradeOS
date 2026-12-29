@@ -9,8 +9,9 @@ const PRESET_LABELS: Record<AthenaWindowPreset, string> = {
 };
 
 /**
- * Shared time-window switcher for the metrics pages (Overview, Tool Health,
- * Models & Cost, Events & DLQ). Plain links, not client state - the active
+ * Shared time-window switcher for the metrics views (Operations Overview,
+ * Events & DLQ, and Tool health views, plus Models & Cost). basePath may
+ * already carry a query string (?view=events); the window param joins it. Plain links, not client state - the active
  * preset lives in the URL (?window=7d) so it's shareable and the resulting
  * fetch always happens server-side, matching this app's existing GET-form
  * filter convention (see dispatch-filter-bar.tsx).
@@ -21,7 +22,7 @@ export function AthenaWindowSwitcher({ basePath, active }: { basePath: string; a
       {athenaWindowPresets.map((preset) => (
         <Link
           key={preset}
-          href={preset === "24h" ? basePath : `${basePath}?window=${preset}`}
+          href={preset === "24h" ? basePath : `${basePath}${basePath.includes("?") ? "&" : "?"}window=${preset}`}
           aria-current={active === preset ? "true" : undefined}
           className={cn(
             "rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors",

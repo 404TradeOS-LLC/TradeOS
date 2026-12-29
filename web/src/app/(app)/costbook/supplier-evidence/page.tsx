@@ -163,7 +163,7 @@ export default async function SupplierEvidencePage({
 
       <div className="rounded-xl border border-border/70 bg-card p-4">
         <div className="flex items-start gap-3">
-          <ShieldCheck className="mt-0.5 size-5 text-primary" aria-hidden="true" />
+          <ShieldCheck className="mt-0.5 size-5 text-accent-foreground" aria-hidden="true" />
           <div>
             <p className="text-sm font-medium text-foreground">Evidence is not the current Material price</p>
             <p className="mt-1 text-sm leading-6 text-muted-foreground">
@@ -183,7 +183,7 @@ export default async function SupplierEvidencePage({
             name="q"
             defaultValue={q}
             placeholder="Search product, observation, or canonical key…"
-            className="h-10 w-full rounded-lg border border-input bg-background pl-10 pr-3 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
+            className="h-10 w-full rounded-lg border border-input bg-background pl-10 pr-3 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring"
           />
         </label>
         <label>
@@ -191,7 +191,7 @@ export default async function SupplierEvidencePage({
           <select
             name="priceStatus"
             defaultValue={activeStatus ?? ""}
-            className="h-10 w-full rounded-lg border border-input bg-background px-3 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
+            className="h-10 w-full rounded-lg border border-input bg-background px-3 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring"
           >
             <option value="">All evidence states</option>
             {statuses.map((status) => (
@@ -223,7 +223,7 @@ export default async function SupplierEvidencePage({
                     href={evidenceHref({ q, priceStatus, cursor }, row.id, row.supplierProductId)}
                     aria-current={selectedRow ? "true" : undefined}
                     className={cn(
-                      "grid gap-3 p-4 outline-none transition hover:bg-muted/30 focus-visible:ring-3 focus-visible:ring-inset focus-visible:ring-ring/50 md:grid-cols-[minmax(0,1fr)_140px_150px]",
+                      "grid gap-3 p-4 outline-none transition hover:bg-muted/30 focus-visible:ring-3 focus-visible:ring-inset focus-visible:ring-ring md:grid-cols-[minmax(0,1fr)_140px_150px]",
                       selectedRow && "bg-muted/35"
                     )}
                   >
@@ -334,7 +334,7 @@ export default async function SupplierEvidencePage({
 
                     {match.currentCanonicalMaterialKey ? (
                       <div className="mt-4 flex items-start gap-2 rounded-lg border border-border/70 bg-background p-3">
-                        <CheckCircle2 className="mt-0.5 size-4 text-primary" aria-hidden="true" />
+                        <CheckCircle2 className="mt-0.5 size-4 text-accent-foreground" aria-hidden="true" />
                         <p className="text-sm text-muted-foreground">This supplier product is already linked to a governed canonical key.</p>
                       </div>
                     ) : null}

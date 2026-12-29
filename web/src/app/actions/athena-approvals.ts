@@ -1,44 +1,28 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { reviewAthenaApproval, submitAthenaApproval } from "@/lib/api";
+import { reviewAthenaApproval } from "@/lib/api";
 import { getSessionToken } from "@/lib/session";
 
-function requiredString(formData: FormData, key: string): string {
-  const value = formData.get(key);
-  if (typeof value !== "string" || value.trim().length === 0) {
-    throw new Error(`${key} is required`);
-  }
-  return value.trim();
-}
-
-export async function submitAthenaApprovalAction(formData: FormData): Promise<void> {
-  const token = await getSessionToken();
-  if (!token) {
-    throw new Error("You need to be signed in to submit Athena approvals.");
-  }
-
-  await submitAthenaApproval(token, {
-    actionId: requiredString(formData, "actionId"),
-    toolId: requiredString(formData, "toolId"),
-    toolVersion: requiredString(formData, "toolVersion"),
-    riskLevel: requiredString(formData, "riskLevel") as "medium" | "high",
-    expiration: new Date(requiredString(formData, "expiration")).toISOString(),
-    idempotencyKey: requiredString(formData, "idempotencyKey"),
-    inputHash: requiredString(formData, "inputHash"),
-    planId: requiredString(formData, "planId"),
-    stepId: requiredString(formData, "stepId"),
-  });
-
-  revalidatePath("/athena/approvals");
-}
-
+// Review only. The manual "submit approval request" form was cut in the
+// Dec 27 operator cleanup: approvals are submitted by the Athena kernel
+// when an action needs review, not typed in by an operator. The backend
+// submission route is unchanged.
 export async function reviewAthenaApprovalAction(formData: FormData): Promise<void> {
   const token = await getSessionToken();
   if (!token) {
     throw new Error("You need to be signed in to review Athena approvals.");
   }
 
-  await reviewAthenaApproval(token, requiredString(formData, "approvalId"), requiredString(formData, "decision") as "grant" | "deny");
+  const approvalId = formData.get("approvalId");
+  const decision = formData.get("decision");
+  if (typeof approvalId !== "string" || approvalId.trim().length === 0) {
+    throw new Error("approvalId is required");
+  }
+  if (typeof decision !== "string" || decision.trim().length === 0) {
+    throw new Error("decision is required");
+  }
+
+  await reviewAthenaApproval(token, approvalId.trim(), decision.trim() as "grant" | "deny");
   revalidatePath("/athena/approvals");
 }

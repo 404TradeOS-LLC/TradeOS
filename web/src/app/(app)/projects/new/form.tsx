@@ -302,7 +302,7 @@ export function NewProjectForm({
               </p>
               <Link
                 href={`/customers/${selectedCustomer.id}#details`}
-                className="inline-flex min-h-10 items-center justify-center rounded-lg border border-border bg-background px-3 py-2 text-sm font-medium text-foreground outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50"
+                className="inline-flex min-h-10 items-center justify-center rounded-lg border border-border bg-background px-3 py-2 text-sm font-medium text-foreground outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring"
               >
                 Change or add address
               </Link>

@@ -172,6 +172,45 @@ describe("siteVisitsController.create", () => {
     }));
   });
 
+it("reuses the saved visit on a capture retry with the same captureRequestKey", async () => {
+    mockPrisma.project.findFirst.mockResolvedValue({
+      id: "project-1", orgId: "org-1", name: "Lee Residence",
+      simpleScope: "Kitchen remodel.", jobType: "Kitchen Remodel",
+      siteAddress: null, status: "estimating",
+    });
+    mockPrisma.siteVisit.findFirst.mockResolvedValue({
+      id: "visit-saved",
+      projectId: "project-1",
+      jobId: null,
+      notes: "Custom cabinets confirmed on-site.",
+      transcript: null,
+      detailsJson: { punchList: ["Confirm cabinet count"], captureRequestKey: "capture-key-123" },
+      measurementsJson: null,
+      confidenceScore: 80,
+    });
+    mockPrisma.siteVisit.update.mockImplementation(({ data }) => Promise.resolve({ id: "visit-saved", ...data }));
+
+    const { req, res } = mockReqRes("org-1", { id: "project-1" }, {
+      complete: true,
+      notes: "Custom cabinets confirmed on-site.",
+      detailsJson: { punchList: ["Confirm cabinet count"], captureRequestKey: "capture-key-123" },
+    });
+    await siteVisitsController.create(req, res);
+
+    // No duplicate visit, no second captured activity — the retry updates
+    // and returns the already-saved visit.
+    expect(mockPrisma.siteVisit.create).not.toHaveBeenCalled();
+    expect(mockPrisma.activityEvent.create).not.toHaveBeenCalled();
+    expect(mockPrisma.siteVisit.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({
+        projectId: "project-1",
+        detailsJson: { path: ["captureRequestKey"], equals: "capture-key-123" },
+      }),
+    }));
+    expect(res.status).toHaveBeenCalledWith(200);
+    expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ id: "visit-saved" }));
+  });
+
   it("rejects departure before arrival", async () => {
     mockPrisma.project.findFirst.mockResolvedValue({
       id: "project-1", orgId: "org-1", name: "Smith Residence", simpleScope: null,
@@ -369,6 +408,68 @@ describe("siteVisitsController.update", () => {
     expect(data).not.toHaveProperty("intakeResultJson");
     expect(mockPrisma.project.update).not.toHaveBeenCalled();
     expect(mockPrisma.activityEvent.create).not.toHaveBeenCalled();
+  });
+
+it("capture completion preserves schedule prep notes and merges stored details/measurements", async () => {
+    mockPrisma.siteVisit.findFirst.mockResolvedValue({
+      id: "visit-1",
+      projectId: "project-1",
+      scheduledAt: new Date(Date.now() + 2 * 24 * 60 * 60 * 1000),
+      capturedAt: null,
+      notes: "Prep: gate code confirmed, bring ladder.",
+      transcript: null,
+      detailsJson: { customerNotes: "Dog in yard", gps: "39.46, -87.41", safetyNotes: ["Steep rear access"] },
+      measurementsJson: null,
+      confidenceScore: null,
+      intakeResultJson: null,
+      project: { simpleScope: "Kitchen remodel.", jobType: null, siteAddress: null, name: "Lee Residence", orgId: "org-1", status: "lead" },
+    });
+    const { req, res } = mockReqRes("org-1", { id: "project-1", siteVisitId: "visit-1" }, {
+      complete: true,
+      notes: "Custom cabinets confirmed on-site.",
+      detailsJson: { punchList: ["Confirm cabinet count"], materialsNeeded: [] },
+    });
+    await siteVisitsController.update(req, res);
+
+    const data = mockPrisma.siteVisit.update.mock.calls[0][0].data;
+    expect(data.notes).toBe("Custom cabinets confirmed on-site.");
+    // Prep notes survive in detailsJson; fields the simplified form no
+    // longer sends stay readable; measurements are not erased.
+    expect(data.detailsJson.prepNotes).toBe("Prep: gate code confirmed, bring ladder.");
+    expect(data.detailsJson.customerNotes).toBe("Dog in yard");
+    expect(data.detailsJson.gps).toBe("39.46, -87.41");
+    expect(data.detailsJson.safetyNotes).toEqual(["Steep rear access"]);
+    expect(data.detailsJson.punchList).toEqual(["Confirm cabinet count"]);
+  });
+
+  it("photo linking unions photoFileIds without dropping earlier links or details", async () => {
+    mockPrisma.siteVisit.findFirst.mockResolvedValue({
+      id: "visit-1",
+      projectId: "project-1",
+      scheduledAt: null,
+      capturedAt: new Date(),
+      notes: "Scope notes.",
+      transcript: null,
+      detailsJson: { prepNotes: "Prep", photoFileIds: ["11111111-1111-4111-8111-111111111111"] },
+      measurementsJson: { squareFeet: 1400 },
+      confidenceScore: 80,
+      intakeResultJson: { trade: "Kitchen Remodel" },
+      project: { simpleScope: "Kitchen remodel.", jobType: "Kitchen Remodel", siteAddress: null, name: "Lee Residence", orgId: "org-1", status: "estimating" },
+    });
+    const { req, res } = mockReqRes("org-1", { id: "project-1", siteVisitId: "visit-1" }, {
+      detailsJson: { photoFileIds: ["22222222-2222-4222-8222-222222222222", "11111111-1111-4111-8111-111111111111"] },
+    });
+    await siteVisitsController.update(req, res);
+
+    const data = mockPrisma.siteVisit.update.mock.calls[0][0].data;
+    expect(data.detailsJson.photoFileIds).toEqual([
+      "11111111-1111-4111-8111-111111111111",
+      "22222222-2222-4222-8222-222222222222",
+    ]);
+    expect(data.detailsJson.prepNotes).toBe("Prep");
+    expect(data.notes).toBe("Scope notes.");
+    // An edit that omits measurements does not erase the stored ones.
+    expect(data.measurementsJson).toEqual({ squareFeet: 1400 });
   });
 
   it("returns 404 when the visit belongs to another project or tenant scope", async () => {

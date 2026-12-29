@@ -244,13 +244,14 @@ export function GlobalCommandPaletteProvider({ children }: { children: React.Rea
             }}
           >
             <div className="flex items-center gap-3 border-b border-border px-4 py-4">
-              <Search className="size-4 text-muted-foreground" />
+              <Search className="size-4 text-muted-foreground" aria-hidden="true" />
               <Input
                 ref={inputRef}
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
                 placeholder="Search customers, projects, estimates, invoices, or jump to an action"
-                className="h-10 border-0 bg-transparent px-0 text-sm shadow-none focus-visible:ring-0"
+                className="h-11 border-0 bg-transparent px-0 shadow-none focus-visible:ring-0 md:text-sm"
+                aria-label="Search customers, projects, estimates, invoices, or jump to an action"
                 role="combobox"
                 aria-expanded="true"
                 aria-controls="command-palette-listbox"
@@ -335,13 +336,15 @@ export function CommandPaletteTrigger({ onBeforeOpen }: { onBeforeOpen?: () => v
       type="button"
       variant="outline"
       size="sm"
-      className="gap-2 text-muted-foreground"
+      aria-haspopup="dialog"
+      aria-expanded={isOpen}
+      className="min-h-11 gap-2 text-muted-foreground"
       onClick={() => {
         if (!isOpen) onBeforeOpen?.();
         toggle();
       }}
     >
-      <Search className="size-4" />
+      <Search className="size-4" aria-hidden="true" />
       <span className="hidden sm:inline">Search</span>
       <span className="hidden rounded border border-border px-1.5 py-0.5 text-[11px] sm:inline">⌘K</span>
     </Button>

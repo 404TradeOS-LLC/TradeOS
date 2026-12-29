@@ -111,6 +111,11 @@ async function loadActions(input: {
           return {};
         case "./customers":
           return {};
+        case "@/lib/site-visit-photo-upload":
+          return {
+            isAcceptedSiteVisitPhotoType: () => true,
+            MAX_SITE_VISIT_PHOTO_UPLOAD_BYTES: 4 * 1024 * 1024,
+          };
         case "@/lib/site-visit-scheduling":
           return { parseZonedDateTimeLocal: () => null };
         case "@/lib/action-errors":

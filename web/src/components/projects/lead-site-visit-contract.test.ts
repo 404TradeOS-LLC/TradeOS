@@ -71,23 +71,36 @@ test("Ready-to-estimate state uses the real Site Visit evidence and existing Est
   assert.match(source, /does not claim they are automatically converted into priced line items/);
 });
 
-test("Site Visit form is capture-first with advanced details progressively disclosed", async () => {
+test("Site Visit capture is simplified to photos plus exactly two note boxes", async () => {
   const source = await readSource("./site-visit-form.tsx");
 
-  assert.match(source, /Site Visit Capture/);
-  assert.match(source, /Quick capture/);
+  assert.match(source, /Start capture|Capture/);
   assert.match(source, /name="photos"/);
   assert.match(source, /capture="environment"/);
-  assert.match(source, /name="squareFeet"/);
-  assert.match(source, /name="linearFeet"/);
-  assert.match(source, /name="fixtureCount"/);
+  assert.match(source, /Scope notes/);
   assert.match(source, /name="notes"/);
-  assert.match(source, /<details className=/);
-  assert.match(source, /More visit details/);
-  assert.match(source, /name="gps"/);
-  assert.match(source, /name="transcript"/);
-  assert.match(source, /name="customerNotes"/);
+  assert.match(source, /Punch \/ materials/);
+  assert.match(source, /name="punchMaterials"/);
   assert.match(source, /Finish Visit/);
+  // Cut from the form (stored data stays readable on the visit record):
+  // GPS, arrival/departure, measurements, transcript, customer/safety boxes.
+  assert.doesNotMatch(source, /name="gps"|name="arrivalAt"|name="departureAt"/);
+  assert.doesNotMatch(source, /name="squareFeet"|name="linearFeet"|name="fixtureCount"/);
+  assert.doesNotMatch(source, /name="transcript"|name="customerNotes"|name="safetyNotes"|name="materialsNeeded"/);
+  assert.doesNotMatch(source, /More visit details/);
+  // Photo-failure retry reuses the saved visit, never duplicates it.
+  assert.match(source, /name="captureRequestKey"/);
+  assert.match(source, /savedSiteVisitId/);
+  // Per-photo transport: visit saves first, photos downscale and upload
+  // one bounded request at a time; the impossible 4x6MB promise is gone.
+  assert.match(source, /saveSiteVisitAction/);
+  assert.match(source, /prepareSiteVisitPhoto/);
+  assert.match(source, /uploadSiteVisitPhotoAction/);
+  assert.match(source, /resized on your phone/);
+  assert.doesNotMatch(source, /6MB each/);
+  // Editing the latest visit prefills scope + punch/materials in place.
+  assert.match(source, /editingVisit/);
+  assert.match(source, /Edit last visit/);
 });
 
 test("scheduled Job context stays attached through Site Visit capture without replacing project-only intake", async () => {
@@ -100,7 +113,15 @@ test("scheduled Job context stays attached through Site Visit capture without re
   assert.match(intake, /Scheduled Job context is unavailable for this Project\. This Site Visit will remain Project-only\./);
   assert.match(intake, /<ScheduleSiteVisitCard/);
   assert.match(intake, /<RescheduleSiteVisitForm/);
-  assert.match(intake, /<SiteVisitForm projectId=\{project\.id\} jobId=\{linkedJob\?\.id \?\? null\} timeZone=\{timeZone\} scheduledVisit=\{scheduledVisit\} \/>/);
+  assert.match(intake, /scheduledVisit=\{scheduledVisit\}/);
+  assert.match(intake, /editingVisit=\{editingVisit\}/);
+  // Capture/schedule forms are gated by the backend crm.write boundary.
+  assert.match(intake, /canCaptureSiteVisit\(settings\.currentRole\)/);
+  assert.match(intake, /canCapture \? \(/);
+  // Workspace tab is a read-only list linking to intake — no duplicate
+  // schedule/reschedule forms there.
+  assert.doesNotMatch(workspace, /ScheduleSiteVisitCard|RescheduleSiteVisitForm/);
+  assert.match(workspace, /Capture or reschedule on Site Visit/);
   assert.match(form, /jobId \? <input type="hidden" name="jobId" value=\{jobId\} \/> : null/);
   assert.match(workspace, /buildSiteVisitCaptureHref\(project\.id, job\.id\)/);
   assert.match(workspace, /Capture site visit/);
@@ -109,26 +130,31 @@ test("scheduled Job context stays attached through Site Visit capture without re
 test("Site Visit intake hands off to Estimate instead of skipping to Proposal", async () => {
   const source = await readSource("../../app/(app)/projects/[id]/intake/page.tsx");
 
-  assert.match(source, /Estimate handoff/);
+  assert.match(source, /Build estimate/);
   assert.match(source, /createEstimateAction/);
-  assert.match(source, /Create Estimate/);
   assert.match(source, /Open Estimate/);
   assert.match(source, /const latestProjectVisit = latestCapturedSiteVisit\(project\.siteVisits\)/);
   assert.match(source, /\{latestEstimate \? \(/);
   assert.match(source, /: !latestProjectVisit \? \(/);
   assert.match(source, /are not silently converted into priced line items/);
+  // #1631 handoff checklist integrated into the Build estimate card.
   assert.match(source, /Estimate handoff checklist/);
   assert.match(source, /buildLeadQualificationModel/);
   assert.doesNotMatch(source, /Continue to proposal draft|\/proposals\/new/);
+  // Simplified page: no summary tiles, measurements/summary cards, or the
+  // dark Athena material panel mount.
+  assert.doesNotMatch(source, /MaterialIntakePanel|MeasurementsCard|SiteVisitSummaryCard|AIProgressIndicator/);
+  assert.match(source, /Start capture/);
+  assert.match(source, /Last visit/);
+  assert.match(source, /Photos from last visit/);
 });
 
-test("Site Visit intake renders current missing-information analysis without fabricating active-session state", async () => {
+test("Site Visit last-visit strip renders still-missing items without fabricating active-session state", async () => {
   const source = await readSource("../../app/(app)/projects/[id]/intake/page.tsx");
 
-  assert.match(source, /What still needs captured\?/);
+  assert.match(source, /Still to capture:/);
   assert.match(source, /missingInfo\.slice\(0, 4\)/);
   assert.match(source, /aiQuestions\.slice\(0, 3\)/);
-  assert.match(source, /Saving another Site Visit refreshes it/);
   assert.doesNotMatch(source, /VISIT ACTIVE|active visit session/i);
 });
 
@@ -138,5 +164,5 @@ test("intake confidence is treated as the stored 0-100 score", async () => {
 
   assert.match(lead, /Math\.round\(latestVisit\.confidenceScore\)/);
   assert.doesNotMatch(lead, /confidenceScore \* 100/);
-  assert.match(intake, /AIProgressIndicator label="Intake readiness" value=\{latestVisit\?\.confidenceScore \?\? 0\}/);
+  assert.match(intake, /intake completeness \{Math\.round\(latestVisit\.confidenceScore\)\}%/);
 });

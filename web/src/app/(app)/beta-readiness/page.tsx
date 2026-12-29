@@ -22,7 +22,7 @@ export default async function BetaReadinessPage(){
     orgId=settings.orgId;
   } catch(error) {
     if(error instanceof ApiClientError && (error.status === 401 || error.status === 403))notFound();
-    return <main className="min-h-screen bg-[#111315] px-4 py-14 text-slate-200"><div className="mx-auto max-w-xl rounded-2xl border border-white/10 bg-[#1b1d20] p-6"><h1 className="text-lg font-semibold text-white">Beta readiness is temporarily unavailable</h1><p className="mt-2 text-sm leading-6 text-slate-400">Your access check could not be completed. Refresh the page to try again.</p></div></main>;
+    return <div className="min-h-screen bg-[#111315] px-4 py-14 text-slate-200"><div className="mx-auto max-w-xl rounded-2xl border border-white/10 bg-[#1b1d20] p-6"><h1 className="text-lg font-semibold text-white">Beta readiness is temporarily unavailable</h1><p className="mt-2 text-sm leading-6 text-slate-400">Your access check could not be completed. Refresh the page to try again.</p></div></div>;
   }
   // Fail closed before any platform-wide GitHub or deployment reads. This is
   // server-only configuration, not a NEXT_PUBLIC_ variable or tenant setting.

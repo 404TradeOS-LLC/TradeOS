@@ -43,7 +43,7 @@ export function ContextualAthenaPanel({
   return (
     <section className="border border-primary/30 bg-primary/5 p-4" aria-labelledby={headingId}>
       <div className="flex items-start gap-2">
-        <Sparkles className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden="true" />
+        <Sparkles className="mt-0.5 size-4 shrink-0 text-accent-foreground" aria-hidden="true" />
         <div>
           <h2 id={headingId} className="font-semibold text-foreground">Athena Estimate Review</h2>
           <p className="mt-1 text-sm text-muted-foreground">
@@ -63,7 +63,7 @@ export function ContextualAthenaPanel({
       </p>
 
       <p className="mt-3 flex items-start gap-2 text-xs text-muted-foreground">
-        <ShieldCheck className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden="true" />
+        <ShieldCheck className="mt-0.5 size-4 shrink-0 text-accent-foreground" aria-hidden="true" />
         <span>
           Unverified reference pricing stays labelled “unverified — reference data,
           confirm before quoting” in the review and never enters the estimate

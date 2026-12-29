@@ -162,7 +162,7 @@ export function NewProposalForm({
               value={selectedEstimate?.id ?? ""}
               onChange={(event) => setSelectedEstimateId(event.target.value)}
               aria-describedby="proposal-price-basis"
-              className="h-9 rounded-md border border-input bg-transparent px-3 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
+              className="h-9 rounded-md border border-input bg-transparent px-3 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring"
             >
               <option value="">{hasEstimates ? "Use project intake only" : "No finalized estimates yet. Use project intake only."}</option>
               {eligibleEstimates.map((estimate) => (
