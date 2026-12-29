@@ -3463,3 +3463,4 @@ displayed lines, the D2 unverified label prints exactly once with claim
 tags stripped, and invoice PDFs drop the raw UUID with Progress/Final
 title split. Dark/draft only — not merged, deployed, or enabled; Billy's
 Dec 27 no-terms-for-now decision stands.
+Note (2026-12-24, issue #518 assembly advisory, dark): `POST /athena/assembly-advisory/takeoff-line` behind `ATHENA_ASSEMBLY_ADVISORY_ENABLED` (404 while off, not enabled in any environment) connects a stored S065 takeoff line to compatible Assembly Catalog recipes — ask-first, D2-labelled, phase 6000 excluded (out of scope v1 per Billy 2026-12-24), read-only; it installs/maps/prices/applies nothing. Staging proof + UI surface still owed before enablement.
