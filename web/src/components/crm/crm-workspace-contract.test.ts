@@ -53,7 +53,12 @@ test("CRM follow-ups remain Project Tasks and navigation exposes the first-class
   assert.match(page, /includeCompleted: false/);
   assert.match(overview, /Existing incomplete Project Tasks due next/);
   assert.match(overview, /href=\{\`\/projects\/\$\{task\.projectId\}\?tab=tasks\`\}/);
-  assert.match(nav, /href: "\/crm", label: "CRM"/);
+  // Merged nav (Dec 27 audit §8): one Customers entry on the CRM landing,
+  // no second /customers nav link, directory embedded on the landing.
+  assert.match(nav, /href: "\/crm", label: "Customers"/);
+  assert.doesNotMatch(nav, /href: "\/customers", label:/);
+  assert.match(page, /<CustomerDirectory customers=\{customers\} \/>/);
+  assert.match(page, /id="customers"/);
   assert.match(proxy, /"\/crm\/:path\*"/);
 });
 

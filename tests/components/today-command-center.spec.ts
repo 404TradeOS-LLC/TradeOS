@@ -35,7 +35,7 @@ for (const width of [390, 768, 1024, 1440]) {
       page.on('pageerror', error => errors.push(error.message));
       await openSyntheticToday(page, '?failure=attention&theme=' + theme);
       await expect(page.getByText('Good morning, Synthetic Owner.', { exact: true })).toBeVisible();
-      await expect(page.locator('.today-view-nav').getByRole('link', { name: 'Needs You —', exact: true })).toBeVisible();
+      await expect(page.locator('.today-view-nav').getByRole('link', { name: 'Needs You', exact: true })).toBeVisible();
       await expect(page.locator('.today-attention .today-count')).toHaveText('—');
       await expect(page.getByText('Synthetic kitchen framing', { exact: true }).first()).toBeVisible();
       await expect(page.locator('html')).toHaveClass(theme === 'dark' ? /dark/ : /^(?!.*\bdark\b)/);
@@ -46,6 +46,9 @@ for (const width of [390, 768, 1024, 1440]) {
       await expect(page.locator('.today-work').getByText('Synthetic permit check', { exact: true })).toBeVisible();
       await expect(page.locator('.today-work').getByText('Synthetic kitchen framing', { exact: true })).toHaveCount(0);
       await workFilters.getByRole('button', { name: 'All', exact: true }).click();
+      // Schedule list/map/timeline are one toggle over one set.
+      await page.getByRole('group', { name: 'Schedule view' }).getByRole('button', { name: 'Timeline', exact: true }).click();
+      await expect(page.locator('.today-work').getByText('Synthetic permit check', { exact: true })).toHaveCount(0);
       const timeline = page.getByLabel('Scrollable daily timeline');
       await timeline.getByRole('button', { name: /Synthetic kitchen framing/ }).click();
       const workspace = page.getByRole('dialog', { name: 'Synthetic kitchen framing', exact: true });
@@ -56,9 +59,9 @@ for (const width of [390, 768, 1024, 1440]) {
       await expect(workspace).not.toBeVisible();
       await expect(timeline.getByRole('button', { name: /Synthetic kitchen framing/ })).toBeFocused();
 
-      // Canonical frames 1245:2446/1245:2492: no Athena toggle; the
-      // workspace card is always present. With Athena unavailable the
-      // card is a plain fallback line.
+      // Simplified Today: no Athena toggle; the workspace card sits
+      // below Needs You. With Athena unavailable the card is a plain
+      // fallback line. Quick-create and access diagnostics are gone.
       await expect(page.getByRole('button', { name: /Athena Operations partner/ })).toHaveCount(0);
       await expect(page.getByText('Athena is unavailable for this workspace.', { exact: false })).toBeVisible();
 
@@ -282,7 +285,8 @@ test('field presentation retains assigned work and denies creation entry points'
   await openSyntheticToday(page, '?role=field');
   await expect(page.getByText('Field crew', { exact: true })).toBeVisible();
   await expect(page.getByText('Your assigned field work', { exact: true })).toBeVisible();
-  await expect(page.locator('.today-quick-create').getByRole('link')).toHaveCount(0);
+  await expect(page.locator('.today-quick-create')).toHaveCount(0);
+  await expect(page.getByText('Workspace capabilities and access')).toHaveCount(0);
   await expect(page.getByRole('group', { name: "Filter today's work" }).getByRole('button', { name: 'Tasks', exact: true })).toHaveCount(0);
   await expect(page.getByText('Synthetic deck proposal needs follow-up', { exact: true })).toHaveCount(0);
   await page.getByRole('navigation', { name: '404TradeOS Control Dock' }).getByRole('button', { name: 'Create', exact: true }).click();
@@ -393,8 +397,10 @@ for (const theme of ['light', 'dark']) {
   test(`field shared tasks open read-only context in ${theme}`, async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 1000 });
     await openSyntheticToday(page, '?role=field&tasks=shared&theme=' + theme);
-    await page.getByRole('group', { name: "Filter today's work" }).getByRole('button', { name: 'Tasks', exact: true }).click();
-    await page.locator('.today-work').getByRole('button', { name: /Synthetic shared material check/ }).click();
+    // The shared task renders once on the overview, in Needs You —
+    // not again as a schedule row.
+    await expect(page.getByText('Synthetic shared material check', { exact: true })).toHaveCount(1);
+    await page.locator('.today-attention').getByRole('button', { name: /Synthetic shared material check/ }).click();
     const dialog = page.getByRole('dialog');
     await expect(dialog.getByRole('heading', { name: 'Synthetic shared material check' })).toBeVisible();
     await expect(dialog.getByRole('button', { name: /Save/ })).toHaveCount(0);
@@ -437,6 +443,39 @@ test('Needs You desktop summary preserves unavailable source coverage', async ({
     summary.locator('dl > div').filter({
       has: page.locator('dt').and(page.getByText(label, { exact: true })),
     }).locator('dd');
-  await expect(summaryValue('Overdue invoices')).toHaveText('Unavailable');
+  await expect(summaryValue('Money due')).toHaveText('Unavailable');
   await expect(summaryValue('Stale proposals')).toHaveText('1');
+});
+
+test('simplified Today: six blocks, Needs You first on mobile, overdue job renders once', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 1000 });
+  await openSyntheticToday(page, '?overdue=1&athena=enabled');
+  // One status strip, then Needs You, Athena, schedule, Coming up,
+  // Continue working — in DOM/visual order.
+  const blocks = await page.evaluate(() => {
+    const selectors = ['.today-status-strip', '.today-attention', '.today-athena', '.today-work', '.today-coming', '.today-progress-panel'];
+    return selectors.map((selector) => {
+      const el = document.querySelector(selector);
+      return el ? Math.round(el.getBoundingClientRect().top + window.scrollY) : -1;
+    });
+  });
+  expect(blocks.every((top) => top >= 0)).toBe(true);
+  expect([...blocks].sort((a, b) => a - b)).toEqual(blocks);
+  // The overdue job is in Needs You only: no schedule row, and the
+  // map/timeline toggle cannot resurrect it.
+  await expect(page.locator('.today-attention').getByText('Synthetic kitchen framing · overdue work', { exact: true })).toBeVisible();
+  await expect(page.locator('.today-work').getByText('Synthetic kitchen framing', { exact: true })).toHaveCount(0);
+  await page.getByRole('group', { name: 'Schedule view' }).getByRole('button', { name: 'Timeline', exact: true }).click();
+  await expect(page.getByLabel('Scrollable daily timeline').getByText('Synthetic kitchen framing', { exact: false })).toHaveCount(0);
+  await page.getByRole('group', { name: 'Schedule view' }).getByRole('button', { name: 'Map', exact: true }).click();
+  await expect(page.locator('.today-work').getByText('Synthetic kitchen framing', { exact: false })).toHaveCount(0);
+  await expect(page.locator('.today-quick-create')).toHaveCount(0);
+  await expect(page.getByText('Workspace capabilities and access')).toHaveCount(0);
+  await expect(page.getByText('Crew GPS', { exact: false })).toHaveCount(0);
+  await expectNoPageOverflow(page, 390);
+  await page.getByRole('group', { name: 'Schedule view' }).getByRole('button', { name: 'List', exact: true }).click();
+  await page.screenshot({ path: test.info().outputPath('today-simple-390.png'), fullPage: true });
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await expectNoPageOverflow(page, 1440);
+  await page.screenshot({ path: test.info().outputPath('today-simple-1440.png'), fullPage: true });
 });

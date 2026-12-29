@@ -139,3 +139,4 @@ As of 2026-12-27, the following draft PRs were `status:do-not-merge` — not mer
 | Draft PR | Title |
 | --- | --- |
 | #1634 | fix(sec,perf): owner/admin money gates, brand URL schemes, list caps (lane5 quality) |
+Note (2026-12-27, draft PR #1681): `GET /api/v1/customers/:id` returns scalar `notes` text plus the comment thread as `customerNotes`. The thread previously overwrote `notes` with a `Comment[]`, crashing the customer detail render whenever a customer had any comment. No permission, schema, or tenant-scoping change.

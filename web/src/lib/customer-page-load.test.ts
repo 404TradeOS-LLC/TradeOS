@@ -7,7 +7,6 @@ import {
   CRM_SOURCE_TIMEOUT_MS,
   createCrmLoadSignal,
   loadCrmPageData,
-  loadCustomersPageData,
 } from "./customer-page-load.ts";
 
 function readSource(relativePath: string): string {
@@ -104,36 +103,9 @@ test("CRM overview page wires the bounded loader and keeps the fallback banner",
   assert.doesNotMatch(source, /Promise\.allSettled\(\[/);
 });
 
-test("customers load degrades a list error to an empty list plus a failure flag", async () => {
-  const outcome = await loadCustomersPageData("token", {
-    listCustomers: async () => {
-      throw new Error("backend unavailable");
-    },
-    getOrganizationSettings: async () => ({ currentRole: "owner" }),
-  });
-
-  assert.deepEqual(outcome.customers, []);
-  assert.equal(outcome.customersFailed, true);
-  assert.deepEqual(outcome.settings, { currentRole: "owner" });
-});
-
-test("customers load passes the list through unchanged on success", async () => {
-  const outcome = await loadCustomersPageData("token", {
-    listCustomers: async () => [{ id: "customer-1" }],
-    getOrganizationSettings: async () => {
-      throw new Error("settings unavailable");
-    },
-  });
-
-  assert.deepEqual(outcome.customers, [{ id: "customer-1" }]);
-  assert.equal(outcome.customersFailed, false);
-  assert.equal(outcome.settings, null);
-});
-
-test("customers page wires the guarded loader and renders the fallback banner", () => {
+test("customers route forwards to the merged CRM landing directory", () => {
   const source = readSource("../app/(app)/customers/page.tsx");
 
-  assert.match(source, /loadCustomersPageData\(token/);
-  assert.match(source, /Customers are temporarily unavailable\. Try reloading the page\./);
-  assert.match(source, /\{!customersFailed \? <CustomerDirectory customers=\{customers\} \/> : null\}/);
+  assert.match(source, /redirect\("\/crm#customers"\)/);
+  assert.doesNotMatch(source, /CustomerDirectory/);
 });

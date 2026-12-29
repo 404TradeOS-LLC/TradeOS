@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { runCreateCustomerWorkflow } from "./create-customer-workflow.ts";
+import { buildCustomerUpdatePayload } from "./customer-update-payload.ts";
 import type { Customer } from "../../lib/api";
 
 const matchingCustomer: Customer = {
@@ -85,4 +86,41 @@ test("possible matches require explicit create-separate intent", async () => {
   const confirmed = await runCreateCustomerWorkflow(form("create-separate"), deps);
   assert.equal(confirmed, undefined);
   assert.equal(creates.length, 1);
+});
+
+
+function editForm(fields: Record<string, string>): FormData {
+  const data = new FormData();
+  for (const [key, value] of Object.entries(fields)) data.set(key, value);
+  return data;
+}
+
+test("edit payload sends blank phone/address/billing so they actually clear", () => {
+  const built = buildCustomerUpdatePayload(editForm({
+    name: "Smith Family", email: "hello@example.com", hadEmail: "1",
+    phone: "", address: "  ", billingAddress: "",
+  }));
+  assert.deepEqual(built, {
+    payload: { name: "Smith Family", email: "hello@example.com", phone: "", address: "", billingAddress: "" },
+  });
+});
+
+test("edit payload omits notes when the form has no notes field, preserving stored notes", () => {
+  const built = buildCustomerUpdatePayload(editForm({ name: "Smith Family", phone: "812-555-0100" }));
+  assert.deepEqual(built, { payload: { name: "Smith Family", phone: "812-555-0100" } });
+});
+
+test("clearing a saved email is an explicit error, not a silent no-op", () => {
+  const built = buildCustomerUpdatePayload(editForm({ name: "Smith Family", email: "", hadEmail: "1" }));
+  assert.match("error" in built ? built.error : "", /Email can't be cleared yet/);
+});
+
+test("blank email saves fine when no email was saved", () => {
+  const built = buildCustomerUpdatePayload(editForm({ name: "Smith Family", email: "", hadEmail: "0", phone: "" }));
+  assert.deepEqual(built, { payload: { name: "Smith Family", phone: "" } });
+});
+
+test("edit payload requires a name", () => {
+  const built = buildCustomerUpdatePayload(editForm({ name: "  " }));
+  assert.deepEqual(built, { error: "Name is required." });
 });

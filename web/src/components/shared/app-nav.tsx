@@ -11,9 +11,9 @@ import {
   CalendarPlus,
   ChevronRight,
   Clock3,
+  ClipboardList,
   ClipboardPlus,
   ListChecks,
-  CircleAlert,
   FileText,
   LayoutGrid,
   MoreHorizontal,
@@ -50,19 +50,40 @@ interface NavLink {
 
 const PRIMARY_NAV_LINKS: NavLink[] = [
   { href: "/dashboard", label: "Today", shortLabel: "Today", icon: LayoutGrid },
-  { href: "/crm", label: "CRM", shortLabel: "CRM", icon: Users },
-  { href: "/dispatch", label: "Dispatch", shortLabel: "Dispatch", icon: CalendarDays },
+  // One entry for the customer job (Dec 27 pages audit §8): the CRM landing
+  // now embeds the customer directory, so there is no second "Customers"
+  // secondary entry with the same icon. /customers redirects to /crm.
+  { href: "/crm", label: "Customers", shortLabel: "Customers", icon: Users },
+  { href: "/dispatch", label: "Schedule", shortLabel: "Schedule", icon: CalendarDays },
   { href: "/projects", label: "Projects", shortLabel: "Projects", icon: BriefcaseBusiness },
   { href: "/estimates", label: "Estimates", shortLabel: "Estimates", icon: FileText },
 ];
 
+// Needs You deliberately has no entry here (Dec 27 pages audit): it is a
+// Today subview, and its one door is the Today view switcher
+// (today-experience.tsx). A second global entry here — plus the old
+// "View all" panel link — made three doors to the same queue.
 const SECONDARY_NAV_LINKS: NavLink[] = [
-  { href: "/dashboard/needs-you", label: "Needs You", shortLabel: "Needs You", icon: CircleAlert },
-  { href: "/customers", label: "Customers", shortLabel: "Customers", icon: Users },
+  { href: "/invoices", label: "Invoices", shortLabel: "Invoices", icon: Receipt },
   { href: "/costbook", label: "Costbook", shortLabel: "Costbook", icon: BookOpen },
   { href: "/brand-studio", label: "Brand Studio", shortLabel: "Brand", icon: Palette },
   { href: "/settings", label: "Settings", shortLabel: "Settings", icon: Settings },
 ];
+
+// The field workspace (/field) had no nav entry at all (Dec 27 pages
+// audit) — reachable only from Today cards and deep links. It is
+// role-gated in the page itself to technician/owner/admin/dispatcher
+// (manager and unknown roles get a denial state), so the entry is
+// only rendered for those roles: never advertise a door that opens
+// onto "not available for your account".
+const FIELD_NAV_LINK: NavLink = {
+  href: "/field",
+  label: "Field",
+  shortLabel: "Field",
+  icon: ClipboardList,
+};
+
+const FIELD_NAV_ROLES = ["technician", "owner", "admin", "dispatcher"];
 
 const TEAM_TIME_NAV_LINK: NavLink = {
   href: "/team-time",
@@ -107,7 +128,7 @@ const CREATE_OPTIONS: Array<{
 ];
 
 // The 404TradeOS Control Dock keeps five thumb-reachable slots on mobile:
-// Today, Dispatch, Create, Work, and More (everything else, unchanged routes).
+// Today, Schedule, Create, Work, and More (everything else, unchanged routes).
 // It is the only primary navigation below 1900px — the header Primary nav
 // only renders at min-[1900px] — so the dock hides exactly there
 // (min-[1900px]:hidden on the <nav> below), never at md: hiding it at md
@@ -115,7 +136,7 @@ const CREATE_OPTIONS: Array<{
 // Walkthrough P3 (Dec 9, 2026): the dock rendered at 1920px desktop width.
 const DOCK_LEFT_LINKS: NavLink[] = [
   { href: "/dashboard", label: "Today", shortLabel: "Today", icon: LayoutGrid },
-  { href: "/dispatch", label: "Dispatch", shortLabel: "Dispatch", icon: CalendarDays },
+  { href: "/dispatch", label: "Schedule", shortLabel: "Schedule", icon: CalendarDays },
 ];
 const DOCK_RIGHT_LINK: NavLink = { href: "/projects", label: "Work", shortLabel: "Work", icon: BriefcaseBusiness };
 // One bounded client retry for a transient capability failure. 5000ms,
@@ -125,7 +146,11 @@ const DOCK_RIGHT_LINK: NavLink = { href: "/projects", label: "Work", shortLabel:
 const ATHENA_CAPABILITY_RETRY_TIMEOUT_MS = 5000;
 
 function isActive(pathname: string, href: string) {
-  return href === "/dashboard" ? pathname === href : pathname.startsWith(href);
+  if (href === "/dashboard") return pathname === href;
+  // Customer detail/create still live under /customers/*; keep the merged
+  // Customers entry lit there instead of showing no active nav.
+  if (href === "/crm") return pathname.startsWith("/crm") || pathname.startsWith("/customers");
+  return pathname.startsWith(href);
 }
 
 function formatBadgeCount(count: number) {
@@ -247,6 +272,9 @@ export function AppNav({
   const effectiveDispatchAttentionCount = clientDispatchAttentionCount ?? dispatchAttentionCount;
   const dispatchBadgeCount = Math.max(effectiveDispatchAttentionCount ?? 0, 0);
   const secondaryLinks = [
+    ...(currentRole != null && FIELD_NAV_ROLES.includes(currentRole)
+      ? [FIELD_NAV_LINK]
+      : []),
     ...SECONDARY_NAV_LINKS,
     ...(teamTimeEnabled ? [TEAM_TIME_NAV_LINK] : []),
     ...(betaReadinessVisible ? [BETA_READINESS_NAV_LINK] : []),

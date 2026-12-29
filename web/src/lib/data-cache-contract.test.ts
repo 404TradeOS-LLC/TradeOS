@@ -226,7 +226,6 @@ describe("Data Cache wiring contract (Fluid PR-6, change 2.5)", () => {
 
   it("knowledge getters have no invalidation wiring — the snapshot is static per deployment", () => {
     for (const page of [
-      "src/app/(app)/dashboard/knowledge-coverage/page.tsx",
       "src/app/(app)/projects/[id]/estimates/[estimateId]/assist/page.tsx",
     ]) {
       assert.ok(!read(page).includes("revalidateOrgDataCache"), `${page} must not revalidate knowledge tags`);

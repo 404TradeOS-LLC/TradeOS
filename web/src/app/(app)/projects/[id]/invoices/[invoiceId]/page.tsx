@@ -3,7 +3,6 @@ import {
   CircleDollarSign,
   FileText,
   Info,
-  ReceiptText,
 } from "lucide-react";
 import { ActivityTimeline } from "@/components/shared/activity-timeline";
 import { PageHeader } from "@/components/shared/page-header";
@@ -518,10 +517,6 @@ export default async function InvoiceDetailPage({ params }: { params: Promise<{ 
                 <FileText className="size-4" aria-hidden="true" />
                 Open PDF
               </a>
-              <Link href={`/portal/invoices/${invoice.id}`} className={buttonVariants({ variant: "outline" })}>
-                <ReceiptText className="size-4" aria-hidden="true" />
-                Customer Portal
-              </Link>
               {invoice.viewedAt ? (
                 <p className="text-xs text-muted-foreground">Viewed by the customer {formatDateTime(invoice.viewedAt)}.</p>
               ) : (

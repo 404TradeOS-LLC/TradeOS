@@ -55,7 +55,6 @@ related_code:
   - web/src/app/(app)/customers
   - web/src/app/(app)/projects
   - web/src/app/customer-portal
-  - web/src/app/(app)/portal
   - web/src/app/api/proxy/[...path]/route.ts
   - web/src/app/api/project-files/[projectId]/[fileId]/route.ts
   - web/src/proxy.ts
@@ -245,6 +244,84 @@ unavailable ("Job costs couldn't load.") instead of inventing a zero
 total. No schema, migration, or money-behavior change. Branch source
 only: not merged, not deployed, and no staging proof yet — serving is
 paused, so live verification is owed after merge and promotion.
+## Schedule timezone/gating + Projects list — implemented in draft PR #1672, not merged (2026-12-27)
+
+Branch `fixall/schedule-projects-dec27` (draft PR #1672,
+`status:do-not-merge`) carries lane C of the Dec 27 pages complexity
+audit: schedule datetime entry/display convert in the organization
+timezone (`web/src/lib/schedule-timezone.ts`, DST-pinned tests) instead
+of the device zone; Manage-job controls gated to owner/admin/dispatcher
+(mirroring the jobs service) with a read-only explanation for other
+roles; one name ("Schedule") across nav/dock/Field/Today/page/Create;
+tabs Day/Week/Week by crew/Queue, crew-group management on Week by
+crew, queue diagnostics panel removed, tasks/site visits in Day and
+Crew modes; Projects search + status filter with count and render cap,
+Add gated on `crm.write`, picker mode surfaced, and distinct
+signed-out/error/empty/filtered-empty states. **Not merged, not
+deployed** — serving is paused; staging pixel-accept owed at restore.
+## Customers/CRM nav merge + edit-form fixes — implemented in draft PR #1686, not merged (2026-12-27)
+
+Branch `cleanup/customers-nav-edit-dec27` (draft PR #1686,
+`status:do-not-merge`) carries cleanup lane 4 from the Dec 27 pages audit:
+one primary nav entry, "Customers", on the CRM landing (`/crm`), which now
+embeds the searchable customer directory under `#customers`; `/customers`
+redirects to `/crm#customers` while customer detail (`/customers/[id]`) and
+create (`/customers/new`) URLs are unchanged, and the nav entry stays lit on
+`/customers/*`. The duplicate recent-customers card and the directory stat
+tiles are removed; the "Contacted" filter is renamed "Has contact" with
+counts on the filter pills. Customer edit gains the address field alongside
+billing address, blanking phone/address/billing address now clears the saved
+value, saving returns to the customer instead of the list, create gains
+address and notes fields, and removing a service address takes a confirm
+step. Clearing a saved email is not yet possible (the API schema rejects a
+blank email) and returns an explicit error instead of silently keeping it;
+the edit-form notes field and delete-customer confirmation are deferred to
+sequencing with Lane A / route cleanup. This is draft-only: not merged, not
+deployed, and not live in any environment — serving is paused, and it needs
+Billy's pixel call plus merge-train sequencing before it can land.
+
+## Estimates list parity + nav dedupe — implemented on branch stacked on #1686, not merged (2026-12-27)
+
+Branch `audit/estimates-list-nav-dec27` (lane 14/17, draft,
+`status:do-not-merge`, stacked on `cleanup/customers-nav-edit-dec27` /
+PR #1686, the latest nav branch) carries the Dec 27 pages-audit fixes:
+the Estimates list no longer hard-codes the draft/ready statuses — it
+has status tabs (All by default, Draft & ready, Sent, Approved,
+Closed) over the existing organization queue backend, so sent/viewed
+and approved estimates are reachable from the list again, and
+`/estimates` joins the proxy session-refresh matcher. Needs You has
+one door — the Today view switcher — after removing the global nav
+entry, the duplicate panel link, and repointing the Today stat cards
+to the overview panel anchor. `/field` gains a nav entry gated to the
+same roles the field page admits (technician/owner/admin/dispatcher).
+All three nav lanes (#1672 Schedule rename, #1682 Invoices entry,
+#1686 Customers merge) edit the same small app-nav block, so this
+lane stacks on the latest (#1686) with a minimal nav diff; the
+merge-train resolution is mechanical — final secondary nav is Field
+(role-gated), Invoices, Costbook, Brand Studio, Settings, with
+Customers on `/crm` and Schedule on `/dispatch` in primary. Draft-only: not merged, not
+deployed, not live — serving is paused; needs Billy's pixel call and
+merge-train sequencing (land #1686 first, then retarget this branch).
+## Today simplification 13 -> 6 blocks — draft, not merged (2026-12-27)
+
+Branch `fixall/e-today-simple-dec27` (draft, `status:do-not-merge`)
+implements pages-complexity audit candidate 2: one status strip
+(hero style + indicators + view nav, attention count rendered once),
+Needs You first on mobile, Athena directly below it, schedule with a
+list/map/timeline toggle and one-line weather, Coming up, Continue
+working. Quick-create (shell Create covers it), access diagnostics,
+and the crew GPS map (moved to Team & Time, supervisors only) are cut
+from Today; the dead prior dashboard generation (~1,770 lines plus
+its tests), test-only `dashboard-startup.ts`, the unused
+`getFinancialSummary` web wrapper (backend endpoint retained), and
+the orphan routes `/dashboard/overdue-tasks`,
+`/dashboard/revenue-this-week`, `/dashboard/knowledge-coverage` are
+deleted. Overview records render once (`today-overview-model`): an
+overdue job in Needs You does not repeat as a schedule row, map pin,
+timeline lane, hero action, or Athena chip. S094 budgets are not
+re-anchored and the loader fan-out is unchanged; the #1613 bootstrap
+aggregate is deliberately not wired here (dedup — it stays its own
+draft). Not merged, not deployed; serving remains paused.
 
 ## Athena Q4 actuals learning — first slice on branch, dark, not enabled (2026-12-24)
 
@@ -2026,6 +2103,7 @@ Local development can run the existing backend local-auth session contract witho
 The authenticated `/settings` surface now follows the canonical contractor-control-center hierarchy rather than presenting every platform/admin section with equal visual weight.
 
 - The default landing section is **Pricing**, with Company, Estimating, Team & Access, Communication, Athena, and Connections grouped as common contractor settings.
+- Route orphans re-linked (Billy, 2026-12-27): `/dashboard/knowledge-coverage` (read-only Athena knowledge coverage/source health) is linked from the Settings header actions as operator diagnostics, deliberately not from dashboard nav; `/costbook/codes/permits` (per-project permit/inspection tasks, fee reviews, and the explicit submit step) is linked from Codes & Permits when the Permits topic is selected. Davis-Bacon sync (`GET /api/cron/davis-bacon-sync`) remains manual-only — no `app/vercel.json` cron entry until a real Davis-Bacon job config exists.
 - Workspace/display, Branding, Roles & Permissions, CRM/document/template compatibility controls, Knowledge, API keys, Security, Billing compatibility, Backups, Audit Log, and Developer metadata remain available under **Advanced / admin** rather than competing with labor/markup/waste controls.
 - Team and role summaries continue to use the existing permission-aware organization membership response. This does not enable or absorb the separate staging-only Team & Time workspace.
 - Team & Access now offers an owner/admin Add member form (`web/src/components/settings/add-member-form.tsx`) that attaches an existing TradeOS auth user through `POST /organizations/:id/members` (email, full name, role, and the person's TradeOS sign-in ID). It creates no sign-in and sends no email invite: the person signs up first, then the owner attaches them, and the directory updates in place on success. Server 401/403/409 and validation errors surface with the backend message instead of being swallowed. The sign-in ID is the person's authentication subject (the session subject the backend member lookup matches on), shown on their own Settings page under Team & Access → Your TradeOS sign-in ID — it is not the application user UUID shown under Supplier workflow IDs, which the member lookup does not match. The form also accepts `local:<uuid>` subjects for local-auth accounts. Workspace switching closes the attached-member gap: the app nav shows a workspace switcher (`web/src/components/shared/workspace-switcher.tsx`, header on wide screens and the More sheet on mobile) whenever the signed-in user belongs to more than one workspace. It lists the user's active memberships (`GET /api/v1/auth/memberships`, earliest first, name + role) and activates the selected one through `POST /api/v1/auth/select-organization`, which validates an active membership in the requested org and issues a fresh session whose token carries that org; the local session cookies are replaced and the page refreshes into the selected workspace. The refresh token is bound to the selected membership, so refresh preserves the switch. The Add member success message tells the new member they can switch to the workspace from the workspace menu once they sign in. The (app) shell is keyed by the active workspace, so switching remounts the shell subtree instead of carrying tenant-owned client state (for example a Settings draft) from one workspace into the next, and the switcher re-enables immediately after a successful switch instead of staying disabled until a reload. Two residual risks from the #1065 port were repaired after the merge: the remount key is now derived from the session token's orgId claim first (every backend-issued session signs the active org into the token, and a switch replaces the token atomically), with the settings lookup only as the fallback — the lookup alone could fail or exceed 1.5s in both workspaces and leave the key stuck on "unknown", so a Settings draft initialized from workspace A's props survived the switch and a later save would have written A's values under B's session. The estimate builder's catalog searches also read through a tenant-scoped QueryClient (`web/src/components/shared/tenant-query-provider.tsx`) mounted inside the keyed shell, so a switch discards the previous workspace's cached items; the root provider's client survives switches by design and now serves only routes outside the (app) group. Three staging-only correctness fixes from the same workspace-switcher work were ported to main so the staging promotion merges cleanly: the memberships lookup in the (app) shell now gets its own 5000ms budget (`WORKSPACE_MEMBERSHIPS_TIMEOUT_MS`, `web/src/app/(app)/layout.tsx`) instead of the shared 1500ms advisory budget — `GET /api/v1/auth/memberships` takes 311–2202ms against the staging API, and the 1500ms abort failed closed to no memberships, hiding the switcher for multi-workspace users; the memberships fetch passes `cache: "no-store"` (`web/src/lib/api.ts`) because per-user auth-scoped data must never be served from any framework cache; and the Add member form's sign-in ID placeholder is the RFC 4122 example UUID `123e4567-e89b-12d3-a456-426614174000` (`SIGN_IN_ID_PLACEHOLDER`, `web/src/lib/add-member.ts`) instead of a real staging account's application user ID, which owners had pasted into the form and the submit then failed with a duplicate-record error.
@@ -3524,3 +3602,9 @@ Note (2026-12-28, Train C batch 4 integration): #1642 518 D1 near-match ordering
 Note (2026-12-28, Train C-M2): migration batch #1638 + #1662 + #1661 + #1702 lands via integration (3 additive migrations, manifest 119→122 regenerated, never hand-unioned). S103 dispute surface dark/sandbox only, field offline dark, 518 freshness/snapshot surfacing only. Staging migration dispatch + proof after merge; production approval Billy's Review deployments click (not approved by lane). Flags OFF, nothing sent.
 
 Note (2026-12-28, Train C batch 5 docs/fixall start): docs group #1649 component states, #1651 PILOT.md, #1653 S048 reconciliation, #1658 demo export-then-delete approval record, #1663 s082 acceptance packet, #1655 sprint-state reconciliation, #1716 Render staging follow-up risks; fixall start #1671 project workspace 16→9 tabs, #1683 workspace tab-content traps, #1691 project job-expenses batch read. No migrations, flags unchanged, nothing sent; staging pixel-accept of simplified workspace still owed on Render.
+## Invoices list page + payment history — 2026-12-27 (draft PR #1682, not merged)
+
+Cleanup lane 2 (pages audit Dec 27, 2026 §8): draft PR #1682 (`cleanup/invoices-list-dec27`, `status:do-not-merge`) adds the missing org-wide `/invoices` list on the existing organization queue backend (`GET /api/v1/invoices`, `billing.read`): Open / Overdue / Drafts / Paid / All tabs, one status badge per row plus the part-payment fact the badge alone hides (overdue + partially paid), cent-exact balance-due hierarchy, page-scoped summary strip, secondary-nav entry, and proxy matcher coverage. Payment history is on demand (`?payments=<id>`, one existing detail read per tap; amount/method/date, recorded-total vs paid-to-date gap explained) because the staff detail page never listed payments (audit §4.1) and that page belongs to the disjoint #1676 detail-traps lane. Read-only: no sends, no payment recording, no money-math, schema, permission, or backend change. Not merged, not deployed, serving paused to Jan 23, 2027; staging pixel-accept and detail-page panel reuse after #1676 remain owed.
+## Customers notes crash fix + legacy staff portal deletion (2026-12-27, draft PR #1681, do-not-merge)
+
+`CrmService.getCustomer` no longer shadows scalar `Customer.notes` with the `Comment[]` thread: the thread returns as `customerNotes` and the customer detail page renders scalar notes and the thread separately (previously any customer comment threw a React render error). The legacy staff-as-customer `/portal/*` pages (projects/proposals/contracts/invoices), their actions component, portal redirect branches, proxy matcher entry, and staff links into them are deleted; the magic-link `/customer-portal/*` surface is unchanged. Draft + held while serving is paused; staging pixel-accept owed at restore.

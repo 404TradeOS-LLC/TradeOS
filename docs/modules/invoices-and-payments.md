@@ -11,7 +11,6 @@ related_code:
   - app/backend/routes/payments.routes.ts
   - web/src/lib/payment-ledger.ts
   - web/src/app/(app)/projects/[id]/invoices
-  - web/src/app/(app)/dashboard/revenue-this-week
   - web/src/app/(app)/portal/invoices
   - web/src/app/customer-portal/invoices
 ---
@@ -57,7 +56,6 @@ Own invoice creation, send and pay state changes, voiding, line items, delivery 
 - organization payment-ledger routes in `app/backend/routes/payments.routes.ts`
 - `web/src/lib/payment-ledger.ts`
 - `web/src/app/(app)/projects/[id]/invoices/**`
-- `web/src/app/(app)/dashboard/revenue-this-week/page.tsx`
 - `web/src/app/(app)/portal/invoices/**`
 - `web/src/app/customer-portal/invoices/**`
 
@@ -190,7 +188,7 @@ Invoice DTOs and queue items derive `overdue` from a non-terminal sent/viewed/pa
 - `/projects/[id]/invoices/new`
 - `/projects/[id]/invoices/[invoiceId]` — canonical contractor Invoice workspace
 - `/projects/[id]/invoices/[invoiceId]/edit` — draft-only invoice edit: full line editing for manual full drafts, due-date-only editing with an explanatory note for progress and estimate-linked drafts; the detail page offers the link only for drafts to `billing.write` roles
-- `/dashboard/revenue-this-week` — transaction-level weekly payment ledger; each row links back to its invoice
+- The former `/dashboard/revenue-this-week` orphan page was removed in the Dec 27 Today simplification; `GET /api/v1/payments/current-week` remains the ledger read
 - `/portal/invoices/[invoiceId]`
 - `/customer-portal/invoices/[invoiceId]`
 

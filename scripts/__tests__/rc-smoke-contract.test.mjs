@@ -138,10 +138,7 @@ test("business-flow smoke selects the matching smoke technician and executes pay
   for (const route of [
     "`/projects/${run.projectId}/contracts/${run.contractId}`",
     "`/projects/${run.projectId}/invoices/${run.invoiceId}`",
-    "`/portal/projects/${run.projectId}`",
-    "`/portal/proposals/${run.proposalId}`",
-    "`/portal/contracts/${run.contractId}`",
-    "`/portal/invoices/${run.invoiceId}`",
+    "`/projects/${run.projectId}/proposals/${run.proposalId}`",
     '"/dispatch"',
   ]) assert.ok(business.includes(route), `missing business route ${route}`);
 

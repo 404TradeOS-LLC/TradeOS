@@ -7,16 +7,15 @@ import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
-import { SummaryMetricCard } from "@/components/shared/summary-metric-card";
 import { TableSection } from "@/components/shared/table-section";
 import type { Customer } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
-type CustomerFilter = "all" | "contacted" | "missing-contact" | "billing";
+type CustomerFilter = "all" | "has-contact" | "missing-contact" | "billing";
 
 const FILTERS: Array<{ value: CustomerFilter; label: string; description: string }> = [
   { value: "all", label: "All", description: "Every customer record" },
-  { value: "contacted", label: "Contacted", description: "Has email or phone" },
+  { value: "has-contact", label: "Has contact", description: "Has email or phone" },
   { value: "missing-contact", label: "Missing contact", description: "Needs an email or phone" },
   { value: "billing", label: "Billing set", description: "Has a billing address" },
 ];
@@ -30,7 +29,7 @@ export function CustomerDirectory({ customers }: { customers: Customer[] }) {
 
     return customers
       .filter((customer) => {
-        if (filter === "contacted" && !customer.email && !customer.phone) return false;
+        if (filter === "has-contact" && !customer.email && !customer.phone) return false;
         if (filter === "missing-contact" && (customer.email || customer.phone)) return false;
         if (filter === "billing" && !customer.billingAddress) return false;
 
@@ -43,12 +42,12 @@ export function CustomerDirectory({ customers }: { customers: Customer[] }) {
       .sort((left, right) => left.name.localeCompare(right.name));
   }, [customers, filter, query]);
 
-  const stats = useMemo(
+  const counts = useMemo<Record<CustomerFilter, number>>(
     () => ({
-      total: customers.length,
-      contacted: customers.filter((customer) => customer.email || customer.phone).length,
+      all: customers.length,
+      "has-contact": customers.filter((customer) => customer.email || customer.phone).length,
+      "missing-contact": customers.filter((customer) => !customer.email && !customer.phone).length,
       billing: customers.filter((customer) => customer.billingAddress).length,
-      missingContact: customers.filter((customer) => !customer.email && !customer.phone).length,
     }),
     [customers]
   );
@@ -58,13 +57,6 @@ export function CustomerDirectory({ customers }: { customers: Customer[] }) {
 
   return (
     <div className="flex flex-col gap-6">
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <SummaryMetricCard label="Customers" value={String(stats.total)} />
-        <SummaryMetricCard label="Contacted" value={String(stats.contacted)} />
-        <SummaryMetricCard label="Billing ready" value={String(stats.billing)} />
-        <SummaryMetricCard label="Needs contact" value={String(stats.missingContact)} />
-      </div>
-
       <div className="rounded-3xl border border-border/70 bg-card/90 p-4 shadow-(--elev-1)">
         <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
           <div className="flex-1">
@@ -95,7 +87,7 @@ export function CustomerDirectory({ customers }: { customers: Customer[] }) {
                   className={cn("rounded-full", !active && "bg-background")}
                   onClick={() => setFilter(item.value)}
                 >
-                  {item.label}
+                  {item.label} ({counts[item.value]})
                 </Button>
               );
             })}
@@ -111,7 +103,7 @@ export function CustomerDirectory({ customers }: { customers: Customer[] }) {
         <div className="mt-4 flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
           <span>
             Showing <span className="font-medium text-foreground">{filteredCustomers.length}</span> of{" "}
-            <span className="font-medium text-foreground">{stats.total}</span>
+            <span className="font-medium text-foreground">{counts.all}</span>
           </span>
           {activeFilter ? <Badge variant="outline">{activeFilter.description}</Badge> : null}
         </div>

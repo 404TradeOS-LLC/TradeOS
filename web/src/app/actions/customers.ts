@@ -7,6 +7,7 @@ import { actionErrorMessage } from "@/lib/action-errors";
 import { getSessionToken } from "@/lib/session";
 import { parseServiceAddressForm } from "@/lib/service-address-form";
 import { runCreateCustomerWorkflow, type CreateCustomerResult } from "./create-customer-workflow";
+import { buildCustomerUpdatePayload } from "./customer-update-payload";
 
 export type FormActionState = CreateCustomerResult;
 
@@ -65,6 +66,7 @@ export async function createCustomerAction(_prev: FormActionState, formData: For
       });
     },
     onCreated: (customer) => {
+      revalidatePath("/crm");
       revalidatePath("/customers");
       revalidatePath(`/customers/${customer.id}`);
       redirect(`/customers/${customer.id}`);
@@ -76,35 +78,25 @@ export async function createCustomerAction(_prev: FormActionState, formData: For
 export async function updateCustomerAction(_prev: FormActionState, formData: FormData): Promise<FormActionState> {
   const token = await getSessionToken();
   const id = String(formData.get("customerId") ?? "");
-  const name = String(formData.get("name") ?? "").trim();
-  const email = String(formData.get("email") ?? "").trim();
-  const phone = String(formData.get("phone") ?? "").trim();
-  const address = String(formData.get("address") ?? "").trim();
-  const billingAddress = String(formData.get("billingAddress") ?? "").trim();
-  const notes = String(formData.get("notes") ?? "").trim();
-
-  if (!name) return { error: "Name is required." };
+  const built = buildCustomerUpdatePayload(formData);
+  if ("error" in built) return { error: built.error };
 
   try {
     await apiFetch(`/api/v1/customers/${id}`, {
       method: "PATCH",
       token: token ?? undefined,
-      body: JSON.stringify({
-        name,
-        email: email || undefined,
-        phone: phone || undefined,
-        address: address || undefined,
-        billingAddress: billingAddress || undefined,
-        notes: notes || undefined,
-      }),
+      body: JSON.stringify(built.payload),
     });
   } catch (err) {
     return { error: actionErrorMessage(err, { action: "updateCustomerAction", customerId: id }) };
   }
 
+  revalidatePath("/crm");
   revalidatePath("/customers");
   revalidatePath(`/customers/${id}`);
-  redirect("/customers");
+  // Return to the customer being edited (audit §3.3) instead of ejecting
+  // to the list, matching where create lands.
+  redirect(`/customers/${id}`);
 }
 
 export async function deleteCustomerAction(_prev: FormActionState, formData: FormData): Promise<FormActionState> {
@@ -129,6 +121,7 @@ export async function deleteCustomerAction(_prev: FormActionState, formData: For
     return { error: actionErrorMessage(err, { action: "deleteCustomerAction", customerId: id }, { fallbackMessage: "Could not remove customer." }) };
   }
 
+  revalidatePath("/crm");
   revalidatePath("/customers");
-  redirect("/customers");
+  redirect("/crm#customers");
 }

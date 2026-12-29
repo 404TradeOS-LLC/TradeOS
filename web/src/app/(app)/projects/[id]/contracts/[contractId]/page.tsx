@@ -107,9 +107,6 @@ export default async function ContractDetailPage({ params }: { params: Promise<{
             Download PDF
           </a>
 
-          <Link href={`/portal/contracts/${contract.id}`} className={buttonVariants({ variant: "outline" })}>
-            Open customer portal view
-          </Link>
 
           {contract.status !== "signed" && contract.status !== "voided" && (
             <>
