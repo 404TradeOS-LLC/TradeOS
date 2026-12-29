@@ -13,7 +13,7 @@ import { INVOICE_LIFECYCLE_STAGES, invoiceLifecycle } from "@/lib/motion/adapter
 import { LineItemRow } from "@/components/shared/line-item-row";
 import { buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { getEstimate, getInvoice, getProject } from "@/lib/api";
+import { apiFetch, getEstimate, getInvoice, getProject } from "@/lib/api";
 import { getCachedOrganizationSettings } from "@/lib/cached-org-reads";
 import {
   buildInvoiceTimeline,
@@ -25,6 +25,12 @@ import {
 import { getLatestPaymentFailure, isInvoicePayableStatus } from "@/lib/invoice-presentation";
 import { getSessionToken } from "@/lib/session";
 import { RecordPaymentForm } from "./record-payment-form";
+import {
+  PaymentDisputeBanner,
+  PaymentDisputeCard,
+  type InvoiceDispute,
+} from "@/components/invoices/payment-dispute-card";
+import { confirmDisputeReRequestAction, openDisputeProviderAction } from "./dispute-actions";
 import { InvoiceTopActions } from "./top-actions";
 import { ConfirmableInvoiceAction } from "./terminal-actions";
 
@@ -136,6 +142,18 @@ export default async function InvoiceDetailPage({ params }: { params: Promise<{ 
   // contract on the project links directly. Ambiguous (equally recent
   // signed contracts) or none deliberately links to the project's
   // contracts list instead of guessing which agreement governs.
+  // S103 disputes (design 2026-12-26): owner/admin card + banner only,
+  // sandbox-dark — the API returns enabled:false while the livemode
+  // fence is off, and any failure hides the surface entirely.
+  const canSeeDisputes = ["owner", "admin"].includes(settings.currentRole);
+  const disputeResult =
+    canSeeDisputes && token
+      ? await apiFetch<{ enabled: boolean; disputes: InvoiceDispute[] }>(
+          `/api/v1/portal-payments/invoices/${invoiceId}/disputes`,
+          { token },
+        ).catch(() => null)
+      : null;
+  const disputes = disputeResult?.enabled ? disputeResult.disputes : [];
   const contractRelation = invoice.contractRelation;
   const resolvedContractId =
     contractRelation?.resolution === "resolved" ? contractRelation.contractId : null;
@@ -161,6 +179,19 @@ export default async function InvoiceDetailPage({ params }: { params: Promise<{ 
         customerEmail={project.customer?.email ?? null}
         balanceLabel={formatInvoiceCurrency(invoice.balanceDue)}
       />
+
+      <PaymentDisputeBanner disputes={disputes} />
+
+      {disputes.map((dispute) => (
+        <PaymentDisputeCard
+          key={dispute.id}
+          dispute={dispute}
+          projectId={projectId}
+          invoiceId={invoice.id}
+          stripeLinkAction={openDisputeProviderAction}
+          reRequestAction={confirmDisputeReRequestAction}
+        />
+      ))}
 
       {latestPaymentFailure ? (
         <div role="alert" className="rounded-xl border border-destructive/40 bg-destructive/10 p-4">
