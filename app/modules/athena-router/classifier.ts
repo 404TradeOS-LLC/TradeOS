@@ -1,6 +1,7 @@
 import { isCodeReferenceRequest } from "./codeReferences";
 import { isInterrogativeDispatchQuestion } from "./dispatchQuestion";
 import { isEstimateLineRemovalRequest } from "./estimateRemoval";
+import { isFormulaRequest } from "./formulaRequest";
 import { isPermitFilingRequest } from "./permitFiling";
 import { getPriceCheckSubject } from "./priceCheck";
 import { isStatedTotalEstimateRequest } from "./statedTotalRequest";
@@ -69,6 +70,13 @@ export function classifyAthenaIntent(message: string): AthenaRouterResult {
   }
   if (isEstimateLineRemovalRequest(message)) {
     return { intent: "mutate_business_record", riskHint: "high", requestedContextIntents: [], reasonCode: "athena_router_estimate_line_removal_matched" };
+  }
+  // Formula asks (Lane 6, dark): explicit id/title + calculate trigger
+  // only (formulaRequest.ts). Checked before knowledge/mutation phrases
+  // so "labor cost" titles and money formulas are not hijacked by the
+  // cost phrases; routing computes nothing while the global flag is off.
+  if (isFormulaRequest(message)) {
+    return { intent: "formula_calculation", riskHint: "low", requestedContextIntents: [], reasonCode: "athena_router_formula_calculation_matched" };
   }
   if (matchesAny(message, DISPATCH_OVERVIEW_PHRASES) || isInterrogativeDispatchQuestion(message)) {
     return { intent: "dispatch_overview", riskHint: "low", requestedContextIntents: ["dispatch_overview"], reasonCode: "athena_router_dispatch_overview_matched" };

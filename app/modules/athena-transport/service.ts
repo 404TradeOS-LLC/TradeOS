@@ -9,7 +9,9 @@ import type {
   AthenaTurnRole,
   DictationEnvelope,
   DictationTransport,
+  AthenaTurnAttachment,
   PhotoIntakeInput,
+  ProjectPhotoAttachmentRef,
   StoredPhotoReader,
   StoredPhotoRef,
 } from "./types";
@@ -101,6 +103,54 @@ export function validateStoredPhotoRef(
     throw new AthenaTransportError("photo_size_not_allowed", "Photo must be 4 MB or smaller.");
   }
   return { bucket: ATHENA_PHOTO_BUCKET, path, contentType: expectedContentType, sizeBytes: input.sizeBytes };
+}
+
+const UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+// Mirror of athena-material-intake/storedPhoto.ts GENERATED_OBJECT_PATTERN
+// (importing it here would pull Prisma/storage into this pure module).
+const GENERATED_PROJECT_OBJECT_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}-[a-zA-Z0-9._-]+$/;
+
+/**
+ * Validate a server-constructed project-photo attachment reference.
+ * Shape only: org ownership was proven by the org-scoped ProjectFile
+ * lookup that minted the reference, and any reader must re-prove it by
+ * ids. A path that is not the generated project-prefixed form, a URL,
+ * or a non-JPEG is rejected — the same #870 boundary as StoredPhotoRef.
+ */
+export function validateProjectPhotoAttachmentRef(
+  input: ProjectPhotoAttachmentRef,
+): ProjectPhotoAttachmentRef {
+  if (input.kind !== "project_photo" || input.bucket !== ATHENA_PHOTO_BUCKET) {
+    throw new AthenaTransportError("photo_bucket_not_allowed", "Photo must be stored in the project-files bucket.");
+  }
+  if (!UUID_PATTERN.test(input.projectId) || !UUID_PATTERN.test(input.fileId)) {
+    throw new AthenaTransportError("photo_path_invalid", "Project photo reference is not recognized.");
+  }
+  const prefix = `${input.projectId}/`;
+  if (
+    !input.path.startsWith(prefix) ||
+    !GENERATED_PROJECT_OBJECT_PATTERN.test(input.path.slice(prefix.length)) ||
+    !/\.jpe?g$/i.test(input.path) ||
+    input.contentType !== "image/jpeg"
+  ) {
+    throw new AthenaTransportError("photo_path_invalid", "Project photo reference is not recognized.");
+  }
+  if (!Number.isInteger(input.sizeBytes) || input.sizeBytes < 1 || input.sizeBytes > ATHENA_PHOTO_MAX_STORED_BYTES) {
+    throw new AthenaTransportError("photo_size_not_allowed", "Photo must be 4 MB or smaller.");
+  }
+  return { ...input };
+}
+
+/** Validate either attachment kind at turn-write time. */
+export function validateAthenaTurnAttachment(
+  actor: AthenaTransportActor,
+  attachment: AthenaTurnAttachment,
+): AthenaTurnAttachment {
+  return "kind" in attachment && attachment.kind === "project_photo"
+    ? validateProjectPhotoAttachmentRef(attachment)
+    : validateStoredPhotoRef(actor, attachment as StoredPhotoRef);
 }
 
 function isJpeg(bytes: Uint8Array): boolean {
@@ -242,7 +292,7 @@ export async function appendTurn(
     role: AthenaTurnRole;
     channel: AthenaTurnChannel;
     text: string;
-    attachment?: StoredPhotoRef | null;
+    attachment?: AthenaTurnAttachment | null;
     dictation?: DictationTransport["provenance"] | null;
     clientTurnId?: string | null;
   },
@@ -259,7 +309,7 @@ export async function appendTurn(
   if (input.attachment) {
     // Re-validate at write time: a stored turn must never carry a URL or
     // a foreign-org reference, even if the caller skipped validation.
-    validateStoredPhotoRef(actor, input.attachment);
+    validateAthenaTurnAttachment(actor, input.attachment);
   }
   if (input.clientTurnId) {
     const existing = await store.findTurnByClientId(conversationId, input.clientTurnId);

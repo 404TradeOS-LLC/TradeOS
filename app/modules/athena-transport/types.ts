@@ -37,6 +37,36 @@ export interface StoredPhotoRef {
   sizeBytes: number;
 }
 
+/**
+ * Reconciled attachment reference for a real project photo (Dec 25 gap
+ * closure). Project uploads are project-prefixed
+ * ("<projectId>/<uuid>-<name>"), not org-prefixed, so they can never
+ * satisfy StoredPhotoRef — chat stored-photo turns previously recorded
+ * channel "photo" with no attachment at all.
+ *
+ * This reference is constructed ONLY server-side, after the org-scoped
+ * ProjectFile lookup in athena-material-intake/storedPhoto.ts proves
+ * the file belongs to the actor's org and the bytes validate. The ids
+ * are the authority: any future reader must re-resolve through that
+ * org-scoped lookup by projectId/fileId and must never trust `path`
+ * alone (#870 — a stored path is a locator, not an ACL). Direct
+ * append-turn API callers cannot mint this kind; the controller schema
+ * still accepts only the org-prefixed StoredPhotoRef.
+ */
+export interface ProjectPhotoAttachmentRef {
+  kind: "project_photo";
+  bucket: typeof ATHENA_PHOTO_BUCKET;
+  projectId: string;
+  fileId: string;
+  /** Generated project-file path: "<projectId>/<uuid>-<name>.jpg|jpeg" */
+  path: string;
+  contentType: "image/jpeg";
+  sizeBytes: number;
+}
+
+/** What a conversation turn may carry: reference only, never URL/bytes. */
+export type AthenaTurnAttachment = StoredPhotoRef | ProjectPhotoAttachmentRef;
+
 /** Reads a stored object by reference. Implemented over Supabase Storage. */
 export interface StoredPhotoReader {
   read(ref: { bucket: string; path: string }): Promise<Uint8Array | null>;
@@ -109,7 +139,7 @@ export interface AthenaConversationTurn {
   channel: AthenaTurnChannel;
   text: string;
   /** Stored-photo reference only; never a URL, never inline bytes. */
-  attachment: StoredPhotoRef | null;
+  attachment: AthenaTurnAttachment | null;
   dictation: DictationTransport["provenance"] | null;
   /** Client-generated dedupe key for retry-safe appends. */
   clientTurnId: string | null;

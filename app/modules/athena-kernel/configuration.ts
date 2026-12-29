@@ -15,6 +15,7 @@ export interface AthenaFeatureFlags {
   observabilityEnabled: boolean;
   webResearchEnabled: boolean;
   confirmationPolicyEnabled: boolean;
+  formulaRegistryEnabled: boolean;
 }
 
 function parseBooleanFlag(value: string | undefined, fallback: boolean): boolean {
@@ -77,6 +78,14 @@ export function getAthenaFlags(env: NodeJS.ProcessEnv = process.env): AthenaFeat
     // contextual/always tool require a verified approval. Enabling it is
     // a founder decision, not an operator toggle to flip casually.
     confirmationPolicyEnabled: parseBooleanFlag(env.ATHENA_CONFIRMATION_POLICY_ENABLED, false),
+    // Formula-registry wiring kill switch (31 definitions approved by
+    // Billy 2026-12-24; wiring prep Dec 24, dark). Default OFF. Even
+    // when ON, computation also requires ask-first confirmed inputs
+    // (formula-registry/evaluation.ts); the tool is registered and
+    // planner-routed (Dec 26) but undiscoverable while this is off.
+    // Do not set in
+    // production before that proof.
+    formulaRegistryEnabled: parseBooleanFlag(env.ATHENA_FORMULA_REGISTRY_ENABLED, false),
   };
 }
 

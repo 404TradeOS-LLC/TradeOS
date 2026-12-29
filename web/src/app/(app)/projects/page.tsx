@@ -127,6 +127,7 @@ export default async function ProjectsPage({
   return (
     <div className="flex flex-col gap-6">
       <PageHeader
+        dataTour="tour-project tour-proposal-send tour-deposit-schedule tour-invoice-payments"
         title={intentCopy?.title ?? "Projects"}
         description={
           intentCopy?.description ??

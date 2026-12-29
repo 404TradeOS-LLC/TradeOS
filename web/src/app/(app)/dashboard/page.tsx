@@ -32,9 +32,11 @@ export default async function DashboardPage() {
   const data = await dataPromise;
   if (!data) return <TodayAccessState />;
   return (
-    <TodayExperience
-      data={data}
-      weather={<Suspense fallback={null}><JobsiteWeather work={data.work} /></Suspense>}
-    />
+    <div data-tour="tour-welcome">
+      <TodayExperience
+        data={data}
+        weather={<Suspense fallback={null}><JobsiteWeather work={data.work} /></Suspense>}
+      />
+    </div>
   );
 }

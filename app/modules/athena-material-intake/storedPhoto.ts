@@ -4,6 +4,7 @@ import {
   ATHENA_PHOTO_BUCKET,
   ATHENA_PHOTO_MAX_BASE64_CHARS,
   ATHENA_PHOTO_MAX_STORED_BYTES,
+  type ProjectPhotoAttachmentRef,
 } from "../athena-transport/types";
 import { MaterialIntakeExtractionError } from "./extraction";
 import type { MaterialIntakeInput, MaterialIntakeSource } from "./types";
@@ -105,7 +106,7 @@ export async function resolveProjectPhotoForIntake(
   actor: { orgId: string; userId: string },
   input: { projectId: string; fileId: string; source: MaterialIntakeSource },
   deps: ResolveProjectPhotoDeps,
-): Promise<MaterialIntakeInput> {
+): Promise<MaterialIntakeInput & { attachment: ProjectPhotoAttachmentRef }> {
   const findFile = deps.findFile ?? findProjectPhotoFile;
   const file = await findFile({ orgId: actor.orgId, projectId: input.projectId, fileId: input.fileId });
   if (!file) {
@@ -157,10 +158,26 @@ export async function resolveProjectPhotoForIntake(
   if (photoBase64.length > ATHENA_PHOTO_MAX_BASE64_CHARS) {
     throw new MaterialIntakeExtractionError(
       "extraction_photo_too_large",
-      "This photo is too large for material intake. Attach a smaller JPEG.",
+      "This photo is too large for material intake (over about 0.5 MB). Attach a smaller JPEG copy, or use Note text instead.",
     );
   }
-  return { source: input.source, photoBase64 };
+  return {
+    source: input.source,
+    photoBase64,
+    // Reconciled conversation attachment reference, minted only here:
+    // org ownership is proven by the lookup above and the bytes have
+    // validated, so sizeBytes is the actual stored size. Readers must
+    // re-resolve by ids through this same org-scoped lookup.
+    attachment: {
+      kind: "project_photo",
+      bucket: ATHENA_PHOTO_BUCKET,
+      projectId: input.projectId,
+      fileId: input.fileId,
+      path: file.storagePath,
+      contentType: "image/jpeg",
+      sizeBytes: bytes.length,
+    },
+  };
 }
 
 /**

@@ -693,3 +693,5 @@ diff failures run app + web + root script suites, `scripts/`/`forge-*`
 changes run the Root script tests (`pr:test`) job, and the aggregate
 required checks fail when scope detection produces no verdict instead of
 passing vacuously.
+
+Note (2026-12-29, integration C-M4): #1631 enable stack merged dark via integration batch; flags OFF, leads dark, staging proof post-merge, production click remains Billy's. Nothing enabled or sent.

@@ -11,7 +11,7 @@ import {
   type WebResearchGroundingClient,
   type WebResearchGroundingResult,
 } from "../modules/athena-kernel/webResearchGrounding";
-import { classifyWebResearchDomain, WEB_RESEARCH_UNVERIFIED_LABEL } from "../modules/athena-kernel/webResearchPolicy";
+import { classifyWebResearchDomain, evaluateWebResearchBudget, WEB_RESEARCH_UNVERIFIED_LABEL } from "../modules/athena-kernel/webResearchPolicy";
 import {
   buildWebResearchQuery,
   redactWebResearchQueryText,
@@ -79,14 +79,29 @@ function harness(options: {
     deps: {
       grounding,
       readOrgOptIn: async () => options.optedIn ?? true,
-      readUsageToday: async () =>
-        options.usage ?? { orgSpentTodayUsd: 0.1, researchSpentTodayUsd: 0, researchCountToday: 0 },
+      // Fake atomic reservation: D4 re-checked against usage + the
+      // reserved bound, exactly like the SQL function; a refusal inserts
+      // nothing. Finalize records the actuals on the reserved row.
+      reserveBudget: async (reservation) => {
+        const usage =
+          options.usage ?? { orgSpentTodayUsd: 0.1, researchSpentTodayUsd: 0, researchCountToday: 0 };
+        const decision = evaluateWebResearchBudget({
+          dailyCapUsd: reservation.dailyCapUsd,
+          orgSpentTodayUsd: usage.orgSpentTodayUsd,
+          researchSpentTodayUsd: usage.researchSpentTodayUsd,
+          researchCountToday: usage.researchCountToday,
+          estimatedQueryCostUsd: reservation.reservedUsd,
+        });
+        return decision.allowed
+          ? { allowed: true as const, reservationId: "reservation-1" }
+          : { allowed: false as const, reason: decision.reason };
+      },
       storeFinding: async (finding) => {
         if (options.storeError) throw options.storeError;
         stored.push(finding);
         return "finding-1";
       },
-      recordLedger: async (entry) => {
+      finalizeLedger: async (_reservationId, entry) => {
         ledger.push(entry);
       },
       env: options.env ?? ({ ATHENA_WEB_RESEARCH_ENABLED: "true" } as NodeJS.ProcessEnv),
@@ -320,7 +335,7 @@ describe("PII-safe server-built queries", () => {
   it("redacts email, phone, street address, UUID, and URLs", () => {
     const query = buildWebResearchQuery({
       question:
-        "Gap rule for the house at 7933 S Mulberry St, call 812-236-7128 or john@example.com, ref 123e4567-e89b-12d3-a456-426614174000 https://example.com/secret?token=abc",
+        "Lap siding gap rule for the house at 7933 S Mulberry St, call 812-236-7128 or john@example.com, ref 123e4567-e89b-12d3-a456-426614174000 https://example.com/secret?token=abc",
       jurisdiction: "Indiana",
     });
     expect(query).not.toContain("7933");
@@ -529,6 +544,9 @@ describe("coderabbit quick fixes", () => {
     });
     const outcome = await runWebResearch(input(), h.deps);
     expect(outcome.status).toBe("unavailable");
-    expect(h.ledger).toHaveLength(0);
+    // S-C: the reservation finalizes as denied at $0, releasing D4.
+    expect(h.ledger).toHaveLength(1);
+    expect(h.ledger[0].status).toBe("denied");
+    expect(h.ledger[0].estimatedUsd).toBe(0);
   });
 });

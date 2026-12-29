@@ -17,6 +17,7 @@ import { formatScheduleInZone } from "@/lib/document-workflow";
 import { getSessionToken } from "@/lib/session";
 import { firstSiteVisitSearchParam, resolveSiteVisitJob } from "@/lib/site-visit-continuity";
 import { latestCapturedSiteVisit, nextScheduledSiteVisit } from "@/lib/site-visit-scheduling";
+import { buildLeadQualificationModel } from "@/lib/lead-qualification";
 
 export default async function ProjectIntakePage({
   params,
@@ -50,6 +51,13 @@ export default async function ProjectIntakePage({
       : null;
   const measurementCount = measurements ? Object.values(measurements).filter((value) => value !== null && value !== undefined && value !== "").length : 0;
   const photoCount = project.projectFiles.filter((file) => file.fileType === "photo").length;
+  const leadModel = buildLeadQualificationModel({
+    project,
+    customer: project.customer,
+    siteVisits: project.siteVisits,
+    projectFiles: project.projectFiles,
+    estimateCount: project.estimates.length,
+  });
 
   return (
     <div className="flex flex-col gap-5">
@@ -205,6 +213,17 @@ export default async function ProjectIntakePage({
               <CardTitle className="text-base">Estimate handoff</CardTitle>
             </CardHeader>
             <CardContent className="grid gap-3">
+              <ul className="grid gap-1.5" aria-label="Estimate handoff checklist">
+                {leadModel.handoffChecklist.map((item) => (
+                  <li key={item.id} className="flex items-baseline gap-2 text-sm">
+                    <span aria-hidden="true" className={item.done ? "text-success" : "text-muted-foreground"}>{item.done ? "✓" : "○"}</span>
+                    <span className="min-w-0">
+                      <span className="font-medium text-foreground">{item.label}</span>
+                      <span className="block text-xs text-muted-foreground">{item.detail}</span>
+                    </span>
+                  </li>
+                ))}
+              </ul>
               {latestEstimate ? (
                 <>
                   <p className="text-sm text-muted-foreground">
@@ -224,7 +243,7 @@ export default async function ProjectIntakePage({
               ) : (
                 <>
                   <p className="text-sm text-muted-foreground">
-                    Create the Project-linked Estimate when the capture is sufficient. Site Visit findings stay attached here for estimator review; they are not silently converted into priced line items.
+                    Create the Project-linked Estimate when the capture is sufficient. Scope, budget, timeline, source, qualification, and Site Visit context carry into the estimate workspace; findings stay attached here for estimator review and are not silently converted into priced line items.
                   </p>
                   <form action={createEstimateAction}>
                     <input type="hidden" name="projectId" value={project.id} />

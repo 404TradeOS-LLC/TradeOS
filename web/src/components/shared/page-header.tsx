@@ -19,6 +19,8 @@ interface PageHeaderProps {
   breadcrumbs?: Breadcrumb[];
   action?: ReactNode;
   className?: string;
+  /** S101 tour anchor (`data-tour` word list) for coach-mark steps. */
+  dataTour?: string;
 }
 
 /**
@@ -26,9 +28,9 @@ interface PageHeaderProps {
  * pattern (previously only present on a couple of pages) so every
  * detail/sub-detail view gets a consistent way back to its parent list.
  */
-export function PageHeader({ title, description, backHref, backLabel = "Back", breadcrumbs, action, className }: PageHeaderProps) {
+export function PageHeader({ title, description, backHref, backLabel = "Back", breadcrumbs, action, className, dataTour }: PageHeaderProps) {
   return (
-    <div className={cn("min-w-0 space-y-2", className)}>
+    <div className={cn("min-w-0 space-y-2", className)} data-tour={dataTour}>
       {breadcrumbs && breadcrumbs.length > 0 ? (
         <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-1 text-sm text-muted-foreground">
           {breadcrumbs.map((crumb, index) => (

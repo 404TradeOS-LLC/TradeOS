@@ -5,7 +5,7 @@ import type {
   AthenaConversationStore,
   AthenaConversationTurn,
   DictationTransport,
-  StoredPhotoRef,
+  AthenaTurnAttachment,
 } from "./types";
 
 // Persistence seam for durable Athena conversations (mirrors
@@ -42,7 +42,7 @@ function toTurn(row: TurnRow): AthenaConversationTurn {
     role: row.role as AthenaConversationTurn["role"],
     channel: row.channel as AthenaConversationTurn["channel"],
     text: row.text,
-    attachment: (row.attachmentJson as StoredPhotoRef | null) ?? null,
+    attachment: (row.attachmentJson as AthenaTurnAttachment | null) ?? null,
     dictation: (row.dictationJson as DictationTransport["provenance"] | null) ?? null,
     clientTurnId: row.clientTurnId,
     createdAt: row.createdAt.toISOString(),

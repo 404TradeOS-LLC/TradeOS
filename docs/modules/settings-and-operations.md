@@ -596,3 +596,5 @@ As of 2026-12-27, the following draft PRs were `status:do-not-merge` — not mer
 | #1631 | feat(athena): formula planner routing + consolidated enablement proof dispatch, dark (Lane 6) |
 | #1648 | feat(abc-catalog): delta sync leg for #735 acceptance item 5 |
 | #1660 | feat(abc): fail-closed production environment gate, sandbox default (#719) |
+
+Note (2026-12-29, integration C-M4): #1631 enable stack merged dark via integration batch; flags OFF, leads dark, staging proof post-merge, production click remains Billy's. Nothing enabled or sent.

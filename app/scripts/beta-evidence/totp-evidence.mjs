@@ -22,6 +22,13 @@ import { createHmac } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 
+if (process.argv.includes("--dry-run")) {
+  console.log("[totp-evidence] DRY RUN — no network, nothing dispatched.");
+  console.log("[totp-evidence] 12 scenarios: 1 enroll, 2 challenge+replay, 3 Supabase session_id, 4 recovery single-use, 5 reset-challenges, 6 invite-accept, 7 lockout, 8 disable/replace, 9 org policy, 10 foreign denial, 11 key-absent fail-closed, 12 no-secret report.");
+  console.log("[totp-evidence] live needs staging flags on (TOTP_ENROLLMENT_ENABLED + TOTP_ENFORCEMENT_ENABLED), key placed per scope, synthetic users, TOTP_EVIDENCE_CONFIRM=STAGING_SYNTHETIC. Gaps fail the run unless TOTP_EVIDENCE_ALLOW_GAPS=1 (verdict still records them).");
+  process.exit(0);
+}
+
 const apiUrl = process.env.TOTP_EVIDENCE_API_URL?.replace(/\/$/, "");
 const email = process.env.TOTP_EVIDENCE_LOCAL_EMAIL;
 const password = process.env.TOTP_EVIDENCE_LOCAL_PASSWORD;
@@ -37,6 +44,14 @@ if (!apiUrl || !email || !password) {
 }
 if (!apiUrl.startsWith("https://")) {
   console.error("::error::[totp-evidence] API URL must be https (staging)");
+  process.exit(1);
+}
+if (/404tradeos\.com/.test(apiUrl) && !/staging|preview/.test(apiUrl)) {
+  console.error("::error::[totp-evidence] refusing a production-looking origin; staging synthetic only");
+  process.exit(1);
+}
+if (process.env.TOTP_EVIDENCE_CONFIRM !== "STAGING_SYNTHETIC") {
+  console.error("::error::[totp-evidence] live run needs TOTP_EVIDENCE_CONFIRM=STAGING_SYNTHETIC (flags on staging, key placed, synthetic users only)");
   process.exit(1);
 }
 
@@ -258,8 +273,13 @@ try {
   }
   await fs.mkdir(outDir, { recursive: true });
   const reportPath = path.join(outDir, "totp-evidence.json");
-  await fs.writeFile(reportPath, JSON.stringify({ generatedAt: new Date().toISOString(), results }, null, 2));
-  console.log(`[totp-evidence] report: ${reportPath}`);
   const failures = results.filter((r) => r.status === "fail").length;
-  process.exit(failures > 0 ? 1 : 0);
+  const gaps = results.filter((r) => r.status === "gap").length;
+  // Honest verdict: a run with gaps is INCOMPLETE, never a pass. It
+  // exits nonzero unless the operator explicitly allows gaps for a
+  // partial rehearsal (the verdict field still says incomplete).
+  const verdict = failures > 0 ? "fail" : gaps > 0 ? "incomplete" : "pass";
+  await fs.writeFile(reportPath, JSON.stringify({ generatedAt: new Date().toISOString(), verdict, failures, gaps, results }, null, 2));
+  console.log(`[totp-evidence] report: ${reportPath} verdict=${verdict} failures=${failures} gaps=${gaps}`);
+  process.exit(verdict === "pass" || (verdict === "incomplete" && process.env.TOTP_EVIDENCE_ALLOW_GAPS === "1") ? 0 : 1);
 }

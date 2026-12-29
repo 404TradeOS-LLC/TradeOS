@@ -54,6 +54,7 @@ interface PolicyFixture {
   version: 1;
   revision: number;
   allowModelDrafts: boolean;
+  allowWebResearch?: boolean;
 }
 
 async function openPolicy(page: Page, dark: boolean, initial: PolicyFixture, conflict = false) {
@@ -76,10 +77,10 @@ async function openPolicy(page: Page, dark: boolean, initial: PolicyFixture, con
         const update = request.postDataJSON();
         writes.push(update);
         if (conflict) {
-          current = { version: 1, revision: 2, allowModelDrafts: false };
+          current = { version: 1, revision: 2, allowModelDrafts: false, allowWebResearch: false };
           return route.fulfill({ status: 409, json: { error: "Stale revision" } });
         }
-        current = { version: 1, revision: current.revision + 1, allowModelDrafts: update.allowModelDrafts };
+        current = { version: 1, revision: current.revision + 1, allowModelDrafts: update.allowModelDrafts, allowWebResearch: update.allowWebResearch };
       }
       return route.fulfill({ json: current });
     }
@@ -92,7 +93,7 @@ async function openPolicy(page: Page, dark: boolean, initial: PolicyFixture, con
 
 test("operator can pause drafts using the keyboard on a narrow dark layout", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  const writes = await openPolicy(page, true, { version: 1, revision: 0, allowModelDrafts: true });
+  const writes = await openPolicy(page, true, { version: 1, revision: 0, allowModelDrafts: true, allowWebResearch: true });
   const pause = page.getByRole("button", { name: "Pause model drafts" });
   await expect(pause).toBeVisible();
 
@@ -101,7 +102,7 @@ test("operator can pause drafts using the keyboard on a narrow dark layout", asy
   await page.keyboard.press("Enter");
   await expect(page.getByRole("status")).toHaveText("Drafts are paused for this organization.");
   await expect(page.getByRole("button", { name: "Allow model drafts" })).toBeEnabled();
-  expect(writes).toEqual([{ version: 1, expectedRevision: 0, allowModelDrafts: false }]);
+  expect(writes).toEqual([{ version: 1, expectedRevision: 0, allowModelDrafts: false, allowWebResearch: true }]);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });
 
@@ -116,5 +117,5 @@ test("stale save keeps the desktop control unavailable until the latest policy i
 
   await expect(page.getByRole("status")).toHaveText("Drafts are paused for this organization.");
   await expect(page.getByRole("button", { name: "Allow model drafts" })).toBeEnabled();
-  expect(writes).toEqual([{ version: 1, expectedRevision: 1, allowModelDrafts: false }]);
+  expect(writes).toEqual([{ version: 1, expectedRevision: 1, allowModelDrafts: false, allowWebResearch: false }]);
 });

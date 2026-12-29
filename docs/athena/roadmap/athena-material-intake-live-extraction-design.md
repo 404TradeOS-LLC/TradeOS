@@ -77,14 +77,21 @@ reaches a customer-facing estimate only after human review (D2).
   `ATHENA_PROVIDER_MODE=google` and `GEMINI_API_KEY` present (names
   only; the value is never read into logs, errors, or results — header
   only, as in the kernel provider).
-- Resolution order: flag → provider mode → credentials → spend cap →
-  live. Every non-live outcome returns the fixture sample with
-  `provenance: "fixture"`, a `fallbackReason`
-  (`flag-off | provider-not-google | credentials-missing |
-  spend-cap-reached | spend-check-failed | provider-error`), and a
-  warning that it is sample data, not the user's photo/note. **Any UI
-  showing a fixture result must label it as sample data.** Fixture
-  output must never be presented as extracted from the user's input.
+- Resolution order: flag → provider mode → credentials → organization
+  policy → spend cap → live. The organization-policy gate runs before
+  any photo/note leaves for the provider: an admin pause
+  (`allowModelDrafts=false`) or an unreadable/missing policy seam fails
+  closed to the fixture. The spend-cap seam checks both the daily
+  per-org cap and, when configured, the monthly deployment-budget
+  guard (invalid or zero monthly cap blocks). Every non-live outcome
+  returns the fixture sample with `provenance: "fixture"`, a
+  `fallbackReason` (`flag-off | provider-not-google |
+  credentials-missing | organization-drafts-paused |
+  organization-policy-unavailable | spend-cap-reached |
+  spend-check-failed | provider-error`), and a warning that it is
+  sample data, not the user's photo/note. **Any UI showing a fixture
+  result must label it as sample data.** Fixture output must never be
+  presented as extracted from the user's input.
 - Provider failure after a live attempt also falls back to the labelled
   fixture by default (`fallbackOnProviderError`), and can be turned off
   where the caller prefers surfacing the error. Input-validation

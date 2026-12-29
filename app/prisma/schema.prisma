@@ -50,6 +50,7 @@ model Organization {
   serviceAddresses ServiceAddress[]
   customerEquipment CustomerEquipment[]
   projects       Project[]
+  projectMessages ProjectMessage[]
   jobs           Job[]
   jobAssignments JobAssignment[]
   crewGroups     CrewGroup[]
@@ -67,6 +68,7 @@ model Organization {
   projectCloseouts ProjectCloseout[]
   warrantyRecords WarrantyRecord[]
   onboardingState OrganizationOnboardingState?
+  userTourStates  UserTourState[]
   feeReviews     CodesFeeReview[]
   estimates      Estimate[]
   serviceAgreements ServiceAgreement[]
@@ -306,6 +308,7 @@ model AppUser {
   comments      Comment[]
   savedViews    SavedView[]
   recentItems   RecentItem[]
+  tourStates     UserTourState[]
   tagAssignments TagAssignment[]
   passwordResetTokens PasswordResetToken[]
   refreshTokens AuthRefreshToken[]
@@ -352,6 +355,7 @@ model AppUser {
   createdPricingPolicies OrganizationPricingPolicy[] @relation("PricingPolicyCreatedBy")
   pricingPolicyAudits OrganizationPricingPolicyAudit[] @relation("PricingPolicyAuditActor")
   resolvedAthenaEventDeadLetters AthenaEventDeadLetter[] @relation("AthenaDeadLetterResolvedBy")
+  projectMessages ProjectMessage[] @relation("ProjectMessageAuthor")
 
   @@map("users")
 }
@@ -1112,6 +1116,7 @@ model Customer {
   portalAccessTokens CustomerPortalAccessToken[]
   portalSessions CustomerPortalSession[]
   portalPaymentAttempts PortalPaymentAttempt[]
+  projectMessages ProjectMessage[]
 
   // Match idx_customers_org (20260623180000_enable_org_rls) and
   // idx_customers_org_deleted (20260624090000_add_customer_deleted_at).
@@ -1182,6 +1187,15 @@ model Project {
   simpleScope String?  @map("simple_scope")
   regionId    String?  @map("region_id")
   status      String   @default("lead")
+  // Lead qualification (Project-backed lead, no separate Lead table):
+  // contractor-recorded opportunity facts plus the server-stamped moment
+  // the lead was qualified. All nullable/additive; legacy rows stay NULL.
+  // Internal only — the customer-portal project reads select an allowlist
+  // that excludes these fields.
+  budgetAmount Decimal?  @map("budget_amount") @db.Decimal(14, 2)
+  timeline     String?
+  source       String?
+  qualifiedAt  DateTime? @map("qualified_at")
   createdAt   DateTime @default(now()) @map("created_at")
   updatedAt   DateTime @default(now()) @updatedAt @map("updated_at")
 
@@ -1206,10 +1220,39 @@ model Project {
   jobs         Job[]
   serviceAgreements ServiceAgreement[]
   billingPlans BillingPlan[]
+  messages     ProjectMessage[]
 
   @@index([orgId])
   @@index([customerId])
   @@map("projects")
+}
+
+// In-app project messaging (dark behind PROJECT_MESSAGING_ENABLED): one
+// append-only thread per Project between staff (crm.read/crm.write) and
+// the linked customer through the customer portal. No email/SMS dispatch
+// rides this table yet; authorName is a display snapshot so a renamed or
+// removed author never rewrites history. Only the read stamps may change
+// after insert (trigger-enforced in the migration).
+model ProjectMessage {
+  id             String    @id @default(uuid())
+  orgId          String    @map("org_id")
+  projectId      String    @map("project_id")
+  customerId     String?   @map("customer_id")
+  authorKind     String    @map("author_kind")
+  authorUserId   String?   @map("author_user_id")
+  authorName     String    @map("author_name")
+  body           String
+  staffReadAt    DateTime? @map("staff_read_at")
+  customerReadAt DateTime? @map("customer_read_at")
+  createdAt      DateTime  @default(now()) @map("created_at")
+
+  organization Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  project      Project      @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  customer     Customer?    @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  authorUser   AppUser?     @relation("ProjectMessageAuthor", fields: [authorUserId], references: [id], onDelete: SetNull)
+
+  @@index([orgId, projectId, createdAt])
+  @@map("project_messages")
 }
 
 model Estimate {
@@ -1419,6 +1462,11 @@ model Proposal {
   signatureUserAgentReported String? @map("signature_user_agent_reported")
   signedAt         DateTime? @map("signed_at")
   declinedReason   String?   @map("declined_reason")
+  // Portal Request changes (dark prep 2026-12-26): required customer note
+  // + timestamp while status = changes_requested; cleared on staff resend
+  // (history stays in the proposal.changes_requested delivery event).
+  changeRequestNote String?  @map("change_request_note")
+  changesRequestedAt DateTime? @map("changes_requested_at")
   idempotencyKey     String?   @map("idempotency_key")
   idempotencyHash    String?   @map("idempotency_hash")
   createdAt          DateTime  @default(now()) @map("created_at")
@@ -1769,6 +1817,33 @@ model OrganizationOnboardingState {
 
   @@index([orgId])
   @@map("organization_onboarding_states")
+}
+
+// S101 guided first-run tour: per-user orientation progress, one row per
+// (org, user, tour). Distinct from OrganizationOnboardingState (org-level
+// setup wizard): every new team member is offered the tour once, including
+// in an org that finished setup months ago, and neither flow marks the
+// other done. currentStep is a stable step id (never an index) so
+// inserting the S102 deposit step cannot corrupt a resume point.
+model UserTourState {
+  id          String    @id @default(uuid())
+  orgId       String    @map("org_id")
+  userId      String    @map("user_id")
+  tourKey     String    @map("tour_key")
+  tourVersion Int       @map("tour_version")
+  status      String    @default("not_started")
+  currentStep String?   @map("current_step")
+  startedAt   DateTime? @map("started_at")
+  finishedAt  DateTime? @map("finished_at")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @default(now()) @updatedAt @map("updated_at")
+
+  organization Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  user         AppUser      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([orgId, userId, tourKey])
+  @@index([orgId, userId])
+  @@map("user_tour_states")
 }
 
 // Codes & Permits execution (issue #946, TODO 5). Companion to the

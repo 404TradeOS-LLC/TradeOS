@@ -2,6 +2,7 @@ import { NextFunction, Request, Response, Router } from "express";
 import { z } from "zod";
 import { projectFilesController, projectsController, siteVisitsController } from "../controllers/projects.controller";
 import { projectTasksController } from "../controllers/projectTasks.controller";
+import { projectMessagesController } from "../controllers/projectMessages.controller";
 import { asyncHandler } from "../middleware/asyncHandler";
 
 // Same UUID path-param gate as jobs/expenses/crew-groups/invoices/proposals
@@ -29,6 +30,10 @@ projectsRouter.get("/", asyncHandler(projectsController.list));
 projectsRouter.post("/", asyncHandler(projectsController.create));
 projectsRouter.get("/:id", asyncHandler(projectsController.getById));
 projectsRouter.patch("/:id", asyncHandler(projectsController.update));
+projectsRouter.post("/:id/qualify", asyncHandler(projectsController.qualify));
+// In-app project messaging (dark behind PROJECT_MESSAGING_ENABLED; 404 off).
+projectsRouter.get("/:id/messages", asyncHandler(projectMessagesController.list));
+projectsRouter.post("/:id/messages", asyncHandler(projectMessagesController.send));
 projectsRouter.patch("/:id/status", asyncHandler(projectsController.updateStatus));
 projectsRouter.get("/:id/site-visits", asyncHandler(siteVisitsController.listByProject));
 projectsRouter.post("/:id/site-visits", asyncHandler(siteVisitsController.create));

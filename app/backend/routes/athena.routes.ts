@@ -5,8 +5,10 @@ import { athenaAssemblyAdvisoryController } from "../controllers/athenaAssemblyA
 import { athenaController } from "../controllers/athena.controller";
 import { athenaConversationsController } from "../controllers/athenaConversations.controller";
 import { athenaMaterialIntakeController } from "../controllers/athenaMaterialIntake.controller";
+import { athenaTransportController } from "../controllers/athenaTransport.controller";
 import { athenaMemoryController } from "../controllers/athenaMemory.controller";
 import { athenaTalkthroughController } from "../controllers/athenaTalkthrough.controller";
+import { athenaWebResearchController } from "../controllers/athenaWebResearch.controller";
 import { asyncHandler } from "../middleware/asyncHandler";
 import { athenaChatRateLimit } from "../middleware/athenaChatRateLimit";
 
@@ -43,6 +45,24 @@ athenaMaterialIntakeRouter.post(
   "/material-intake/extract",
   asyncHandler(athenaMaterialIntakeController.extract),
 );
+// Stored-photo transport resolve (dark behind ATHENA_PHOTO_INTAKE_ENABLED):
+// metadata-only verification that a stored reference resolves server-side;
+// bytes/base64/path never return to the client. Same pre-databaseSession
+// mount — the storage download holds no RLS transaction.
+athenaMaterialIntakeRouter.post(
+  "/transport/stored-photo/resolve",
+  asyncHandler(athenaTransportController.resolveStoredPhoto),
+);
+
+// Athena Q3 web research (Slice S-C): the grounding wait must not hold the
+// request-scoped RLS transaction, so the research POST mounts before
+// databaseSession like /chat. Dark behind ATHENA_WEB_RESEARCH_ENABLED
+// (controller 404s while off); per-org opt-in defaults OFF inside.
+export const athenaWebResearchRouter = Router();
+athenaWebResearchRouter.post(
+  "/web-research/research",
+  asyncHandler(athenaWebResearchController.research),
+);
 
 // Talk-through estimate: pure replay of the contractor's turns, no
 // database read/write, so it mounts before databaseSession like
@@ -68,9 +88,16 @@ const uuidPathParam = (_req: Request, _res: Response, next: NextFunction, value:
 export const athenaRouter = Router();
 athenaRouter.param("approvalId", uuidPathParam);
 athenaRouter.param("conversationId", uuidPathParam);
+athenaRouter.param("findingId", uuidPathParam);
 athenaRouter.get("/organization-policy", asyncHandler(athenaController.getOrganizationPolicy));
 athenaRouter.patch("/organization-policy", asyncHandler(athenaController.updateOrganizationPolicy));
 athenaRouter.get("/memory/personal", asyncHandler(athenaMemoryController.listPersonal));
+// Q3 finding review queue (Slice S-C), dark behind the same flag.
+athenaRouter.get("/web-research/findings", asyncHandler(athenaWebResearchController.listFindings));
+athenaRouter.post(
+  "/web-research/findings/:findingId/transition",
+  asyncHandler(athenaWebResearchController.transitionFinding),
+);
 athenaRouter.get("/approvals", asyncHandler(athenaApprovalsController.list));
 athenaRouter.get("/approvals/:approvalId", asyncHandler(athenaApprovalsController.get));
 athenaRouter.post("/approvals", asyncHandler(athenaApprovalsController.submit));

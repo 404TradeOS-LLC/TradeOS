@@ -88,12 +88,37 @@ export interface AthenaKernelResult {
   };
 }
 
+export interface AthenaDictationInput {
+  transcript: string;
+  source: "web_speech" | "keyboard_mic" | "native_ios";
+  locale: string;
+  confidence?: number;
+  isFinal: true;
+  platform: "ios" | "android" | "web";
+}
+
+export interface AthenaStoredPhotoInput {
+  projectId: string;
+  fileId: string;
+}
+
+export interface AthenaTransportCapabilities {
+  voiceEnabled: boolean;
+  photoIntakeEnabled: boolean;
+  conversationsEnabled: boolean;
+  materialIntakeLiveExtractionEnabled: boolean;
+}
+
 export interface AthenaChatInput {
   message: string;
   photo?: string;
+  /** Stored project photo by ids only — never a URL/path (#870). */
+  storedPhoto?: AthenaStoredPhotoInput;
+  /** Final-transcript provenance; requires channel "voice". No audio. */
+  dictation?: AthenaDictationInput;
   conversationId?: string;
   selectedScope?: AthenaSelectedScope;
-  channel?: "text" | "mobile";
+  channel?: "text" | "mobile" | "voice";
   viewportClass?: "compact" | "regular";
   idempotencyKey?: string;
 }
@@ -145,6 +170,8 @@ export async function sendAthenaMessage(input: AthenaChatInput): Promise<AthenaK
     body: JSON.stringify({
       message: input.message,
       photo: input.photo,
+      storedPhoto: input.storedPhoto,
+      dictation: input.dictation,
       conversationId: input.conversationId,
       selectedScope: input.selectedScope,
       interaction: {

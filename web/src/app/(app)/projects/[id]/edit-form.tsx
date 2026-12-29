@@ -67,6 +67,20 @@ export function EditProjectForm({
         <Label htmlFor="simpleScope">Simple scope</Label>
         <Textarea id="simpleScope" name="simpleScope" rows={5} defaultValue={project.simpleScope ?? ""} />
       </div>
+      <div className="grid gap-4 sm:grid-cols-3">
+        <div className="flex flex-col gap-2">
+          <Label htmlFor="budgetAmount">Budget ($)</Label>
+          <Input id="budgetAmount" name="budgetAmount" inputMode="decimal" placeholder="12500" defaultValue={project.budgetAmount ?? ""} />
+        </div>
+        <div className="flex flex-col gap-2">
+          <Label htmlFor="timeline">Timeline</Label>
+          <Input id="timeline" name="timeline" placeholder="Spring 2026" defaultValue={project.timeline ?? ""} />
+        </div>
+        <div className="flex flex-col gap-2">
+          <Label htmlFor="source">Lead source</Label>
+          <Input id="source" name="source" placeholder="Referral" defaultValue={project.source ?? ""} />
+        </div>
+      </div>
       {state?.error && <p className="text-sm text-destructive">{state.error}</p>}
       <Button type="submit" disabled={isPending}>
         {isPending ? "Saving…" : "Save changes"}

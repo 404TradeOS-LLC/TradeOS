@@ -5,7 +5,10 @@ import { ProjectSidebar } from "@/components/projects/project-sidebar";
 import { ProjectWorkspace } from "@/components/projects/project-workspace";
 import { ProjectWorkspaceTabs, resolveProjectWorkspaceTab } from "@/components/projects/project-workspace-tabs";
 import { ProjectTakeoffPanel } from "@/components/projects/project-takeoff-panel";
-import { getProjectTaskAssignees, getProject, getProjectBillingPlans, getProjectCloseout, listProjectJobExpenses, listPunchItems, listWarranties, ApiClientError } from "@/lib/api";
+import { ProjectMessageThreadPanel } from "@/components/projects/project-message-thread";
+import { sendProjectMessageAction } from "@/app/actions/projects";
+import { projectMessagingEnabled } from "@/lib/project-messaging";
+import { getProjectTaskAssignees, getProject, getProjectBillingPlans, getProjectCloseout, listProjectJobExpenses, listProjectMessages, listPunchItems, listWarranties, ApiClientError } from "@/lib/api";
 import { getCachedOrganizationSettings } from "@/lib/cached-org-reads";
 import { buildStatusCheckUrl, isValidIdempotencyKey, PROPOSAL_STATUS_CHECK_LIST_ERROR } from "@/lib/proposal-status-check";
 import { buttonVariants } from "@/components/ui/button";
@@ -76,7 +79,7 @@ export default async function ProjectDetailPage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ tab?: string; estimateStart?: string; statusCheck?: string; estimateId?: string; key?: string; statusError?: string; updated?: string; cleanupFailed?: string }>;
+  searchParams: Promise<{ tab?: string; estimateStart?: string; statusCheck?: string; estimateId?: string; key?: string; statusError?: string; updated?: string; cleanupFailed?: string; lead?: string; leadError?: string; message?: string; messageError?: string }>;
 }) {
   const [{ id }, resolvedSearchParams] = await Promise.all([params, searchParams]);
   const token = await getSessionToken();
@@ -189,6 +192,23 @@ export default async function ProjectDetailPage({
   // Presentation gate only; the PATCH /api/v1/projects/:id endpoint and the
   // updateProjectAction independently require crm.write and tenant scope.
   const canEditProject = ["owner", "admin", "dispatcher", "estimator"].includes(settings.currentRole);
+  // In-app messaging is dark behind PROJECT_MESSAGING_ENABLED; while off
+  // (or if the thread read fails) no panel renders and the page is
+  // unchanged. A failed read never invents an empty thread.
+  const messageThread =
+    projectMessagingEnabled() && activeTab === "overview"
+      ? await listProjectMessages(token ?? "", id).catch(() => null)
+      : null;
+  const messageNotice =
+    resolvedSearchParams.message === "sent" ? (
+      <p role="status" className="rounded-lg border border-success/20 bg-success/10 px-4 py-3 text-sm text-success">
+        Message sent. It appears in your customer&apos;s portal thread.
+      </p>
+    ) : resolvedSearchParams.messageError ? (
+      <p role="alert" className="rounded-lg border border-warning/40 bg-warning/10 px-4 py-3 text-sm text-foreground">
+        The message could not be sent, so nothing was recorded. Try again in a moment.
+      </p>
+    ) : null;
   const estimateStartNotice = resolvedSearchParams.estimateStart === "review" ? (
     <p role="alert" className="rounded-lg border border-warning/40 bg-warning/10 px-4 py-3 text-sm text-foreground">
       Project saved. The estimate request could not be confirmed. Check this Project’s estimates before starting another one.
@@ -215,6 +235,25 @@ export default async function ProjectDetailPage({
         delete can’t finish cleanup; the remaining file is queued for cleanup.
       </p>
     ) : null;
+  // Fixed copy per code from the lead opportunity/qualify actions.
+  const leadNotice =
+    resolvedSearchParams.lead === "qualified" ? (
+      <p role="status" className="rounded-lg border border-success/20 bg-success/10 px-4 py-3 text-sm text-success">
+        Lead qualified. Budget, timeline, and source are recorded on the Project.
+      </p>
+    ) : resolvedSearchParams.lead === "opportunity-saved" ? (
+      <p role="status" className="rounded-lg border border-success/20 bg-success/10 px-4 py-3 text-sm text-success">
+        Opportunity details saved.
+      </p>
+    ) : resolvedSearchParams.leadError === "budget" ? (
+      <p role="alert" className="rounded-lg border border-warning/40 bg-warning/10 px-4 py-3 text-sm text-foreground">
+        Budget must be a non-negative amount, so nothing was changed.
+      </p>
+    ) : resolvedSearchParams.leadError === "failed" ? (
+      <p role="alert" className="rounded-lg border border-warning/40 bg-warning/10 px-4 py-3 text-sm text-foreground">
+        The lead update could not be saved, so nothing was changed. Try again in a moment.
+      </p>
+    ) : null;
   const showCanonicalLeadOverview =
     activeTab === "overview" &&
     project.estimates.length === 0 &&
@@ -228,6 +267,8 @@ export default async function ProjectDetailPage({
       <div className="flex flex-col gap-4">
         {estimateStartNotice}
         {statusErrorNotice}
+        {leadNotice}
+        {messageNotice}
         <LeadOverview
           project={project}
           customer={project.customer}
@@ -236,6 +277,7 @@ export default async function ProjectDetailPage({
           projectFiles={project.projectFiles}
           canEditProject={canEditProject}
           timeZone={settings.settings.timezone || "America/Indiana/Indianapolis"}
+          messageThread={messageThread}
         />
       </div>
     );
@@ -256,6 +298,7 @@ export default async function ProjectDetailPage({
     <div className="flex flex-col gap-6">
       {estimateStartNotice}
       {statusErrorNotice}
+      {messageNotice}
       {cleanupFailedNotice}
       {expenseUpdatedNotice}
       <ProjectHeader
@@ -318,6 +361,21 @@ export default async function ProjectDetailPage({
         />
         ) : null}
       </div>
+
+      {activeTab === "overview" && messageThread ? (
+        <ProjectMessageThreadPanel
+          projectId={project.id}
+          thread={messageThread}
+          viewerKind="staff"
+          canSend={canEditProject && Boolean(project.customer)}
+          sendAction={sendProjectMessageAction}
+          sendDisabledReason={
+            !project.customer
+              ? "Link a customer to this project before messaging them in-app."
+              : "Your role can read this thread but not send messages."
+          }
+        />
+      ) : null}
 
       {activeTab === "overview" ? (
         <ProjectTakeoffPanel
