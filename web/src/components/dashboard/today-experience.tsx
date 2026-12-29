@@ -225,7 +225,7 @@ export function TodayExperience({ data, initialView = "today", weather }: { data
       <ul>{(initialView === "today" ? overview.attention : attention).map(item => <AttentionRow key={item.id} item={item} onOpen={setSelected} />)}</ul>
     ) : (
       <div className="today-empty">
-        <CheckCheck aria-hidden="true" className="mb-3 text-primary" size={24} />
+        <CheckCheck aria-hidden="true" className="mb-3 text-accent-foreground" size={24} />
         <p>{hasAttentionFilters ? "No items match these filters." : unavailable.length ? "No attention items loaded from the available sources. Check source status above." : "Nothing is waiting on you in the available sources."}</p>
         {initialView === "attention" && hasAttentionFilters && (
           <Button

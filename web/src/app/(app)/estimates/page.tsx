@@ -112,7 +112,7 @@ export default async function EstimatesPage({
             aria-current={tab === entry.id ? "page" : undefined}
             title={entry.helper}
             className={cn(
-              "inline-flex min-h-11 items-center rounded-lg border px-3 py-2 text-sm font-medium outline-none transition-colors focus-visible:ring-3 focus-visible:ring-ring/50",
+              "inline-flex min-h-11 items-center rounded-lg border px-3 py-2 text-sm font-medium outline-none transition-colors focus-visible:ring-3 focus-visible:ring-ring",
               tab === entry.id
                 ? "border-primary/40 bg-primary/10 text-foreground"
                 : "border-border/70 text-muted-foreground hover:border-border hover:text-foreground",
@@ -160,7 +160,7 @@ export default async function EstimatesPage({
           {estimates.map((estimate) => <EstimateRow key={estimate.id} estimate={estimate} />)}
           {nextCursor ? (
             <div className="border-t border-border/70 px-4 py-3 text-right">
-              <Link href={listHref(tab, nextCursor)} className="text-sm font-medium text-copper hover:underline">
+              <Link href={listHref(tab, nextCursor)} className="text-sm font-medium text-accent-foreground hover:underline">
                 Load older estimates →
               </Link>
             </div>

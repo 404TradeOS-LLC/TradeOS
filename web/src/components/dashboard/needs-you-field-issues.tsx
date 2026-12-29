@@ -45,7 +45,7 @@ export function NeedsYouFieldIssues({ issues }: { issues: NeedsYouFieldIssue[] }
               </span>
               <Link
                 href={issue.href}
-                className="text-sm font-medium text-primary underline-offset-4 hover:underline"
+                className="text-sm font-medium text-accent-foreground underline-offset-4 hover:underline"
               >
                 {issue.actionLabel}
               </Link>

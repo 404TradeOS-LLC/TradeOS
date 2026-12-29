@@ -177,7 +177,7 @@ export default async function FieldPage({
                 : `${jobs.length} assigned job${jobs.length === 1 ? "" : "s"} today · current job first`}
             </p>
           </div>
-          <a href="/dispatch" className="hidden shrink-0 text-sm font-medium text-copper hover:underline sm:block">Open Schedule</a>
+          <a href="/dispatch" className="hidden shrink-0 text-sm font-medium text-accent-foreground hover:underline sm:block">Open Schedule</a>
         </div>
       </header>
 
@@ -246,7 +246,7 @@ export default async function FieldPage({
                 <div className="flex shrink-0 flex-col items-end gap-2">
                   <StatusBadge status={selectedJob.status} />
                   {selectedJob.project?.id && athenaEnabled ? (
-                    <a href={`/projects/${selectedJob.project.id}/jobs/${selectedJob.id}/athena`} className="inline-flex min-h-11 items-center text-sm font-medium text-copper hover:underline">
+                    <a href={`/projects/${selectedJob.project.id}/jobs/${selectedJob.id}/athena`} className="inline-flex min-h-11 items-center text-sm font-medium text-accent-foreground hover:underline">
                       Ask Athena
                     </a>
                   ) : null}
@@ -286,7 +286,7 @@ export default async function FieldPage({
                     <p className="text-xs font-semibold uppercase tracking-[0.14em] text-muted-foreground">Location</p>
                     <p className="mt-1 text-sm font-medium">{formatAddress(selectedJob.serviceAddress)}</p>
                     {addressLink ? (
-                      <a href={addressLink} target="_blank" rel="noreferrer" className="mt-2 inline-flex min-h-11 items-center text-xs font-semibold text-copper hover:underline">
+                      <a href={addressLink} target="_blank" rel="noreferrer" className="mt-2 inline-flex min-h-11 items-center text-xs font-semibold text-accent-foreground hover:underline">
                         Open directions
                       </a>
                     ) : null}

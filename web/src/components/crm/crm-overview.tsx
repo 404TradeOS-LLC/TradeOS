@@ -55,7 +55,7 @@ function PipelineCard({
   return (
     <Link
       href={`/projects/${project.id}`}
-      className="block min-w-0 overflow-hidden rounded-xl border border-border/70 bg-background/80 p-3 outline-none transition-colors hover:border-primary/40 hover:bg-muted/40 focus-visible:ring-3 focus-visible:ring-ring/50"
+      className="block min-w-0 overflow-hidden rounded-xl border border-border/70 bg-background/80 p-3 outline-none transition-colors hover:border-primary/40 hover:bg-muted/40 focus-visible:ring-3 focus-visible:ring-ring"
     >
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0 flex-1">
@@ -112,7 +112,7 @@ export function CrmOverview({
       ) : null}
 
       <nav aria-label="Customer sections" className="flex gap-2 overflow-x-auto pb-1">
-        <Link href="/crm" aria-current="page" className="min-h-10 shrink-0 rounded-full border border-primary/40 bg-primary/10 px-4 py-2 text-sm font-semibold text-primary">
+        <Link href="/crm" aria-current="page" className="min-h-10 shrink-0 rounded-full border border-primary/40 bg-primary/10 px-4 py-2 text-sm font-semibold text-accent-foreground">
           Overview
         </Link>
         <Link href="#pipeline" className="min-h-10 shrink-0 rounded-full border border-border/70 bg-background px-4 py-2 text-sm font-medium text-muted-foreground hover:bg-muted hover:text-foreground">

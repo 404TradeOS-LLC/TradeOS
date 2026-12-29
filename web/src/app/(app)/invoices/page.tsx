@@ -98,7 +98,7 @@ function InvoiceRow({
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <Link
             href={detailHref}
-            className="font-medium text-foreground outline-none transition-colors hover:text-copper focus-visible:ring-3 focus-visible:ring-ring/50"
+            className="font-medium text-foreground outline-none transition-colors hover:text-accent-foreground focus-visible:ring-3 focus-visible:ring-ring"
           >
             Invoice #{item.documentNumber}
             {item.customerName ? <span className="text-muted-foreground"> · {item.customerName}</span> : null}
@@ -150,7 +150,7 @@ function InvoiceRow({
             <Link
               href={paymentsOpen ? listHref(tab, { cursor }) : listHref(tab, { cursor, payments: item.id })}
               aria-expanded={paymentsOpen}
-              className="inline-flex min-h-11 items-center rounded-lg px-3 text-sm font-medium text-copper outline-none transition-colors hover:bg-muted/40 focus-visible:ring-3 focus-visible:ring-ring/50"
+              className="inline-flex min-h-11 items-center rounded-lg px-3 text-sm font-medium text-accent-foreground outline-none transition-colors hover:bg-muted/40 focus-visible:ring-3 focus-visible:ring-ring"
             >
               {paymentsOpen ? "Hide payments" : "Payment history"}
             </Link>
@@ -158,7 +158,7 @@ function InvoiceRow({
           <Link
             href={detailHref}
             aria-label={`Open invoice #${item.documentNumber}`}
-            className="inline-flex min-h-11 items-center rounded-lg px-3 text-sm font-medium text-foreground outline-none transition-colors hover:bg-muted/40 focus-visible:ring-3 focus-visible:ring-ring/50"
+            className="inline-flex min-h-11 items-center rounded-lg px-3 text-sm font-medium text-foreground outline-none transition-colors hover:bg-muted/40 focus-visible:ring-3 focus-visible:ring-ring"
           >
             Open →
           </Link>
@@ -210,7 +210,7 @@ function PaymentHistoryPanel({
         </div>
         <Link
           href={closeHref}
-          className="inline-flex min-h-11 shrink-0 items-center rounded-lg px-3 text-sm font-medium text-copper outline-none transition-colors hover:bg-muted/40 focus-visible:ring-3 focus-visible:ring-ring/50"
+          className="inline-flex min-h-11 shrink-0 items-center rounded-lg px-3 text-sm font-medium text-accent-foreground outline-none transition-colors hover:bg-muted/40 focus-visible:ring-3 focus-visible:ring-ring"
         >
           Close
         </Link>
@@ -248,7 +248,7 @@ function PaymentHistoryPanel({
       <div className="border-t border-border/70 px-4 py-3">
         <Link
           href={`/projects/${invoice.projectId}/invoices/${invoice.id}`}
-          className="text-sm font-medium text-copper outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/50"
+          className="text-sm font-medium text-accent-foreground outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring"
         >
           Open invoice #{invoice.invoiceNumber} →
         </Link>
@@ -344,7 +344,7 @@ export default async function InvoicesPage({
             aria-current={entry.id === tab ? "page" : undefined}
             title={entry.helper}
             className={cn(
-              "inline-flex min-h-11 shrink-0 items-center rounded-lg border px-3.5 text-sm font-medium outline-none transition-colors focus-visible:ring-3 focus-visible:ring-ring/50",
+              "inline-flex min-h-11 shrink-0 items-center rounded-lg border px-3.5 text-sm font-medium outline-none transition-colors focus-visible:ring-3 focus-visible:ring-ring",
               entry.id === tab
                 ? "border-primary/30 bg-primary/10 text-foreground"
                 : "border-transparent text-muted-foreground hover:border-border/80 hover:text-foreground",
@@ -356,7 +356,7 @@ export default async function InvoicesPage({
       </nav>
 
       {historyError ? (
-        <div role="alert" className="border border-warning/40 bg-warning/10 px-4 py-3 text-sm text-warning-foreground">
+        <div role="alert" className="border border-warning/40 bg-warning/10 px-4 py-3 text-sm text-warning">
           {historyError}{" "}
           <Link href={listHref(tab, { cursor })} className="font-medium underline">
             Dismiss
@@ -371,7 +371,7 @@ export default async function InvoicesPage({
       ) : null}
 
       {loadError ? (
-        <div role="alert" className="border border-warning/40 bg-warning/10 px-4 py-3 text-sm text-warning-foreground">
+        <div role="alert" className="border border-warning/40 bg-warning/10 px-4 py-3 text-sm text-warning">
           {loadError}
         </div>
       ) : items.length === 0 ? (
@@ -437,7 +437,7 @@ export default async function InvoicesPage({
             <div className="border-t border-border/70 px-4 py-3 text-right">
               <Link
                 href={listHref(tab, { cursor: nextCursor })}
-                className="inline-flex min-h-11 items-center text-sm font-medium text-copper outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/50"
+                className="inline-flex min-h-11 items-center text-sm font-medium text-accent-foreground outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring"
               >
                 Load older invoices →
               </Link>

@@ -91,7 +91,7 @@ export function LeadOverview({ project, customer, estimates, siteVisits, project
               <h1 className="font-heading text-2xl font-semibold tracking-tight sm:text-3xl">
                 {customer?.name ?? project.name}
               </h1>
-              <Badge variant="outline" className={readyToEstimate || qualified ? "border-success/30 bg-success/10 text-success" : "border-primary/30 bg-primary/10 text-primary"}>
+              <Badge variant="outline" className={readyToEstimate || qualified ? "border-success/30 bg-success/10 text-success" : "border-primary/30 bg-primary/10 text-accent-foreground"}>
                 {readyToEstimate ? "Ready to Estimate" : qualified ? "Qualified Lead" : "New Lead"}
               </Badge>
             </div>
@@ -373,7 +373,7 @@ export function LeadOverview({ project, customer, estimates, siteVisits, project
           <Card className="border-primary/20 bg-primary/5">
             <CardHeader>
               <div className="flex items-center gap-2">
-                <Sparkles className="size-4 text-primary" aria-hidden="true" />
+                <Sparkles className="size-4 text-accent-foreground" aria-hidden="true" />
                 <CardTitle className="text-base">Athena</CardTitle>
               </div>
             </CardHeader>

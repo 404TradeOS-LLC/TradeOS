@@ -66,7 +66,7 @@ function FindingCard({
             · retrieved {formatDate(citation.retrievedAt)}
             <span className="block">“{citation.excerpt}”</span>
             <a
-              className="-ml-1 inline-flex min-h-11 items-center rounded-md px-1 underline underline-offset-2 outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+              className="-ml-1 inline-flex min-h-11 items-center rounded-md px-1 underline underline-offset-2 outline-none focus-visible:ring-3 focus-visible:ring-ring"
               href={citation.sourceUrl}
               target="_blank"
               rel="noreferrer"

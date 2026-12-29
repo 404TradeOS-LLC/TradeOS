@@ -86,7 +86,7 @@ export function FieldConnectivityNotice({ userScope }: { userScope: string }) {
       {!online ? (
         <p
           role="status"
-          className="flex items-start gap-2 rounded-xl border border-warning/30 bg-warning/10 px-4 py-3 text-sm text-warning-foreground"
+          className="flex items-start gap-2 rounded-xl border border-warning/30 bg-warning/10 px-4 py-3 text-sm text-warning"
         >
           <WifiOff size={16} className="mt-0.5 shrink-0" aria-hidden />
           <span>
@@ -97,7 +97,7 @@ export function FieldConnectivityNotice({ userScope }: { userScope: string }) {
       ) : null}
 
       {queued.length > 0 ? (
-        <p role="status" className="rounded-xl border border-info/30 bg-info/10 px-4 py-3 text-sm text-info-foreground">
+        <p role="status" className="rounded-xl border border-info/30 bg-info/10 px-4 py-3 text-sm text-info">
           {queued.length} note{queued.length === 1 ? "" : "s"} saved on this device,{" "}
           {online ? "sending…" : "waiting to send when you reconnect."}
         </p>

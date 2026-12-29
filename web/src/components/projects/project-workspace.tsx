@@ -851,7 +851,7 @@ function ProjectNotesSection({
                   name="simpleScope"
                   defaultValue={project.simpleScope ?? ""}
                   rows={5}
-                  className="rounded-md border border-input bg-background px-3 py-2 text-sm font-normal shadow-xs outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
+                  className="rounded-md border border-input bg-background px-3 py-2 text-sm font-normal shadow-xs outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring"
                   placeholder="Job summary, scope notes, and anything the crew should know."
                 />
               </label>

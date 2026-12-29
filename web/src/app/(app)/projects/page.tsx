@@ -139,7 +139,7 @@ export default async function ProjectsPage({
       {intentCopy ? (
         <p className="rounded-lg border border-primary/30 bg-primary/5 px-3 py-2 text-sm text-foreground" role="status">
           Picker mode: tapping a project starts “{intentCopy.rowAction.toLowerCase()}” for it.{" "}
-          <Link href="/projects" className="font-medium text-primary underline underline-offset-4">
+          <Link href="/projects" className="font-medium text-accent-foreground underline underline-offset-4">
             View all projects instead
           </Link>
         </p>
@@ -238,7 +238,7 @@ export default async function ProjectsPage({
                       trailing={
                         <>
                           <StatusBadge status={project.status} />
-                          {intentCopy ? <span className="text-xs font-medium text-primary">{intentCopy.rowAction}</span> : null}
+                          {intentCopy ? <span className="text-xs font-medium text-accent-foreground">{intentCopy.rowAction}</span> : null}
                         </>
                       }
                     />
@@ -248,7 +248,7 @@ export default async function ProjectsPage({
               {!showAll && filtered.length > visible.length ? (
                 <p className="text-sm text-muted-foreground">
                   Showing first {visible.length} of {filtered.length}.{" "}
-                  <Link href={`/projects?${showAllParams.toString()}`} className="font-medium text-primary underline underline-offset-4">
+                  <Link href={`/projects?${showAllParams.toString()}`} className="font-medium text-accent-foreground underline underline-offset-4">
                     Show all
                   </Link>
                 </p>

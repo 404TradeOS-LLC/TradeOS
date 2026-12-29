@@ -30,7 +30,7 @@ export function LeadContextPanel({ project, siteVisits }: { project: Project; si
 
   return (
     <section aria-label="Lead context carried into this estimate" className="rounded-2xl border border-primary/20 bg-primary/5 p-4 sm:p-5">
-      <p className="text-xs font-semibold uppercase tracking-[0.18em] text-primary">Carried from the lead</p>
+      <p className="text-xs font-semibold uppercase tracking-[0.18em] text-accent-foreground">Carried from the lead</p>
       {project.simpleScope?.trim() ? (
         <p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-foreground">{project.simpleScope.trim()}</p>
       ) : null}
