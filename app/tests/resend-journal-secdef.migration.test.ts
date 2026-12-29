@@ -26,7 +26,8 @@ describe("resend delivery journal SECURITY DEFINER migration (#927 P1)", () => {
     ) as { count: number; migrations: string[] };
     expect(manifest.migrations).toContain(migrationName);
     expect(manifest.count).toBe(manifest.migrations.length);
-    expect(manifest.migrations[manifest.migrations.length - 1]).toBe(migrationName);
+    // Train C-M1: later batch migrations follow this one in the manifest;
+    // registration (contains + count) is the durable assertion.
   });
 
   it("creates both journal write functions as SECURITY DEFINER with pinned search_path", () => {
