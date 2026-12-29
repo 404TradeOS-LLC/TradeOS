@@ -21,11 +21,7 @@ import { athenaObservabilityAlertsCronRouter } from "./routes/athenaObservabilit
 import { emailOutboxCronRouter } from "./routes/emailOutboxCron.routes";
 import { paymentTermsCronRouter } from "./routes/paymentTermsCron.routes";
 import { costbookCodesIngestionRouter, costbookCostItemSearchRouter, costbookRouter, costbookStoredCatalogRouter } from "./routes/costbook.routes";
-import { costDatabaseRouter, costDatabaseSearchRouter } from "./routes/costDatabase.routes";
-import { laborDatabaseRouter } from "./routes/laborDatabase.routes";
-import { materialDatabaseRouter } from "./routes/materialDatabase.routes";
-import { supplierDatabaseRouter } from "./routes/supplierDatabase.routes";
-import { equipmentDatabaseRouter } from "./routes/equipmentDatabase.routes";
+import { costDatabaseSearchRouter } from "./routes/costDatabase.routes";
 import { assembliesDatabaseRouter } from "./routes/assembliesDatabase.routes";
 import { estimateEngineRouter } from "./routes/estimateEngine.routes";
 import { aiEstimateAssistRouter } from "./routes/aiEstimateAssist.routes";
@@ -191,11 +187,6 @@ export function createServer() {
   app.use("/api/v1/account", accountRouter);
   app.use("/api/v1/billing", billingRouter);
   app.use("/api/v1/costbook", costbookRouter);
-  app.use("/api/v1/cost-database", costDatabaseRouter);
-  app.use("/api/v1/labor-rates", laborDatabaseRouter);
-  app.use("/api/v1/materials", materialDatabaseRouter);
-  app.use("/api/v1/suppliers", supplierDatabaseRouter);
-  app.use("/api/v1/equipment", equipmentDatabaseRouter);
   app.use("/api/v1/assemblies", assembliesDatabaseRouter);
   app.use("/api/v1/estimates", estimateEngineRouter);
   app.use("/api/v1/estimates", aiEstimateAssistRouter);
