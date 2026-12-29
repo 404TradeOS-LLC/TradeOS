@@ -5,6 +5,7 @@ import vm from "node:vm";
 import ts from "typescript";
 import { getProxyCacheControl, getProxyCacheMaxAge } from "../../../../lib/proxy-cache.ts";
 import { shouldRejectProxyMutation } from "../../../../lib/proxy-origin.ts";
+import { buildProxyPath } from "../../../../lib/proxy-path.ts";
 
 // Behavioral coverage for Fluid PR-2 (PR #1149) CodeRabbit finding: an
 // upstream error on an allowlisted GET must never take the allowlist TTL.
@@ -41,6 +42,7 @@ async function loadRoute(upstreamStatus: number) {
       if (specifier === "@/lib/session") return { getSessionToken: async () => "test-token" };
       if (specifier === "@/lib/proxy-cache") return { getProxyCacheMaxAge, getProxyCacheControl };
       if (specifier === "@/lib/proxy-origin") return { shouldRejectProxyMutation };
+      if (specifier === "@/lib/proxy-path") return { buildProxyPath };
       if (specifier === "next/server") return {};
       throw new Error("Unexpected proxy route dependency: " + specifier);
     },

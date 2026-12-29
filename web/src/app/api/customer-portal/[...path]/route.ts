@@ -6,6 +6,7 @@ import {
   shapeCustomerPortalMutationBody,
 } from "@/lib/customer-portal-proxy";
 import { shouldRejectProxyMutation } from "@/lib/proxy-origin";
+import { buildProxyPath } from "@/lib/proxy-path";
 
 const BACKEND_API_URL = process.env.BACKEND_API_URL ?? "http://localhost:4000";
 
@@ -24,7 +25,9 @@ function portalResponseHeaders(upstream: Response): Headers {
 async function handle(request: NextRequest, path: string[]): Promise<Response> {
   const token = await getCustomerPortalSessionToken();
   if (!token) return Response.json({ error: "Customer portal session is required" }, { status: 401 });
-  const upstream = await fetch(`${BACKEND_API_URL}/api/v1/customer-portal/${path.join("/")}${request.nextUrl.search}`, {
+  const upstreamPath = buildProxyPath(path);
+  if (upstreamPath === null) return Response.json({ error: "Invalid proxy path" }, { status: 400 });
+  const upstream = await fetch(`${BACKEND_API_URL}/api/v1/customer-portal/${upstreamPath}${request.nextUrl.search}`, {
     method: request.method,
     headers: { "x-tradeos-portal-session": token },
     cache: "no-store",
@@ -76,7 +79,8 @@ async function handleMutation(request: NextRequest, path: string[]): Promise<Res
   if (body === null) {
     return Response.json({ error: "Request body must be a JSON object" }, { status: 400 });
   }
-  const upstreamPath = path.map((segment) => encodeURIComponent(segment)).join("/");
+  const upstreamPath = buildProxyPath(path);
+  if (upstreamPath === null) return Response.json({ error: "Invalid proxy path" }, { status: 400 });
   const upstream = await fetch(`${BACKEND_API_URL}/api/v1/customer-portal/${upstreamPath}`, {
     method: "POST",
     headers: {
