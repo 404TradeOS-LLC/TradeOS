@@ -119,6 +119,7 @@ jest.mock("../modules/email/documentDelivery", () => ({
   enqueueDocumentEmail: jest.fn(async () => ({ id: "outbox-1" })),
 }));
 jest.mock("../modules/documents/branding", () => ({
+  ...jest.requireActual("../modules/documents/branding"),
   getDocumentBrand: jest.fn(async () => ({})),
   resolveOrganizationCompanyName: jest.fn(async () => "Acme Builders"),
 }));
