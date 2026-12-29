@@ -146,6 +146,11 @@ function scopeLabel(scope?: AthenaSelectedScope) {
   return "Whole business";
 }
 
+/** A record (not just a page) is attached to this workspace's requests. */
+function hasRecordScope(scope?: AthenaSelectedScope) {
+  return Boolean(scope?.jobId || scope?.customerId || scope?.projectId || scope?.estimateId || scope?.invoiceId);
+}
+
 function scopeRows(scope?: AthenaSelectedScope, details?: Record<string, string>) {
   const rows: Array<{ label: string; detail: string }> = [];
   if (scope?.jobId) rows.push({ label: "Job", detail: details?.Job ?? "Selected Job attached" });
@@ -690,6 +695,14 @@ export function AthenaWorkspace({
     void submitMessage(message, { photo: photoData });
   };
 
+  // Starters only fill the composer. Nothing is sent until Send is tapped,
+  // and a verbatim starter is never contractor scope (see canAddToEstimate).
+  const applyStarter = (starter: string) => {
+    setDraft(starter);
+    setSelectedStarter(starter);
+    setDictated(null);
+  };
+
   const addPhoto = async (file?: File) => {
     if (!file) return;
     setPhotoBusy(true);
@@ -827,20 +840,31 @@ export function AthenaWorkspace({
               ))}
               <AthenaContextUsed result={latestResult} />
             </div>
+            {hasRecordScope(selectedScope) ? (
+              <p className="mt-3 text-xs leading-5 text-muted-foreground">
+                Requests include the attached record above.{" "}
+                {!jobWriteTarget ? (
+                  <a href="/athena" className="font-medium text-foreground underline underline-offset-2">
+                    Clear scope and ask about the whole business
+                  </a>
+                ) : null}
+              </p>
+            ) : (
+              <p className="mt-3 text-xs leading-5 text-muted-foreground">
+                No record is attached, so Athena answers from the whole business. Open Athena from a job, project, or customer to attach that record instead.
+              </p>
+            )}
           </section>
 
           <section className="rounded-2xl border border-border/70 bg-card p-4">
             <p className="text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">Start something</p>
+            <p className="mt-1 text-xs leading-5 text-muted-foreground">Tap one to fill the composer. Edit it, then Send — tapping never sends.</p>
             <div className="mt-3 grid gap-2">
               {(starters ?? STARTERS).map((starter) => (
                 <button
                   key={starter}
                   type="button"
-                  onClick={() => {
-                    setDraft(starter);
-                    setSelectedStarter(starter);
-                    setDictated(null);
-                  }}
+                  onClick={() => applyStarter(starter)}
                   className="flex min-h-11 items-center justify-between gap-3 rounded-xl border border-border/70 bg-background/70 px-3 py-2 text-left text-sm font-medium text-foreground transition-colors hover:border-primary/40 hover:bg-muted/40"
                 >
                   <span>{starter}</span>
@@ -901,6 +925,24 @@ export function AthenaWorkspace({
                 <p className="mt-2 max-w-md text-sm leading-6 text-muted-foreground">
                   Describe the job, ask what needs attention, or request a draft. Athena will use the authenticated TradeOS kernel and existing business-tool boundaries.
                 </p>
+                <p className="mt-2 max-w-md text-xs leading-5 text-muted-foreground">
+                  {hasRecordScope(selectedScope)
+                    ? "Scope: the attached record in Selected context travels with each request."
+                    : "Scope: whole business — no record is attached to this page."}
+                </p>
+                <div className="mt-5 flex flex-wrap justify-center gap-2">
+                  {(starters ?? STARTERS).map((starter) => (
+                    <button
+                      key={starter}
+                      type="button"
+                      onClick={() => applyStarter(starter)}
+                      className="inline-flex min-h-11 items-center rounded-lg border border-border bg-background/70 px-3 py-2 text-left text-sm text-foreground transition-colors hover:border-primary/40 hover:bg-muted/40"
+                    >
+                      {starter}
+                    </button>
+                  ))}
+                </div>
+                <p className="mt-3 text-xs text-muted-foreground">Starters fill the composer below. Nothing sends until you tap Send.</p>
               </div>
             ) : (
               turns.map((turn) =>

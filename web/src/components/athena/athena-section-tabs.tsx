@@ -1,27 +1,23 @@
 import Link from "next/link";
+import {
+  ATHENA_OPERATIONS_VIEWS,
+  ATHENA_OPERATOR_SECTIONS,
+  athenaOperationsViewHref,
+  type AthenaOperationsView,
+  type AthenaOperatorSectionKey,
+} from "@/lib/athena-operator-nav";
 import { cn } from "@/lib/utils";
 
-// Real sub-routes (not the ?tab= query-param pattern project-workspace-tabs.tsx
-// uses), matching how the task described this section's layout - each of
-// these is its own page.tsx with its own loading.tsx, not a client-rendered
-// tab switch over one route.
-export const ATHENA_SECTIONS = [
-  { key: "overview", href: "/athena/ops", label: "Overview" },
-  { key: "approvals", href: "/athena/approvals", label: "Approvals" },
-  { key: "traces", href: "/athena/traces", label: "Traces" },
-  { key: "tools", href: "/athena/tools", label: "Tool Health" },
-  { key: "models", href: "/athena/models", label: "Models & Cost" },
-  { key: "events", href: "/athena/events", label: "Events & DLQ" },
-  { key: "operations", href: "/athena/operations", label: "Operations" },
-] as const;
-
-export type AthenaSectionKey = (typeof ATHENA_SECTIONS)[number]["key"];
-
-export function AthenaSectionTabs({ active }: { active: AthenaSectionKey }) {
+// Four operator tabs (Dec 27 cleanup): Operations, Approvals, Traces,
+// Models & Cost. Overview / Events & DLQ / Tool Health used to be tabs of
+// their own; they are now views inside Operations (see
+// AthenaOperationsViewTabs below and @/lib/athena-operator-nav). Each tab
+// is still its own real sub-route with its own loading.tsx.
+export function AthenaSectionTabs({ active }: { active: AthenaOperatorSectionKey }) {
   return (
     <div className="overflow-x-auto rounded-2xl border border-border/70 bg-card/85 p-2">
-      <nav className="flex min-w-max gap-2" aria-label="Athena observability sections">
-        {ATHENA_SECTIONS.map((section) => (
+      <nav className="flex min-w-max gap-2" aria-label="Athena operator sections">
+        {ATHENA_OPERATOR_SECTIONS.map((section) => (
           <Link
             key={section.key}
             href={section.href}
@@ -35,6 +31,36 @@ export function AthenaSectionTabs({ active }: { active: AthenaSectionKey }) {
           </Link>
         ))}
       </nav>
+    </div>
+  );
+}
+
+/** View switcher inside the Operations tab: Overview, Events & DLQ, Tool
+ *  health, and the Recovery controls /athena/operations has always shown.
+ *  Plain links — the active view lives in ?view= so it is shareable and
+ *  only the selected view's data is fetched server-side. */
+export function AthenaOperationsViewTabs({ active }: { active: AthenaOperationsView }) {
+  const activeView = ATHENA_OPERATIONS_VIEWS.find((view) => view.key === active);
+  return (
+    <div className="grid gap-2">
+      <nav className="flex flex-wrap gap-1.5" aria-label="Operations views">
+        {ATHENA_OPERATIONS_VIEWS.map((view) => (
+          <Link
+            key={view.key}
+            href={athenaOperationsViewHref(view.key)}
+            aria-current={active === view.key ? "page" : undefined}
+            className={cn(
+              "inline-flex min-h-9 items-center rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors",
+              active === view.key
+                ? "border-foreground bg-foreground text-background"
+                : "border-border/70 text-muted-foreground hover:bg-muted/60 hover:text-foreground"
+            )}
+          >
+            {view.label}
+          </Link>
+        ))}
+      </nav>
+      {activeView ? <p className="text-xs leading-5 text-muted-foreground">{activeView.description}</p> : null}
     </div>
   );
 }

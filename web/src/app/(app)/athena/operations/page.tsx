@@ -1,11 +1,13 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { AthenaSectionTabs } from "@/components/athena/athena-section-tabs";
+import { AthenaOperationsViewTabs, AthenaSectionTabs } from "@/components/athena/athena-section-tabs";
 import { AthenaStatePanel } from "@/components/athena/athena-state-panel";
 import { PageHeader } from "@/components/shared/page-header";
 import { TableSection } from "@/components/shared/table-section";
 import { EmptyState } from "@/components/ui/empty-state";
 import { getAthenaOperatorContext } from "@/lib/athena-access";
+import { resolveAthenaOperationsView } from "@/lib/athena-operator-nav";
+import { resolveAthenaWindowPreset } from "@/lib/athena-overview-model";
 import { describeAthenaLoadError, type AthenaLoadOutcome } from "@/lib/athena-state";
 import {
   getOperatorStatus,
@@ -14,39 +16,42 @@ import {
   listOperatorEmailOutbox,
   listOperatorJobRuns,
 } from "@/lib/api";
+import { AthenaOverviewSection } from "@/components/athena/athena-overview-section";
+import { AthenaEventsSection } from "@/components/athena/athena-events-section";
+import { AthenaToolsSection } from "@/components/athena/athena-tools-section";
 import { OperatorActionButton } from "./operations-actions";
 
 export const metadata: Metadata = {
-  title: "Operations | TradeOS",
-  description: "Retry and dead-letter operator controls for email, Athena events, and scheduled jobs.",
+  title: "Athena Operations | TradeOS",
+  description: "Athena operator home: overview, event and tool health, and retry/dead-letter recovery controls.",
 };
 
 function formatWhen(value: string | null): string {
   return value ? new Date(value).toLocaleString() : "—";
 }
 
-// S077: org-scoped owner/admin inspect + guarded recovery. Email rows are
-// invite/portal only and redacted (no recipient/token/payload); terminal
-// email is mark-reviewed + re-issuance, never resend. Mutations stay hidden
-// until the backend flag is enabled after staging evidence.
-export default async function AthenaOperationsPage() {
-  const access = await getAthenaOperatorContext();
+// The single Operations tab (Dec 27 cleanup): Overview, Events & DLQ, and
+// Tool health are views here beside Recovery, instead of separate tabs.
+// Only the selected view loads its data. S077 recovery rules unchanged:
+// org-scoped owner/admin inspect + guarded recovery, email rows redacted,
+// terminal email is mark-reviewed + re-issuance (never resend), mutations
+// hidden until the backend flag is enabled after staging evidence.
+export default async function AthenaOperationsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ view?: string; window?: string }>;
+}) {
+  const [access, query] = await Promise.all([getAthenaOperatorContext(), searchParams]);
+  const view = resolveAthenaOperationsView(query.view);
+  const preset = resolveAthenaWindowPreset(query.window);
 
   if (!access.granted) {
     return (
       <div className="flex flex-col gap-6">
-        <PageHeader title="Operations" backHref="/athena" backLabel="Athena" description="Retry and dead-letter operator controls." />
+        <PageHeader title="Operations" backHref="/athena" backLabel="Athena" description="Athena health and retry/dead-letter recovery controls." />
         <AthenaStatePanel state={access.state} />
       </div>
     );
-  }
-
-  let loadState: AthenaLoadOutcome | null = null;
-  let data: Awaited<ReturnType<typeof loadOperations>> | null = null;
-  try {
-    data = await loadOperations(access.token);
-  } catch (error) {
-    loadState = describeAthenaLoadError(error);
   }
 
   return (
@@ -55,9 +60,34 @@ export default async function AthenaOperationsPage() {
         title="Operations"
         backHref="/athena"
         backLabel="Athena"
-        description="Inspect and safely recover email, Athena event, and scheduled-job retries. Every action is audited."
+        description="Athena health and recovery in one place. Every recovery action is audited."
       />
       <AthenaSectionTabs active="operations" />
+      <AthenaOperationsViewTabs active={view} />
+      {view === "overview" ? (
+        <AthenaOverviewSection token={access.token} preset={preset} />
+      ) : view === "events" ? (
+        <AthenaEventsSection token={access.token} preset={preset} />
+      ) : view === "tools" ? (
+        <AthenaToolsSection token={access.token} preset={preset} />
+      ) : (
+        <AthenaRecoverySection token={access.token} />
+      )}
+    </div>
+  );
+}
+
+async function AthenaRecoverySection({ token }: { token: string }) {
+  let loadState: AthenaLoadOutcome | null = null;
+  let data: Awaited<ReturnType<typeof loadOperations>> | null = null;
+  try {
+    data = await loadOperations(token);
+  } catch (error) {
+    loadState = describeAthenaLoadError(error);
+  }
+
+  return (
+    <>
 
       {loadState || !data ? (
         <AthenaStatePanel state={loadState ?? { kind: "error", message: "Unable to load operations." }} />
@@ -235,7 +265,7 @@ export default async function AthenaOperationsPage() {
           </TableSection>
         </>
       )}
-    </div>
+    </>
   );
 }
 

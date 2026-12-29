@@ -94,7 +94,7 @@ async function ModelHistory({ token, preset, window }: {
                 <SummaryMetricCard label="Est. cost / successful request" value={formatAthenaUsd(cost.costPerSuccessfulRequestUsd)} />
               </div>
 
-              <div className="grid gap-6 lg:grid-cols-2">
+              <div className="grid gap-6">
                 <TableSection title="Cost by provider" description="Estimated spend for this window, grouped by provider.">
                   {cost.byProvider.length === 0 ? (
                     <EmptyState title="No provider cost yet" description="No provider spend recorded in this window." />
@@ -104,26 +104,6 @@ async function ModelHistory({ token, preset, window }: {
                         {cost.byProvider.map((row) => (
                           <tr key={row.provider} className="border-b border-border/50">
                             <td className="px-3 py-2 font-medium text-foreground">{row.provider}</td>
-                            <td className="px-3 py-2 text-right text-foreground">{formatAthenaUsd(row.estimatedUsd)}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  )}
-                </TableSection>
-
-                <TableSection title="Cost by model" description="Estimated spend for this window, grouped by model.">
-                  {cost.byModel.length === 0 ? (
-                    <EmptyState title="No model cost yet" description="No per-model spend recorded in this window." />
-                  ) : (
-                    <table className="min-w-[280px] text-left text-sm">
-                      <tbody>
-                        {cost.byModel.map((row) => (
-                          <tr key={`${row.provider}:${row.model}`} className="border-b border-border/50">
-                            <td className="px-3 py-2 font-medium text-foreground">
-                              {row.model}
-                              <span className="ml-1 text-xs text-muted-foreground">{row.provider}</span>
-                            </td>
                             <td className="px-3 py-2 text-right text-foreground">{formatAthenaUsd(row.estimatedUsd)}</td>
                           </tr>
                         ))}
