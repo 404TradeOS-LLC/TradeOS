@@ -103,6 +103,40 @@ test("Site Visit capture is simplified to photos plus exactly two note boxes", a
   assert.match(source, /Edit last visit/);
 });
 
+test("Site Visit capture resets after a fully successful save and locks the picker while pending", async () => {
+  const source = await readSource("./site-visit-form.tsx");
+
+  // #1694 P2 (1): success navigates to the intake page already on screen,
+  // so the mounted form must reset itself — fresh request key, no saved
+  // target, photos/results cleared with preview URLs revoked, note boxes
+  // emptied — or the next Finish Visit PATCHes the previous visit and
+  // re-uploads its photos.
+  assert.match(source, /function resetCompletedCapture\(completedVisitId: string\)/);
+  assert.match(source, /URL\.revokeObjectURL\(entry\.previewUrl\)/);
+  assert.match(source, /setSelectedPhotos\(\[\]\)/);
+  assert.match(source, /setPhotoResults\(\[\]\)/);
+  assert.match(source, /setSavedSiteVisitId\(null\)/);
+  assert.match(source, /setCaptureRequestKey\(newCaptureRequestKey\(\)\)/);
+  assert.match(source, /for \(const name of \["notes", "punchMaterials"\]\)/);
+  // The completed scheduled visit is not re-targeted from stale props
+  // before the refresh lands; explicit edit still targets it.
+  assert.match(source, /scheduledVisit\.id !== completedSiteVisitId/);
+  assert.match(source, /editingVisit\?\.id \?\?/);
+  // Reset runs only on full success: after the partial-failure return,
+  // before navigating back to intake.
+  const partialFailureReturn = source.indexOf("Tap ${editingVisit");
+  const resetCall = source.indexOf("resetCompletedCapture(targetVisitId);");
+  const navigate = source.indexOf("router.push(jobId ?");
+  assert.ok(partialFailureReturn > -1 && resetCall > partialFailureReturn);
+  assert.ok(navigate > resetCall);
+
+  // #1694 P2 (2): the picker is disabled while a save/upload batch is
+  // pending, like the Remove buttons — photos picked mid-batch would be
+  // silently dropped by the partial-failure handler.
+  const picker = source.slice(source.indexOf('id="photos"'), source.indexOf("onChange={(event) => {"));
+  assert.match(picker, /disabled=\{isPending\}/);
+});
+
 test("scheduled Job context stays attached through Site Visit capture without replacing project-only intake", async () => {
   const intake = await readSource("../../app/(app)/projects/[id]/intake/page.tsx");
   const form = await readSource("./site-visit-form.tsx");
