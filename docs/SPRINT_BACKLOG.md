@@ -1,7 +1,7 @@
 ---
 status: current
 owner: platform
-last_verified: 2026-12-26
+last_verified: 2026-12-23
 source_of_truth: true
 related_code:
   - docs/TRADEOS_BIBLE.md
@@ -1072,7 +1072,6 @@ Acceptance: feedback reaches a governed queue, P0/P1 escalation is defined, and 
 ### S094 — Critical workflow performance budgets
 
 Status: READY
-Implementation/evidence reconciliation (2026-12-26, sprint runner, main `2e0b3f224`, zero open PRs): implementation is merged — #1587 (`35f847535`, budgets + `s094` scenario), #1588 (`c654d89fe`, record-and-continue), repair rounds #1593 (`195dced80`), #1594 (`6c58566be`), #1601 (`dafb7aaf2`, auth/fan-out pools), and round 3 #1602 (`cd9f4080a`, auth-resolution round-robin + third fan-out pool). The last retained `s094` Beta Evidence run, 51603340965 on staging `cea1bb77` (pre-round-3), failed only rendered Today (1440 p50 2637.3/2500ms, 390 p50 2510.7/2500ms; other ten budgets PASS). Staging `f78fc3d87` now contains main `2e0b3f224` including round 3, but production/staging serving is paused (Vercel fair-use Fluid Active CPU pause, 402 `DEPLOYMENT_DISABLED` re-verified 2026-12-26), so the retained evidence re-run at the exact promoted SHA is gated on serving return — S094 stays sole `READY`, not `DONE`, and budgets/sample floors are unchanged (optimize, never loosen). Local-only prep, unpushed: Today bootstrap aggregate endpoint `0f6cddb96` (`prep/s094-today-bootstrap-dec25`, tests 6/6, client not rewired) is the fallback only if the post-restore re-run still breaches; report-only rendered budgets for other pages `df5558397` (`prep/perf-budgets-dec25`, unregistered). Focused budget tests re-verified 2026-12-26 on main: `s094-performance.test.mjs` 9/9. Next: on serving return, retained `s094` re-run first (Train A), then DONE governance + promote S097.
 Dependencies: S052, S053, S054, S055, S056, S057, S058, S059, S060, S076
 Objective: Define and verify practical latency/loading budgets for the certified contractor journeys and Costbook cold/concurrent paths.
 Acceptance: representative fixtures, percentile budgets, failure thresholds, and regression ownership exist for backend and rendered user experience.
@@ -1131,23 +1130,20 @@ Reference: Joist mobile app reviewed by Billy 2026-12-21 (guided first-run tour 
 ### S101 — Guided first-run tour
 
 Status: PLANNED
-Local-prep note (2026-12-26): a guided-tour implementation exists only as unpushed local prep (`forge/s101-guided-tour-prep`, head `d9bc46872`, incl. deposit-schedule step activation after S102 merged); nothing is on main, so S101 stays `PLANNED` and is not promotable ahead of sole-READY S094 (dependency S048 is `IN_REVIEW`, not `DONE`).
 Dependencies: S048, S058
 Objective: A skippable, resumable in-product tour that walks a new contractor through estimate → proposal send → invoice → job in about 90 seconds, founder-dogfood friendly (never blocks real work, dismissible permanently, re-launchable from help/settings).
 Acceptance: tour steps anchor to real surfaces (no fake screens or seeded customer data in a real tenant; synthetic/demo records clearly labelled if used); skip/exit at every step with progress persisted per user; completion state survives reload and does not re-nag; estimate step showcases Costbook/Athena pricing rather than Joist-style typed totals; proposal-send step uses the real send path; mobile 390px and desktop 1440px evidence; accessibility (keyboard, focus, reduced motion) verified; tour never invents amounts, customers, or statuses in the founder's tenant.
 
 ### S102 — Deposit and payment-schedule terms on estimate/proposal
 
-Status: IN_REVIEW
-Implementation reconciliation (2026-12-26): implementation merged as #1604 (`2e0b3f224`, current main head) after the Dec 21 rounded-whole-dollar portal decision; staging contains it (`f78fc3d87`) and its staging migration applied clean 2026-12-24. Not `DONE`: no retained `s102` Beta Evidence run has passed — the bounded scenario is local-only prep (`5f5258832`, `prep/s102-manifest-dec26`, harness pin 114/114, unpushed) and dispatch is gated on serving return, behind the S094/S097 evidence order. Status corrected from stale `PLANNED` to `IN_REVIEW` per the S061–S063 merged-implementation precedent; this does not promote it ahead of sole-READY S094.
+Status: PLANNED
 Dependencies: S054, S058
 Objective: Deposit and payment-schedule terms authored on the estimate/proposal (Joist reference: deposit + payment schedule on the estimate screen) — percentage or fixed-amount deposit, schedule rows (label, amount or %, due trigger/date), terms text — carried through proposal acceptance into invoice billing milestones.
 Acceptance: schedule math is server-derived and cent-exact in API/snapshot, with portal/customer display in rounded whole dollars (founder decision 2026-12-21); rows sum to the proposal total or the mismatch is refused with a clear error (no silent rounding drift); editing terms after send follows existing proposal-versioning rules; accepted terms snapshot onto the job/invoice plan without mutating the accepted proposal; deposit-due state is visible contractor-side and in the portal; tenant isolation and foreign-tenant denial evidenced; no payment collection in this sprint (S103 owns self-pay).
 
 ### S103 — Portal online payments (customer self-pay)
 
-Status: IN_REVIEW
-Implementation reconciliation (2026-12-26): sandbox slices merged as #1596 (`923d1be40`) with the livemode fence OFF; staging + production migrations applied 2026-12-24. Not `DONE`: no retained sandbox evidence run has passed (dispatch gated on serving return), and live-mode activation remains a founder hard gate — no live payments, no real customer money, no production provider keys without Billy's explicit word. Status corrected from stale `PLANNED` to `IN_REVIEW` per the S061–S063 precedent; dependency S102 is `IN_REVIEW` (implementation merged, evidence owed), so S103 is not promotable ahead of sole-READY S094.
+Status: PLANNED
 Dependencies: S058, S102
 Founder decision required: YES — payment provider selection (Stripe connector exists; S090 resolves the separate SaaS-subscription Stripe lane and its findings inform, but do not decide, this choice), fee pass-through policy, and payout account ownership. HARD GATE: design and sandbox/test-mode only until Billy's explicit word; no live payment activation, no real customer money, no production provider keys placed by agents.
 Objective: Customers pay deposit/invoice balances online from the portal against S102 schedule milestones (Joist reference: online payments built into estimate/invoice), with contractor-side reconciliation into the existing Invoice/Payment source of truth.
