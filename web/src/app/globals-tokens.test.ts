@@ -30,7 +30,9 @@ const FIGMA_LIGHT_TOKENS: Record<string, string> = {
   "--accent": "#eee7df",
   "--accent-foreground": "#94542f",
   "--border": "#dbd6cd",
-  "--input": "#dbd6cd",
+  // --input deliberately diverges from Figma (inputs-only, 2026-12-27):
+  // the Figma value is 1.33:1 on --background, under WCAG 1.4.11's 3:1
+  // for control boundaries. Pinned by the contrast test below instead.
   // Already-matching tokens, pinned so a future edit cannot silently drift them.
   "--copper": "#b87333",
   "--copper-foreground": "#0d0a07",
@@ -61,4 +63,32 @@ test("light accent is the flat Figma value, not the old color-mix approximation"
 
 test("light radius base still matches the Figma radius scale", () => {
   assert.ok(light.includes("--radius: 0.5rem;"), "radius base 0.5rem (8px) missing");
+});
+
+function relativeLuminance(hex: string): number {
+  const channels = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
+  const linear = channels.map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+  return 0.2126 * (linear[0] ?? 0) + 0.7152 * (linear[1] ?? 0) + 0.0722 * (linear[2] ?? 0);
+}
+
+function contrastRatio(a: string, b: string): number {
+  const [hi, lo] = [relativeLuminance(a), relativeLuminance(b)].sort((x, y) => y - x);
+  return ((hi ?? 0) + 0.05) / ((lo ?? 0) + 0.05);
+}
+
+function lightToken(token: string): string {
+  const match = new RegExp(`${token}: (#[0-9a-f]{6});`).exec(light);
+  assert.ok(match, `light ${token} must be a hex value`);
+  return match[1] ?? "";
+}
+
+test("input border clears WCAG 1.4.11 3:1 on every light surface, border token unchanged", () => {
+  const input = lightToken("--input");
+  for (const surface of ["--background", "--card", "--muted", "--accent"]) {
+    const ratio = contrastRatio(input, lightToken(surface));
+    assert.ok(ratio >= 3, `--input ${input} on ${surface} is ${ratio.toFixed(2)}:1, under 3:1`);
+  }
+  assert.equal(lightToken("--border"), "#dbd6cd", "decorative --border stays the Figma value");
+  const dark = css.slice(css.indexOf(".dark {"));
+  assert.ok(dark.includes("--input: #8a7f72;"), "dark --input is the solid >=3:1 value, not white/14%");
 });

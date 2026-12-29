@@ -48,6 +48,10 @@ test("component-only and runner changes execute the Web browser gate", async () 
   try {
     git("init", "-q");
     fs.writeFileSync(path.join(cwd, "seed.txt"), "base\n");
+    // Scope detection lives in scripts/ci-scope.mjs (fail-closed); seed it
+    // into the fixture repo so the workflow step can invoke it.
+    fs.mkdirSync(path.join(cwd, "scripts"), { recursive: true });
+    fs.copyFileSync(new URL("../ci-scope.mjs", import.meta.url), path.join(cwd, "scripts/ci-scope.mjs"));
     git("add", ".");
     git("-c", "user.name=Scope Test", "-c", "user.email=scope@example.invalid", "commit", "-qm", "base");
     const base = git("rev-parse", "HEAD");
@@ -183,5 +187,5 @@ test("the required app build has compiler heap headroom and retains its dependen
   assert.equal(appBuild.steps[compile].env?.NODE_OPTIONS, "--max-old-space-size=4096");
   assert.equal(appBuild.env?.NODE_OPTIONS, undefined);
   const detection = workflow.jobs.changes.steps.find(({ id }) => id === "scope").run;
-  assert.match(detection, /-- app\/ packages\/knowledge-engine\/ \.github\/workflows\/verify-repository\.yml; then app=false/);
+  assert.match(detection, /node scripts\/ci-scope\.mjs/);
 });

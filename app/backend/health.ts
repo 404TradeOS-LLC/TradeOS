@@ -3,6 +3,7 @@ import { logError, logWarn } from "./logging";
 import {
   buildDependencySignals,
   performanceBudgetSummary,
+  sloAggregationSummary,
   sloRegistrySummary,
   type SloDependencySignal,
 } from "./slo";
@@ -62,6 +63,14 @@ export interface ReadinessPayload {
     // floors, regression owners). Registry constants only, same leakage
     // contract as the journey summary above.
     performanceBudgets: ReturnType<typeof performanceBudgetSummary>;
+    // 2026-12-27 observability audit: aggregated evaluation of the
+    // slo.journey_completed signals this instance has emitted (bounded
+    // ring buffer in slo.ts) plus a process-CPU proxy warning. Before
+    // this, signals were emitted and nothing aggregated them. Scope is
+    // per-instance and labeled as such in the payload; counts reset on
+    // cold start and are not a fleet-wide SLO verdict. Allowlisted
+    // signal fields only — same leakage contract as above.
+    aggregation: ReturnType<typeof sloAggregationSummary>;
   };
 }
 
@@ -70,6 +79,7 @@ function sloReadinessSummary(checks: ReadinessPayload["checks"]): ReadinessPaylo
     journeys: sloRegistrySummary(),
     dependencies: buildDependencySignals(checks),
     performanceBudgets: performanceBudgetSummary(),
+    aggregation: sloAggregationSummary(),
   };
 }
 

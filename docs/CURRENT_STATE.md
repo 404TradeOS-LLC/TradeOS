@@ -3417,3 +3417,21 @@ Note (2026-12-28, #1625): static accessibility guard (`scripts/a11y-static-check
 ## Restore merge-train sequencing + nav contract — 2026-12-27 (draft, held)
 
 Audit finding 22: the Dec 27 draft queue collides on app-nav (#1672/#1682/#1686), Settings (#1674/#1675/#1687/#1690), project workspace (#1671/#1683/#1691), and proxy (#1681/#1682); #1668 links Settings to `/dashboard/knowledge-coverage`, which #1673 deletes (404 if #1668 lands first); #1675 sits behind #1674 with #1677/#1689 as siblings on it; #1689 stacks on #1675 rather than #1684 and rewrites supplier-evidence, risking the D1/D2 stale badge. Sequencing for #1678–#1693+ and the collision groups is recorded in `docs/operations/RESTORE_MERGE_TRAIN_DEC27.md`. Guardrail: `web/src/components/shared/app-nav-contract.test.ts` (5 tests) asserts nav/audited-surface hrefs resolve to page routes, label consistency per href, proxy matcher resolution, Costbook evidence deep-link survival (no redirect fix needed — #1689 retains deep links, no `redirects()` config exists), and stale-badge presence once #1678 lands; negative-proofed against the #1668+#1673 combination. Draft + `status:do-not-merge`; nothing merged, deployed, or enabled while serving is paused.
+## Observability / a11y / CI Node 24 — 2026-12-27 (draft, held)
+
+Audit lane 15/17 fixes, draft held PR only (no merge/deploy/spend): every
+workflow `node-version` pin is now 24, matching `engines: 24.x` and the new
+`.nvmrc` (42 pins were Node 20); verification scope detection moved to the
+unit-tested, fail-closed `scripts/ci-scope.mjs` (unclassified paths and
+diff failures run every suite; a new Root script tests job runs `pr:test`
+for `scripts/`/`forge-*` changes instead of both aggregates passing
+vacuously; aggregates fail on a missing scope verdict). `--input` diverges
+from Figma inputs-only to `#857a6a` (3.87:1 on background vs 1.33:1;
+`--border` unchanged), field-page links meet 44px, and an axe WCAG 2.1 AA
+component gate covers the real form primitives. SLO journey signals now
+aggregate in-process (bounded ring buffer, per-instance scope labeled in
+the `/ready` payload, throttled `slo.aggregation_warning` log, process-CPU
+proxy warning) — no external vendor or signup; a durable fleet aggregate
+still needs a founder-gated log-drain decision. Coverage thresholds remain
+un-set pending a measured baseline (an unmeasured threshold would be
+another vacuous gate).

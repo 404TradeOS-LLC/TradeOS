@@ -682,3 +682,12 @@ As of 2026-12-27, the following draft PRs were `status:do-not-merge` — not mer
 | #1631 | feat(athena): formula planner routing + consolidated enablement proof dispatch, dark (Lane 6) |
 | #1632 | ci(s096): nightly regression timeouts, retained run-scoped logs, flaky rules |
 | #1652 | feat(knowledge): corpus freshness report + dark dispatch workflow |
+CI runtime note (2026-12-27, draft held): all workflow `node-version` pins
+are Node 24, matching `engines: 24.x` in root/app/web `package.json` and
+`.nvmrc`; `scripts/__tests__/ci-scope.test.mjs` guards the pin so CI cannot
+drift back to Node 20 silently. Verify-repository scope detection is the
+fail-closed `scripts/ci-scope.mjs`: unclassified paths, empty diffs, and
+diff failures run app + web + root script suites, `scripts/`/`forge-*`
+changes run the Root script tests (`pr:test`) job, and the aggregate
+required checks fail when scope detection produces no verdict instead of
+passing vacuously.
