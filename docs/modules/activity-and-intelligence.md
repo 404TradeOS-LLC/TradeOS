@@ -134,3 +134,6 @@ As of 2026-12-27, the following draft PRs were `status:do-not-merge` — not mer
 | Draft PR | Title |
 | --- | --- |
 | #1620 | feat(settings): live read-only Knowledge Engine counts panel |
+## Polymorphic write integrity (audit finding 17, 2026-12-27)
+
+Comment, Attachment, Notification, ActivityEvent, and TagAssignment reference their subject polymorphically (`entityType`/`entityId`), so no foreign key proves org ownership. Every write through the intelligence services first resolves the subject via `assertEntityOwnedByOrg` (`app/modules/intelligence/entityOwnership.ts`): direct-`orgId` entities, project-parented entities (invoice/contract/change order/task/document/photo/calendar event), global catalog rows (vendor/material with null org), settings, and the global `ai_knowledge` corpus each have an explicit resolution rule; anything else fails closed with 404. Parent-comment and activity-event links must belong to the same org (and entity, for parents). Attachment creates require a generated storage object under the org prefix with the matching Supabase object URL. Held draft PR #1707; see `docs/API_REFERENCE.md` for the HTTP contract.

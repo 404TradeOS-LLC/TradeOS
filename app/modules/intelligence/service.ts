@@ -36,6 +36,7 @@ import {
   UpsertFeatureFlagInput,
 } from "./types";
 import { normalizeActivityEventType } from "../../domain";
+import { assertAttachmentStorageReference, assertEntityOwnedByOrg } from "./entityOwnership";
 
 const DEFAULT_LIMIT = 8;
 const DEFAULT_ACTIVITY_LIMIT = 40;
@@ -342,6 +343,9 @@ export class ActivityTimelineService {
   }
 
   async record(input: CreateActivityEventInput): Promise<ActivityEventDTO> {
+    // Audit finding 17: prove the polymorphic subject belongs to this org
+    // before writing (no FK can enforce entityType/entityId).
+    await assertEntityOwnedByOrg(input.orgId, input, this.db);
     const row = await this.db.activityEvent.create({
       data: {
         orgId: input.orgId,
@@ -388,6 +392,14 @@ export class NotificationCenterService {
   }
 
   async create(input: CreateNotificationInput): Promise<NotificationDTO> {
+    await assertEntityOwnedByOrg(input.orgId, input);
+    if (input.activityEventId) {
+      const activity = await prisma.activityEvent.findFirst({
+        where: { id: input.activityEventId, orgId: input.orgId },
+        select: { id: true },
+      });
+      if (!activity) throw new ApiError(404, `Activity event ${input.activityEventId} not found`);
+    }
     const row = await prisma.notification.create({
       data: {
         orgId: input.orgId,
@@ -463,6 +475,8 @@ export class AttachmentService {
   }
 
   async create(input: CreateAttachmentInput): Promise<AttachmentDTO> {
+    await assertEntityOwnedByOrg(input.orgId, input);
+    assertAttachmentStorageReference(input.orgId, input, input);
     const row = await prisma.attachment.create({
       data: {
         orgId: input.orgId,
@@ -513,6 +527,19 @@ export class UniversalCommentsService {
   }
 
   async create(input: CreateCommentInput): Promise<CommentDTO> {
+    await assertEntityOwnedByOrg(input.orgId, input);
+    if (input.parentCommentId) {
+      const parent = await prisma.comment.findFirst({
+        where: {
+          id: input.parentCommentId,
+          orgId: input.orgId,
+          entityType: input.entityType,
+          entityId: input.entityId,
+        },
+        select: { id: true },
+      });
+      if (!parent) throw new ApiError(404, `Comment ${input.parentCommentId} not found`);
+    }
     const row = await prisma.comment.create({
       data: {
         orgId: input.orgId,
@@ -594,6 +621,7 @@ export class TagsService {
   async assign(input: AssignTagInput): Promise<TagAssignmentDTO> {
     const tag = await prisma.tag.findFirst({ where: { id: input.tagId, orgId: input.orgId } });
     if (!tag) throw new ApiError(404, `Tag ${input.tagId} not found`);
+    await assertEntityOwnedByOrg(input.orgId, input);
 
     const row = await prisma.tagAssignment.upsert({
       where: {
