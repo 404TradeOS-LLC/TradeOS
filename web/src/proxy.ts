@@ -95,7 +95,6 @@ export const config = {
     "/field/:path*",
     "/invoices/:path*",
     "/onboarding/:path*",
-    "/portal/:path*",
     "/projects/:path*",
     "/settings/:path*",
     "/team-time/:path*",

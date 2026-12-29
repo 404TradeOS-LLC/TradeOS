@@ -581,10 +581,23 @@ export default async function CustomerDetailPage({ params }: { params: Promise<{
                 <p className="text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">Address</p>
                 <p className="mt-1 text-foreground">{customerLocation ?? "Not recorded"}</p>
               </div>
-              {customer.notes ? (
+              {typeof customer.notes === "string" && customer.notes ? (
                 <div>
                   <p className="text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">Notes</p>
                   <p className="mt-1 whitespace-pre-wrap text-muted-foreground">{customer.notes}</p>
+                </div>
+              ) : null}
+              {(customer.customerNotes ?? []).length > 0 ? (
+                <div>
+                  <p className="text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">Customer notes</p>
+                  <ul className="mt-1 grid gap-2">
+                    {(customer.customerNotes ?? []).map((note) => (
+                      <li key={note.id} className="rounded-xl border border-border/60 bg-muted/20 p-3">
+                        <p className="whitespace-pre-wrap text-muted-foreground">{note.body}</p>
+                        <p className="mt-1 text-xs text-muted-foreground">{new Date(note.createdAt).toLocaleDateString()}</p>
+                      </li>
+                    ))}
+                  </ul>
                 </div>
               ) : null}
             </CardContent>

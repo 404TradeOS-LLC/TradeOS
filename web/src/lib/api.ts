@@ -580,8 +580,15 @@ export function listCustomers(token: string, params: { query?: string; limit?: n
   return apiFetch<Customer[]>(`/api/v1/customers${suffix}`, { token, signal: params.signal });
 }
 
+export interface CustomerNote {
+  id: string;
+  body: string;
+  authorUserId: string | null;
+  createdAt: string;
+}
+
 export function getCustomer(token: string, id: string) {
-  return apiFetch<Customer & { projects: Project[]; serviceAddresses: ServiceAddress[] }>(`/api/v1/customers/${id}`, { token });
+  return apiFetch<Customer & { projects: Project[]; serviceAddresses: ServiceAddress[]; customerNotes: CustomerNote[] }>(`/api/v1/customers/${id}`, { token });
 }
 
 export interface CustomerPortalAccessTokenIssue {

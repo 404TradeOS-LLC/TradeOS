@@ -46,13 +46,13 @@ test("manual close and void actions are progressively disclosed", async () => {
   assert.match(source, /Void invoice/);
 });
 
-test("invoice document actions use the real PDF and staff portal destinations", async () => {
+test("invoice document actions use the real PDF destination and no legacy staff portal", async () => {
   const source = await readSource("./page.tsx");
 
   assert.match(source, /\/api\/documents\/invoices\/\$\{invoice\.id\}\/pdf/);
-  assert.match(source, /\/portal\/invoices\/\$\{invoice\.id\}/);
+  assert.doesNotMatch(source, /\/portal\/invoices\//);
   assert.match(source, /Open PDF/);
-  assert.match(source, /Customer Portal/);
+  assert.doesNotMatch(source, /Customer Portal/);
   // DES-7 (c): the portal view is now recorded — the "not recorded" copy is
   // gone; the page shows the viewed time, or that it has not been viewed yet.
   assert.doesNotMatch(source, /Customer-view telemetry is not currently recorded/);

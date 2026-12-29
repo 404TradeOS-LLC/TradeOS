@@ -87,3 +87,12 @@ test("Customer Athena affordance remains deferred until contractor Athena is aut
   assert.doesNotMatch(source, /Ask Athena/);
   assert.doesNotMatch(source, /href=.*\/athena/);
 });
+
+test("Customer notes render scalar text and the comment thread separately (no Comment[] child)", async () => {
+  const source = await readSource("./page.tsx");
+
+  assert.match(source, /typeof customer\.notes === "string" && customer\.notes/);
+  assert.match(source, /customer\.customerNotes/);
+  assert.match(source, /note\.body/);
+  assert.doesNotMatch(source, /\{customer\.notes \? \(/);
+});

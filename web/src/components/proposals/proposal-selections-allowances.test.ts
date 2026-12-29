@@ -12,7 +12,6 @@ const detailPage = readFileSync(
   "utf8"
 );
 const portalPage = readFileSync(new URL("../../app/customer-portal/proposals/[proposalId]/page.tsx", import.meta.url), "utf8");
-const staffPortalPage = readFileSync(new URL("../../app/(app)/portal/proposals/[proposalId]/page.tsx", import.meta.url), "utf8");
 const investmentComponent = readFileSync(new URL("./proposal-investment.tsx", import.meta.url), "utf8");
 const investmentLib = readFileSync(new URL("../../lib/proposal-investment.ts", import.meta.url), "utf8");
 
@@ -69,14 +68,12 @@ test("the customer portal renders the verified-snapshot labels (send-path design
 });
 
 test("the portal Investment renders the frozen snapshot amounts and range labels (send-path design §2/§5)", () => {
-  // Both portal views — the customer page and the staff portal preview —
-  // render the Investment through the shared component, so the customer
-  // and the contractor read the same record. The resolver reads the
+  // The magic-link customer portal renders the Investment through the
+  // shared component. The resolver reads the
   // snapshot's frozen amounts (not the live proposal rows) and the
   // range endpoint labels the portal previously dropped: a range
   // proposal used to show only its high end, unlabelled.
   assert.match(portalPage, /<ProposalInvestment proposal=\{proposal\} \/>/);
-  assert.match(staffPortalPage, /<ProposalInvestment proposal=\{proposal\} \/>/);
   assert.match(investmentComponent, /resolveProposalInvestment\(proposal\)/);
   assert.match(investmentLib, /snapshot\?\.rangeLabels\.low/);
   assert.match(investmentLib, /snapshot\?\.rangeLabels\.high/);
@@ -84,7 +81,6 @@ test("the portal Investment renders the frozen snapshot amounts and range labels
   assert.match(investmentLib, /snapshot\.priceLow/);
   assert.match(investmentLib, /snapshot\.priceHigh/);
   assert.doesNotMatch(portalPage, /proposal\.finalPrice \?\? proposal\.priceHigh/);
-  assert.doesNotMatch(staffPortalPage, /proposal\.finalPrice \?\? proposal\.priceHigh/);
 });
 
 test("each decision-status select has a unique id so its label binds to the right select", () => {
