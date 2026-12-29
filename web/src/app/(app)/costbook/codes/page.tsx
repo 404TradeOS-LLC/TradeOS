@@ -97,6 +97,21 @@ export default async function CodesAndPermitsPage({
             Pilot coverage is Vigo County and statewide Indiana references only. A different county may show state sources but does not imply local clearance.
           </p>
 
+          {topic === "permits" ? (
+            <div className="flex flex-col gap-3 rounded-xl border border-border/70 bg-card p-4 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <p className="text-sm font-semibold text-foreground">Permit tasks &amp; fee reviews</p>
+                <p className="mt-1 text-sm leading-6 text-muted-foreground">
+                  Permit and inspection tasks, fee reviews, and the explicit submit step live per project —
+                  open them with a project selected.
+                </p>
+              </div>
+              <Link href="/costbook/codes/permits" className={buttonVariants({ variant: "outline" }) + " shrink-0 self-start sm:self-center"}>
+                Open permit tasks
+              </Link>
+            </div>
+          ) : null}
+
           {error ? (
             <EmptyState title="Couldn't load Codes & Permits" description={error} />
           ) : result ? (
