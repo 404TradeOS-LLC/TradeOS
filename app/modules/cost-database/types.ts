@@ -81,6 +81,7 @@ export interface CostItemDTO {
    * item; absent on paths that do not evaluate it.
    */
   priceFreshness?: CatalogPriceFreshness | null;
+  /**
    * ISO date the pricing behind this row was last observed/updated, when
    * known (org rows: material lastPriceUpdate when material is the sole
    * priced component; reference rows: corpus
