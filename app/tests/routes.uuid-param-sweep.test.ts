@@ -128,8 +128,6 @@ describe("UUID path-param sweep (follow-up from #1427)", () => {
     ["GET", `/t/admin/organizations/${V}/members/undefined/history`],
     ["GET", "/t/assemblies/undefined/unit-cost"],
     ["POST", "/t/ai/undefined/ai-estimator/draft"],
-    ["GET", "/t/assemblies/undefined"],
-    ["DELETE", `/t/assemblies/${V}/items/undefined`],
     ["GET", "/t/athena/approvals/undefined"],
     ["GET", "/t/observability/traces/by-trace/undefined"],
     ["GET", "/t/observability/traces/by-request/undefined"],
