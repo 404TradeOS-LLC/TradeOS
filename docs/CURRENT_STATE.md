@@ -208,6 +208,59 @@ recorded as the signer's), contract void requires a confirm step with a
 stated reason, and customer removal requires typing the customer's name
 (re-verified server-side). Portal contract signing is unchanged. Landing
 and staging proof are owed at restore with the merge train.
+## Workspace tab-content traps — draft stacked on #1671, not merged (2026-12-27)
+
+Branch `cleanup/workspace-content-dec27` (draft, `status:do-not-merge`,
+base `fixall/project-workspace-9tabs-dec27`) fixes tab-content traps the
+9-tab shell left: lifecycle/estimate creates gate on `crm.write`, proposal
+draft on `documents.manage`, new invoice on `billing.write`; Duplicate
+estimate, task Remove, photo delete, and warranty Remove confirm first;
+task buttons follow status (completed is terminal — no Start/Reopen the
+backend rejects) with open tasks sorted first; identity assignees are
+named on tasks and punch items; document upload offers the `photo`
+fileType so uploaded photos appear as photos, with the 25-file/4MB limits
+stated up front; the generated-documents bucket duplicating the
+Proposal/Contract/Invoice tabs is removed; Overview job titles link to
+job detail for managers and archived jobs are labelled; Expenses shows a
+project total across jobs; customer notes show both the latest-visit and
+customer-record sources. Backend/data unchanged; staging pixel-accept
+owed at restore.
+
+## Project workspace 16→9 tabs — implemented in draft PR #1671, not merged (2026-12-27)
+
+Branch `fixall/project-workspace-9tabs-dec27` (draft, `status:do-not-merge`)
+simplifies the project workspace to Overview, Estimate, Proposal / Contract,
+Invoices, Expenses, Photos & Documents, Tasks, Change Orders, and Closeout.
+Warranty records/files live in Closeout; Timeline/Activity, editable Notes
+(existing `simpleScope` PATCH), and Site Visits are Overview sections;
+Estimate History is the Estimate tab. The sidebar renders on Overview only
+and S102 billing-plan cards on Invoices only. Change-order forms gate on
+`billing.write`, closeout/punch/warranty and photo/document writes on
+`crm.write` (ready/handoff additionally manager roles), mirroring the
+backend so no form 403s on submit. Legacy `?tab=` ids alias to the merged
+tab. Backend/data unchanged; serving paused, so staging pixel-accept is
+owed at restore and this is not merged or deployed.
+## Project Expenses-tab batch read — implemented on branch, not merged (2026-12-27)
+
+Branch `perf-batch-dec27` (draft PR #1691, `status:do-not-merge`) replaces
+the project Expenses tab's unbounded 2-requests-per-job fan-out (expense
+list + cost summary per job) with one batch read,
+`GET /api/v1/projects/:id/job-expenses`, returning one
+`{ jobId, expenses, summary }` entry per job on the project — jobs with no
+expenses included with an empty list and a zeroed summary. The service
+read is bounded at four org-scoped queries regardless of job count
+(project, jobs, expenses, latest estimate); a missing or cross-org
+project returns 404 and reads nothing else, and list/summary semantics
+match the per-job endpoints exactly (voided rows listed for audit
+history, excluded from the summary) via shared `summarizeJobCosts` math,
+so the two surfaces cannot drift. Same authenticated org scope as the
+per-job reads, no new permission; the per-job endpoints remain for the
+Field mount. The project page loads expense data only for the Expenses
+tab, in the single batch read, and a failed read flags every section
+unavailable ("Job costs couldn't load.") instead of inventing a zero
+total. No schema, migration, or money-behavior change. Branch source
+only: not merged, not deployed, and no staging proof yet — serving is
+paused, so live verification is owed after merge and promotion.
 
 ## Athena Q4 actuals learning — first slice on branch, dark, not enabled (2026-12-24)
 
@@ -3489,3 +3542,5 @@ Note (2026-12-28, Train C batch 4 integration): #1642 518 D1 near-match ordering
 | #1702 | feat(field): dark offline foundation — SW app-shell + dedupe scope hardening (stacked on #1661, held) |
 
 Note (2026-12-28, Train C-M2): migration batch #1638 + #1662 + #1661 + #1702 lands via integration (3 additive migrations, manifest 119→122 regenerated, never hand-unioned). S103 dispute surface dark/sandbox only, field offline dark, 518 freshness/snapshot surfacing only. Staging migration dispatch + proof after merge; production approval Billy's Review deployments click (not approved by lane). Flags OFF, nothing sent.
+
+Note (2026-12-28, Train C batch 5 docs/fixall start): docs group #1649 component states, #1651 PILOT.md, #1653 S048 reconciliation, #1658 demo export-then-delete approval record, #1663 s082 acceptance packet, #1655 sprint-state reconciliation, #1716 Render staging follow-up risks; fixall start #1671 project workspace 16→9 tabs, #1683 workspace tab-content traps, #1691 project job-expenses batch read. No migrations, flags unchanged, nothing sent; staging pixel-accept of simplified workspace still owed on Render.

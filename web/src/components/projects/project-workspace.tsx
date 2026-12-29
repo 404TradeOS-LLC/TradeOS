@@ -1,8 +1,9 @@
 import { hasPermission } from "../../../../app/domain/contracts";
+import { ConfirmSubmitButton } from "@/components/projects/confirm-submit-button";
 import { ProjectTaskAssignmentForm } from "@/components/projects/project-task-assignment-form";
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { createEstimateAction, deleteProjectTaskAction, duplicateEstimateAction, rejectChangeOrderAction, updateProjectStatusAction, updateProjectTaskStatusAction, approveChangeOrderAction } from "@/app/actions/projects";
+import { createEstimateAction, deleteProjectTaskAction, duplicateEstimateAction, rejectChangeOrderAction, updateProjectNotesAction, updateProjectStatusAction, updateProjectTaskStatusAction, approveChangeOrderAction } from "@/app/actions/projects";
 import { ChangeOrderLineItemForm, ChangeOrderCreateForm } from "@/components/projects/change-order-forms";
 import { CloseoutStartForm, DeleteWarrantyForm, MarkCloseoutReadyForm, PunchItemCreateForm, PunchItemTransitionForm, RecordCloseoutHandoffForm, WarrantyCreateForm } from "@/components/projects/closeout-forms";
 import type { ProjectCloseoutData, ProjectJobExpensesData } from "@/components/projects/workspace-types";
@@ -111,6 +112,17 @@ export async function ProjectWorkspace({
   const photoCount = projectFiles.filter((file) => file.fileType === "photo").length;
   const nonPhotoFiles = projectFiles.filter((file) => file.fileType !== "photo");
   const openTasks = tasks.filter((task) => task.status !== "completed");
+  const canCrmWrite = hasPermission(currentRole, "crm.write");
+  const canBillingWrite = hasPermission(currentRole, "billing.write");
+  const canManageDocuments = hasPermission(currentRole, "documents.manage");
+  const isManager = ["owner", "admin", "dispatcher"].includes(currentRole);
+  // Identity assignment is the assignment that can act in /field; the
+  // free-text label is only a fallback. Resolve the member's real name so
+  // an identity-assigned task/punch item never reads "unassigned".
+  const assigneeName = (assignedUserId: string | null | undefined, assignedTo: string | null | undefined) => {
+    const member = assignedUserId ? taskMembers.find((entry) => entry.userId === assignedUserId) : undefined;
+    return member?.fullName ?? member?.email ?? assignedTo ?? null;
+  };
   const revenuePipeline = proposals
     .filter((proposal) => ["sent", "viewed", "accepted"].includes(getProposalDisplayStatus(proposal)))
     .reduce((sum, proposal) => sum + (proposal.finalPrice ?? proposal.priceHigh ?? proposal.priceLow ?? 0), 0);
@@ -141,6 +153,7 @@ export async function ProjectWorkspace({
                 <CardTitle>Lifecycle status</CardTitle>
               </CardHeader>
               <CardContent>
+                {canCrmWrite ? (
                 <form action={updateProjectStatusAction} className="flex flex-col gap-3 sm:flex-row sm:items-center">
                   <input type="hidden" name="projectId" value={project.id} />
                   <select
@@ -164,6 +177,11 @@ export async function ProjectWorkspace({
                     Update status
                   </button>
                 </form>
+                ) : (
+                  <p className="text-sm text-muted-foreground">
+                    Current status: <span className="font-medium text-foreground">{getStatusLabel(project.status)}</span>. Your role can view this project but cannot change its status.
+                  </p>
+                )}
                 <div className="mt-4 grid gap-3 text-sm text-muted-foreground">
                   <div>Customer: <span className="font-medium text-foreground">{customer?.name ?? "No customer linked"}</span></div>
                   <div>Jobsite: <span className="font-medium text-foreground">{project.siteAddress ?? "No address yet"}</span></div>
@@ -189,7 +207,15 @@ export async function ProjectWorkspace({
                     <div key={job.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border/60 bg-muted/20 p-4">
                       <div>
                         <div className="font-medium text-foreground">
-                          {job.title} <span className="font-mono text-xs tabular-nums text-muted-foreground">#{job.jobNumber}</span>
+                          {isManager ? (
+                            <Link href={`/projects/${project.id}/jobs/${job.id}`} className="hover:underline">
+                              {job.title}
+                            </Link>
+                          ) : (
+                            job.title
+                          )}{" "}
+                          <span className="font-mono text-xs tabular-nums text-muted-foreground">#{job.jobNumber}</span>
+                          {job.archivedAt ? <span className="ml-2 text-xs font-medium text-muted-foreground">Archived</span> : null}
                         </div>
                         <div className="mt-1 text-sm text-muted-foreground">
                           {job.scheduledStart ? formatDateTime(job.scheduledStart) : "Not yet scheduled"}
@@ -218,16 +244,33 @@ export async function ProjectWorkspace({
               </CardContent>
             </Card>
           ) : null}
-          <ActivityTimeline title="Recent project timeline" items={activity.slice(0, 8)} />
+          <ProjectNotesSection
+            project={project}
+            customer={customer}
+            latestVisit={latestVisit}
+            canWrite={hasPermission(currentRole, "crm.write")}
+          />
+          <SiteVisitsSection
+            project={project}
+            siteVisits={siteVisits}
+            jobs={jobs}
+            currentRole={currentRole}
+            timeZone={timeZone}
+            scheduledVisit={scheduledVisit}
+          />
+          <div className="grid gap-6" id="project-activity">
+            <NotificationCenter title="Operational activity" items={notifications} />
+            <ActivityTimeline title="Project activity" items={activity} />
+          </div>
         </div>
       );
-    case "estimate-history":
+    case "estimate":
       return (
         <Card className="border-border/70">
           <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-4">
             <div>
-              <CardTitle>Estimate history</CardTitle>
-              <p className="mt-1 text-sm text-muted-foreground">Track every estimate version tied to this project.</p>
+              <CardTitle>Estimate</CardTitle>
+              <p className="mt-1 text-sm text-muted-foreground">Current estimate and every prior version tied to this project.</p>
             </div>
             <div className="flex flex-wrap gap-2">
               {estimates.length >= 2 ? (
@@ -235,12 +278,14 @@ export async function ProjectWorkspace({
                   Compare versions
                 </Link>
               ) : null}
-              <form action={createEstimateAction}>
-                <input type="hidden" name="projectId" value={project.id} />
-                <button type="submit" className={buttonVariants()}>
-                  New estimate
-                </button>
-              </form>
+              {canCrmWrite ? (
+                <form action={createEstimateAction}>
+                  <input type="hidden" name="projectId" value={project.id} />
+                  <button type="submit" className={buttonVariants()}>
+                    New estimate
+                  </button>
+                </form>
+              ) : null}
             </div>
           </CardHeader>
           <CardContent className="space-y-3">
@@ -249,12 +294,14 @@ export async function ProjectWorkspace({
                 title="No estimates yet"
                 description="Create the first estimate so this project can move into proposal review and the customer approval flow."
                 action={
-                  <form action={createEstimateAction}>
-                    <input type="hidden" name="projectId" value={project.id} />
-                    <button type="submit" className={buttonVariants()}>
-                      Create first estimate
-                    </button>
-                  </form>
+                  canCrmWrite ? (
+                    <form action={createEstimateAction}>
+                      <input type="hidden" name="projectId" value={project.id} />
+                      <button type="submit" className={buttonVariants()}>
+                        Create first estimate
+                      </button>
+                    </form>
+                  ) : undefined
                 }
               />
             ) : (
@@ -268,18 +315,23 @@ export async function ProjectWorkspace({
                       ESTIMATE #{estimate.version}
                     </Link>
                     <div className="text-sm text-muted-foreground">
-                      {estimate.status} • {formatCurrency(estimate.totalPrice)}{estimate.pricingBasis === "stated-total" ? " • Contractor-stated total" : ""}
+                      {formatCurrency(estimate.totalPrice)}{estimate.pricingBasis === "stated-total" ? " • Contractor-stated total" : ""}
                     </div>
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
                     <StatusBadge status={estimate.status} />
-                    <form action={duplicateEstimateAction}>
-                      <input type="hidden" name="projectId" value={project.id} />
-                      <input type="hidden" name="estimateId" value={estimate.id} />
-                      <button type="submit" className={buttonVariants({ variant: "outline", size: "sm" })}>
-                        Duplicate
-                      </button>
-                    </form>
+                    {canCrmWrite ? (
+                      <form action={duplicateEstimateAction}>
+                        <input type="hidden" name="projectId" value={project.id} />
+                        <input type="hidden" name="estimateId" value={estimate.id} />
+                        <ConfirmSubmitButton
+                          confirmMessage={`Duplicate ESTIMATE #${estimate.version}? This creates a new estimate version on this project.`}
+                          className={buttonVariants({ variant: "outline", size: "sm" })}
+                        >
+                          Duplicate
+                        </ConfirmSubmitButton>
+                      </form>
+                    ) : null}
                     <Link href={`/projects/${project.id}/estimates/${estimate.id}`} className={buttonVariants({ variant: "ghost", size: "sm" })}>
                       Open
                     </Link>
@@ -290,7 +342,7 @@ export async function ProjectWorkspace({
           </CardContent>
         </Card>
       );
-    case "proposals": {
+    case "proposal-contract": {
       // DES-10 status check: the guidance card renders above the loaded
       // list (a render means loaded — the tab is server-rendered), the
       // matching row carries a text marker, and the explicit no-match
@@ -323,7 +375,7 @@ export async function ProjectWorkspace({
               // the direct link carries no estimate, attempt key, or
               // confirmation flag, so it could create a second draft the
               // list did not show. Ordinary proposals-tab visits keep it.
-              statusCheck ? undefined : (
+              statusCheck || !canManageDocuments ? undefined : (
                 <Link href={`/projects/${project.id}/proposals/new`} className={buttonVariants()}>
                   Build proposal draft
                 </Link>
@@ -331,7 +383,10 @@ export async function ProjectWorkspace({
             }
             items={proposals.map((proposal) => ({
               id: proposal.id,
-              title: proposal.estimateId ? "Estimate-backed proposal" : "Project draft proposal",
+              title: (() => {
+                const linked = proposal.estimateId ? estimates.find((estimate) => estimate.id === proposal.estimateId) : undefined;
+                return linked ? `Proposal — ESTIMATE #${linked.version}` : "Proposal draft";
+              })(),
               subtitle: `${formatCurrency(proposal.finalPrice ?? proposal.priceHigh ?? proposal.priceLow)} • ${formatDateTime(proposal.createdAt)}`,
               // DES-10 status check: opening the confirmed matching draft
               // retires the resolved attempt — the link carries the
@@ -349,24 +404,28 @@ export async function ProjectWorkspace({
           {statusCheck && !match && (
             <ProposalStatusCheckReturnForm projectId={project.id} estimateId={attemptEstimateId} />
           )}
+          <ListSection
+            title="Contracts"
+            description="Signed and pending project agreements."
+            empty="No contracts yet. Create one from an accepted proposal to move the job into execution."
+            action={
+              statusCheck || !canManageDocuments ? undefined : (
+                <Link href={`/projects/${project.id}/proposals/new`} className={buttonVariants({ variant: "outline" })}>
+                  Build proposal draft
+                </Link>
+              )
+            }
+            items={contracts.map((contract) => ({
+              id: contract.id,
+              title: "Project contract",
+              subtitle: contract.signedAt ? `Signed ${formatDateTime(contract.signedAt)}` : `Created ${formatDateTime(contract.createdAt)}`,
+              href: `/projects/${project.id}/contracts/${contract.id}`,
+              badge: contract.status,
+            }))}
+          />
         </div>
       );
     }
-    case "contracts":
-      return (
-        <ListSection
-          title="Contracts"
-          description="Signed and pending project agreements."
-          empty="No contracts yet. Create one from an accepted proposal to move the job into execution."
-          items={contracts.map((contract) => ({
-            id: contract.id,
-            title: "Project contract",
-            subtitle: contract.signedAt ? `Signed ${formatDateTime(contract.signedAt)}` : `Created ${formatDateTime(contract.createdAt)}`,
-            href: `/projects/${project.id}/contracts/${contract.id}`,
-            badge: contract.status,
-          }))}
-        />
-      );
     case "invoices":
       return (
         <ListSection
@@ -374,9 +433,11 @@ export async function ProjectWorkspace({
           description="Billing history and outstanding balances."
           empty="No invoices yet. Create one after the contract or approved work scope is ready to bill."
           action={
-            <Link href={`/projects/${project.id}/invoices/new`} className={buttonVariants()}>
-              New invoice
-            </Link>
+            canBillingWrite ? (
+              <Link href={`/projects/${project.id}/invoices/new`} className={buttonVariants()}>
+                New invoice
+              </Link>
+            ) : undefined
           }
           items={invoices.map((invoice) => ({
             id: invoice.id,
@@ -390,18 +451,38 @@ export async function ProjectWorkspace({
     case "expenses":
       return (
         <div className="grid gap-6">
-          <div>
-            <h2 className="font-heading text-xl font-medium">Expenses</h2>
-            <p className="mt-1 text-sm text-muted-foreground">
-              Actual job costs for this project — the same expenses and totals as the Field page, without leaving the project.
-            </p>
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div>
+              <h2 className="font-heading text-xl font-medium">Expenses</h2>
+              <p className="mt-1 text-sm text-muted-foreground">
+                Actual job costs for this project — the same expenses and totals as the Field page, without leaving the project.
+              </p>
+              {jobs.length > 0 ? (
+                <p className="mt-2 text-sm text-muted-foreground">
+                  {(() => {
+                    const summaries = jobs.map((job) => jobExpensesData?.find((entry) => entry.jobId === job.id)?.summary ?? null);
+                    const loaded = summaries.filter((summary): summary is NonNullable<typeof summary> => summary !== null);
+                    if (loaded.length === 0) return "Project total unavailable — job costs could not be loaded.";
+                    const total = loaded.reduce((sum, summary) => sum + summary.actualCents, 0) / 100;
+                    return loaded.length < jobs.length
+                      ? `Project total so far: ${formatCurrency(total)} across ${loaded.length} of ${jobs.length} jobs (the rest could not be loaded).`
+                      : `Project total: ${formatCurrency(total)} across ${jobs.length} ${jobs.length === 1 ? "job" : "jobs"}.`;
+                  })()}
+                </p>
+              ) : null}
+            </div>
+            {jobs.length > 0 && isManager ? (
+              <Link href={`/projects/${project.id}/jobs/new`} className={buttonVariants({ variant: "outline" })}>
+                Create job
+              </Link>
+            ) : null}
           </div>
           {jobs.length === 0 ? (
             <EmptyState
               title="No job yet"
               description="Expenses are recorded against a job. Create a job for this project, then record materials, labor, and other actual costs here."
               action={
-                ["owner", "admin", "dispatcher"].includes(currentRole) ? (
+                isManager ? (
                   <Link href={`/projects/${project.id}/jobs/new`} className={buttonVariants()}>
                     Create job
                   </Link>
@@ -434,136 +515,39 @@ export async function ProjectWorkspace({
           )}
         </div>
       );
-    case "photos":
-      return (
-        <ProjectPhotoPanel
-          projectFiles={projectFiles}
-          projectId={project.id}
-          editable
-          title="Field photos"
-          emptyMessage="No project photos saved yet. Use the intake flow or field dashboard to add proof from the jobsite."
-        />
-      );
-    case "documents":
+    case "photos-documents":
       return (
         <div className="grid gap-6">
-          <ProjectDocumentUpload projectId={project.id} />
-          <div className="grid gap-6 xl:grid-cols-2">
-            <DocumentBucket
-              title="Uploaded documents"
-              items={nonPhotoFiles.map((file) => ({
-                id: file.id,
-                title: file.fileName,
-                subtitle: `${file.fileType} • ${formatDateTime(file.createdAt)}`,
-                href: buildProjectFileAccessUrl(project.id, file),
-                // Same crm.write gate the backend enforces on the metadata
-                // delete; read-only roles keep the download-only list.
-                action: hasPermission(currentRole, "crm.write") ? (
-                  <ProjectDocumentDelete projectId={project.id} fileId={file.id} fileName={file.fileName} />
-                ) : undefined,
-              }))}
-              empty="No uploaded documents yet."
-            />
-            <DocumentBucket
-              title="Generated lifecycle documents"
-              items={[
-                ...proposals.map((proposal) => ({
-                  id: proposal.id,
-                  title: "Proposal package",
-                  subtitle: getProposalDisplayStatus(proposal),
-                  href: `/projects/${project.id}/proposals/${proposal.id}`,
-                })),
-                ...contracts.map((contract) => ({
-                  id: contract.id,
-                  title: "Contract package",
-                  subtitle: contract.status,
-                  href: `/projects/${project.id}/contracts/${contract.id}`,
-                })),
-                ...invoices.map((invoice) => ({
-                  id: invoice.id,
-                  title: `Invoice #${invoice.invoiceNumber}`,
-                  subtitle: getInvoiceDisplayStatus(invoice),
-                  href: `/projects/${project.id}/invoices/${invoice.id}`,
-                })),
-              ]}
-              empty="No generated project documents yet."
-            />
-          </div>
-        </div>
-      );
-    case "site-visits":
-      return (
-        <div className="grid gap-6">
-          <Card className="border-border/70">
-            <CardHeader>
-              <CardTitle>Site visit module</CardTitle>
-            </CardHeader>
-            <CardContent className="flex flex-wrap items-center justify-between gap-4">
-              <div className="text-sm text-muted-foreground">Schedule the visit, reschedule it if plans change, then capture arrival, departure, measurements, customer notes, punch items, and photos from the field.</div>
-              <Link href={`/projects/${project.id}/intake`} className={buttonVariants()}>
-                Open intake workspace
-              </Link>
-            </CardContent>
-          </Card>
-          {hasPermission(currentRole, "crm.write") && !scheduledVisit ? (
-            <ScheduleSiteVisitCard projectId={project.id} timeZone={timeZone} />
-          ) : null}
-          {siteVisits.length === 0 ? (
-            <EmptyState
-              title="No site visits saved yet"
-              description="Schedule the first visit, then capture intake so measurements, photos, and field notes are available before the estimate is finalized."
-              action={
-                <Link href={`/projects/${project.id}/intake`} className={buttonVariants()}>
-                  Open intake workspace
-                </Link>
-              }
-            />
+          <ProjectPhotoPanel
+            projectFiles={projectFiles}
+            projectId={project.id}
+            editable={hasPermission(currentRole, "crm.write")}
+            title="Field photos"
+            emptyMessage="No project photos saved yet. Use the intake flow or field dashboard to add proof from the jobsite."
+          />
+          {hasPermission(currentRole, "crm.write") ? (
+            <ProjectDocumentUpload projectId={project.id} />
           ) : (
-            siteVisits.map((visit) => {
-              const linkedJob = visit.jobId ? jobs.find((job) => job.id === visit.jobId) ?? null : null;
-              return (
-                <Card key={visit.id} className="border-border/70">
-                  <CardHeader>
-                    <CardTitle className="flex flex-wrap items-center justify-between gap-3">
-                      <span>{visit.scheduledAt && !isCapturedSiteVisit(visit) ? `Visit scheduled ${formatScheduleInZone(visit.scheduledAt, timeZone)}` : `Visit recorded ${formatDateTime(visit.createdAt)}`}</span>
-                      <StatusBadge status={project.status} />
-                    </CardTitle>
-                  </CardHeader>
-                  <CardContent className="grid gap-4">
-                    {visit.scheduledAt && !isCapturedSiteVisit(visit) && hasPermission(currentRole, "crm.write") ? (
-                      <RescheduleSiteVisitForm projectId={project.id} visit={visit} timeZone={timeZone} />
-                    ) : null}
-                    <div className="grid gap-4 lg:grid-cols-2">
-                    <InfoPairs
-                      pairs={[
-                        {
-                          label: "Linked Job",
-                          value: linkedJob
-                            ? `${linkedJob.title} #${linkedJob.jobNumber}`
-                            : visit.jobId
-                              ? "Linked Job unavailable"
-                              : "Project-only visit",
-                        },
-                        { label: "Scheduled", value: visit.scheduledAt ? `${formatScheduleInZone(visit.scheduledAt, timeZone)} (${timeZone})` : "Not scheduled" },
-                        { label: "Arrival", value: formatDateTime(visit.detailsJson?.arrivalAt ?? null) },
-                        { label: "Departure", value: formatDateTime(visit.detailsJson?.departureAt ?? null) },
-                        { label: "Confidence", value: visit.confidenceScore != null ? `${visit.confidenceScore}%` : "Not scored" },
-                      ]}
-                    />
-                    <InfoPairs
-                      pairs={[
-                        { label: "Customer notes", value: visit.detailsJson?.customerNotes ?? "No customer notes" },
-                        { label: "Materials needed", value: joinList(visit.detailsJson?.materialsNeeded) },
-                        { label: "Safety notes", value: joinList(visit.detailsJson?.safetyNotes) },
-                        { label: "Punch list", value: joinList(visit.detailsJson?.punchList) },
-                      ]}
-                    />
-                    </div>
-                  </CardContent>
-                </Card>
-              );
-            })
+            <p className="text-sm text-muted-foreground">Your role can view photos and documents but cannot upload or delete them.</p>
           )}
+          {/* Uploaded files only. Proposals/contracts/invoices already live
+              in their own tabs; re-listing them here as "generated
+              documents" was a third copy of the same records. */}
+          <DocumentBucket
+            title="Uploaded documents"
+            items={nonPhotoFiles.map((file) => ({
+              id: file.id,
+              title: file.fileName,
+              subtitle: `${file.fileType} • ${formatDateTime(file.createdAt)}`,
+              href: buildProjectFileAccessUrl(project.id, file),
+              // Same crm.write gate the backend enforces on the metadata
+              // delete; read-only roles keep the download-only list.
+              action: hasPermission(currentRole, "crm.write") ? (
+                <ProjectDocumentDelete projectId={project.id} fileId={file.id} fileName={file.fileName} />
+              ) : undefined,
+            }))}
+            empty="No uploaded documents yet."
+          />
         </div>
       );
     case "tasks":
@@ -577,7 +561,14 @@ export async function ProjectWorkspace({
                 description="Add the first field or office task so the team knows what must happen next on this job."
               />
             ) : (
-              tasks.map((task) => (
+              [...tasks]
+                .sort((a, b) => {
+                  const aDone = a.status === "completed" ? 1 : 0;
+                  const bDone = b.status === "completed" ? 1 : 0;
+                  if (aDone !== bDone) return aDone - bDone;
+                  return (a.dueDate ?? "9999").localeCompare(b.dueDate ?? "9999");
+                })
+                .map((task) => (
                 <Card key={task.id} className="border-border/70">
                   <CardContent className="flex flex-col gap-4 pt-6">
                     <div className="flex flex-wrap items-start justify-between gap-4">
@@ -588,33 +579,40 @@ export async function ProjectWorkspace({
                           <StatusBadge status={task.priority} />
                         </div>
                         <div className="text-sm text-muted-foreground">
-                          Assigned to {task.assignedTo ?? "unassigned"} • due {formatDate(task.dueDate)} • created {formatDate(task.createdAt)}
+                          Assigned to {assigneeName(task.assignedUserId, task.assignedTo) ?? "unassigned"} • due {formatDate(task.dueDate)} • created {formatDate(task.createdAt)}
                         </div>
                         {task.notes && <p className="text-sm text-muted-foreground">{task.notes}</p>}
                       </div>
                       {hasPermission(currentRole, "crm.write") ? <div className="flex flex-wrap gap-2">
-                        <form action={updateProjectTaskStatusAction}>
-                          <input type="hidden" name="projectId" value={project.id} />
-                          <input type="hidden" name="taskId" value={task.id} />
-                          <input type="hidden" name="status" value="in_progress" />
-                          <button type="submit" className={buttonVariants({ variant: "outline" })}>
-                            Start
-                          </button>
-                        </form>
-                        <form action={updateProjectTaskStatusAction}>
-                          <input type="hidden" name="projectId" value={project.id} />
-                          <input type="hidden" name="taskId" value={task.id} />
-                          <input type="hidden" name="status" value="completed" />
-                          <button type="submit" className={buttonVariants({ variant: "outline" })}>
-                            Complete
-                          </button>
-                        </form>
+                        {task.status !== "in_progress" && task.status !== "completed" ? (
+                          <form action={updateProjectTaskStatusAction}>
+                            <input type="hidden" name="projectId" value={project.id} />
+                            <input type="hidden" name="taskId" value={task.id} />
+                            <input type="hidden" name="status" value="in_progress" />
+                            <button type="submit" className={buttonVariants({ variant: "outline" })}>
+                              Start
+                            </button>
+                          </form>
+                        ) : null}
+                        {task.status !== "completed" ? (
+                          <form action={updateProjectTaskStatusAction}>
+                            <input type="hidden" name="projectId" value={project.id} />
+                            <input type="hidden" name="taskId" value={task.id} />
+                            <input type="hidden" name="status" value="completed" />
+                            <button type="submit" className={buttonVariants({ variant: "outline" })}>
+                              Complete
+                            </button>
+                          </form>
+                        ) : null}
                         <form action={deleteProjectTaskAction}>
                           <input type="hidden" name="projectId" value={project.id} />
                           <input type="hidden" name="taskId" value={task.id} />
-                          <button type="submit" className={buttonVariants({ variant: "ghost" })}>
+                          <ConfirmSubmitButton
+                            confirmMessage={`Remove task "${task.title}"? This permanently deletes the task and cannot be undone.`}
+                            className={buttonVariants({ variant: "ghost" })}
+                          >
                             Remove
-                          </button>
+                          </ConfirmSubmitButton>
                         </form>
                       </div> : null}
                     </div>
@@ -629,10 +627,14 @@ export async function ProjectWorkspace({
     case "change-orders":
       return (
         <div className="grid gap-6">
+          {hasPermission(currentRole, "billing.write") ? (
           <ChangeOrderCreateForm
             projectId={project.id}
             estimateOptions={estimates.map((estimate) => ({ id: estimate.id, label: `ESTIMATE #${estimate.version} • ${formatCurrency(estimate.totalPrice)}` }))}
           />
+          ) : (
+            <p className="text-sm text-muted-foreground">Your role can view change orders but cannot create, edit, approve, or reject them.</p>
+          )}
           {changeOrders.length === 0 ? (
             <EmptyState
               title="No change orders yet"
@@ -681,9 +683,9 @@ export async function ProjectWorkspace({
                         ))
                       )}
                     </div>
-                    {changeOrder.status === "draft" && <ChangeOrderLineItemForm projectId={project.id} changeOrderId={changeOrder.id} />}
+                    {changeOrder.status === "draft" && hasPermission(currentRole, "billing.write") && <ChangeOrderLineItemForm projectId={project.id} changeOrderId={changeOrder.id} />}
                     <div className="flex flex-wrap gap-2">
-                      {changeOrder.status === "draft" && (
+                      {changeOrder.status === "draft" && hasPermission(currentRole, "billing.write") && (
                         <>
                           <form action={approveChangeOrderAction}>
                             <input type="hidden" name="projectId" value={project.id} />
@@ -716,81 +718,13 @@ export async function ProjectWorkspace({
           jobs={jobs}
           contracts={contracts}
           invoices={invoices}
+          projectFiles={projectFiles}
           taskMembers={taskMembers}
           closeoutData={closeoutData}
+          canWrite={canCrmWrite}
+          canManage={isManager}
+          assigneeName={assigneeName}
         />
-      );
-    case "timeline":
-      return <ActivityTimeline title="Project timeline" items={activity} />;
-    case "warranty":
-      return (
-        <div className="grid gap-6 md:grid-cols-2">
-          <Card className="border-border/70">
-            <CardHeader>
-              <CardTitle>Closeout and warranty</CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-3 text-sm text-muted-foreground">
-              <p>Use this tab to prepare the job for closeout, store handoff documents, and keep warranty-supporting records together for the customer file.</p>
-              <p>It is the final checkpoint before archiving the project: confirm closeout status, signed paperwork, and final billing readiness in one place.</p>
-              <div className="rounded-xl border border-border/60 bg-muted/20 p-4">
-                <div className="font-medium text-foreground">Current closeout snapshot</div>
-                <div className="mt-1">Project status: {project.status.replaceAll("_", " ")}</div>
-                <div>Contracts signed: {contracts.filter((contract) => contract.status === "signed").length}</div>
-                <div>Final invoices paid: {invoices.filter((invoice) => getInvoiceDisplayStatus(invoice) === "paid").length}</div>
-              </div>
-            </CardContent>
-          </Card>
-          <DocumentBucket
-            title="Warranty-related files"
-            items={nonPhotoFiles
-              .filter((file) => ["contracts", "specifications", "permits", "document"].includes(file.fileType))
-              .map((file) => ({
-                id: file.id,
-                title: file.fileName,
-                subtitle: file.fileType,
-                href: buildProjectFileAccessUrl(project.id, file),
-              }))}
-            empty="No warranty-supporting documents uploaded yet."
-          />
-        </div>
-      );
-    case "notes":
-      return (
-        <div className="grid gap-6 md:grid-cols-2">
-          <Card className="border-border/70">
-            <CardHeader>
-              <CardTitle>Project notes</CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-3">
-              <div>
-                <div className="text-xs uppercase tracking-[0.18em] text-muted-foreground">Simple scope</div>
-                <p className="mt-2 whitespace-pre-wrap text-sm text-muted-foreground">{project.simpleScope ?? "No simple scope yet."}</p>
-              </div>
-              <div>
-                <div className="text-xs uppercase tracking-[0.18em] text-muted-foreground">Latest field notes</div>
-                <p className="mt-2 whitespace-pre-wrap text-sm text-muted-foreground">{latestVisit?.notes ?? "No site visit notes yet."}</p>
-              </div>
-            </CardContent>
-          </Card>
-          <Card className="border-border/70">
-            <CardHeader>
-              <CardTitle>Customer notes</CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-3 text-sm text-muted-foreground">
-              <p>{latestVisit?.detailsJson?.customerNotes ?? customer?.notes ?? "No customer notes saved yet."}</p>
-              <Link href={`/projects/${project.id}/intake`} className={buttonVariants({ variant: "outline" })}>
-                Update through site visit
-              </Link>
-            </CardContent>
-          </Card>
-        </div>
-      );
-    case "activity":
-      return (
-        <div className="grid gap-6">
-          <NotificationCenter title="Operational activity" items={notifications} />
-          <ActivityTimeline title="Recent activity" items={activity.slice(0, 10)} />
-        </div>
       );
     default:
       return null;
@@ -798,20 +732,198 @@ export async function ProjectWorkspace({
 }
 
 
+function SiteVisitsSection({
+  project,
+  siteVisits,
+  jobs,
+  currentRole,
+  timeZone,
+  scheduledVisit,
+}: {
+  project: Project;
+  siteVisits: SiteVisit[];
+  jobs: JobSummary[];
+  currentRole: string;
+  timeZone: string;
+  scheduledVisit: SiteVisit | null;
+}) {
+  return (
+    <section className="grid gap-6" id="project-site-visits" aria-label="Site visits">
+      <h2 className="font-heading text-xl font-medium">Site visits</h2>
+      <div className="grid gap-6">
+        <Card className="border-border/70">
+          <CardHeader>
+            <CardTitle>Site visit module</CardTitle>
+          </CardHeader>
+          <CardContent className="flex flex-wrap items-center justify-between gap-4">
+            <div className="text-sm text-muted-foreground">Schedule the visit, reschedule it if plans change, then capture arrival, departure, measurements, customer notes, punch items, and photos from the field.</div>
+            <Link href={`/projects/${project.id}/intake`} className={buttonVariants()}>
+              Open intake workspace
+            </Link>
+          </CardContent>
+        </Card>
+        {hasPermission(currentRole, "crm.write") && !scheduledVisit ? (
+          <ScheduleSiteVisitCard projectId={project.id} timeZone={timeZone} />
+        ) : null}
+        {siteVisits.length === 0 ? (
+          <EmptyState
+            title="No site visits saved yet"
+            description="Schedule the first visit, then capture intake so measurements, photos, and field notes are available before the estimate is finalized."
+            action={
+              <Link href={`/projects/${project.id}/intake`} className={buttonVariants()}>
+                Open intake workspace
+              </Link>
+            }
+          />
+        ) : (
+          siteVisits.map((visit) => {
+            const linkedJob = visit.jobId ? jobs.find((job) => job.id === visit.jobId) ?? null : null;
+            return (
+              <Card key={visit.id} className="border-border/70">
+                <CardHeader>
+                  <CardTitle className="flex flex-wrap items-center justify-between gap-3">
+                    <span>{visit.scheduledAt && !isCapturedSiteVisit(visit) ? `Visit scheduled ${formatScheduleInZone(visit.scheduledAt, timeZone)}` : `Visit recorded ${formatDateTime(visit.createdAt)}`}</span>
+                    <StatusBadge status={project.status} />
+                  </CardTitle>
+                </CardHeader>
+                <CardContent className="grid gap-4">
+                  {visit.scheduledAt && !isCapturedSiteVisit(visit) && hasPermission(currentRole, "crm.write") ? (
+                    <RescheduleSiteVisitForm projectId={project.id} visit={visit} timeZone={timeZone} />
+                  ) : null}
+                  <div className="grid gap-4 lg:grid-cols-2">
+                  <InfoPairs
+                    pairs={[
+                      {
+                        label: "Linked Job",
+                        value: linkedJob
+                          ? `${linkedJob.title} #${linkedJob.jobNumber}`
+                          : visit.jobId
+                            ? "Linked Job unavailable"
+                            : "Project-only visit",
+                      },
+                      { label: "Scheduled", value: visit.scheduledAt ? `${formatScheduleInZone(visit.scheduledAt, timeZone)} (${timeZone})` : "Not scheduled" },
+                      { label: "Arrival", value: formatDateTime(visit.detailsJson?.arrivalAt ?? null) },
+                      { label: "Departure", value: formatDateTime(visit.detailsJson?.departureAt ?? null) },
+                      { label: "Confidence", value: visit.confidenceScore != null ? `${visit.confidenceScore}%` : "Not scored" },
+                    ]}
+                  />
+                  <InfoPairs
+                    pairs={[
+                      { label: "Customer notes", value: visit.detailsJson?.customerNotes ?? "No customer notes" },
+                      { label: "Materials needed", value: joinList(visit.detailsJson?.materialsNeeded) },
+                      { label: "Safety notes", value: joinList(visit.detailsJson?.safetyNotes) },
+                      { label: "Punch list", value: joinList(visit.detailsJson?.punchList) },
+                    ]}
+                  />
+                  </div>
+                </CardContent>
+              </Card>
+            );
+          })
+        )}
+      </div>
+    </section>
+  );
+}
+
+function ProjectNotesSection({
+  project,
+  customer,
+  latestVisit,
+  canWrite,
+}: {
+  project: Project;
+  customer: Customer | null;
+  latestVisit: SiteVisit | null;
+  canWrite: boolean;
+}) {
+  return (
+    <section className="grid gap-6 md:grid-cols-2" id="project-notes" aria-label="Project notes">
+      <Card className="border-border/70">
+        <CardHeader>
+          <CardTitle>Project notes</CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          {canWrite ? (
+            <form action={updateProjectNotesAction} className="grid gap-3">
+              <input type="hidden" name="projectId" value={project.id} />
+              <label className="grid gap-2 text-sm font-medium text-foreground">
+                Scope / notes
+                <textarea
+                  name="simpleScope"
+                  defaultValue={project.simpleScope ?? ""}
+                  rows={5}
+                  className="rounded-md border border-input bg-background px-3 py-2 text-sm font-normal shadow-xs outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
+                  placeholder="Job summary, scope notes, and anything the crew should know."
+                />
+              </label>
+              <div>
+                <button type="submit" className={buttonVariants({ variant: "outline" })}>
+                  Save notes
+                </button>
+              </div>
+            </form>
+          ) : (
+            <p className="whitespace-pre-wrap text-sm text-muted-foreground">{project.simpleScope ?? "No project notes yet."}</p>
+          )}
+          <div>
+            <div className="text-xs uppercase tracking-[0.18em] text-muted-foreground">Latest field notes</div>
+            <p className="mt-2 whitespace-pre-wrap text-sm text-muted-foreground">{latestVisit?.notes ?? "No site visit notes yet."}</p>
+          </div>
+        </CardContent>
+      </Card>
+      <Card className="border-border/70">
+        <CardHeader>
+          <CardTitle>Customer notes</CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-3 text-sm text-muted-foreground">
+          {latestVisit?.detailsJson?.customerNotes ? (
+            <div>
+              <div className="text-xs uppercase tracking-[0.18em]">From latest site visit</div>
+              <p className="mt-1 whitespace-pre-wrap">{latestVisit.detailsJson.customerNotes}</p>
+            </div>
+          ) : null}
+          {customer?.notes && customer.notes !== latestVisit?.detailsJson?.customerNotes ? (
+            <div>
+              <div className="text-xs uppercase tracking-[0.18em]">On the customer record</div>
+              <p className="mt-1 whitespace-pre-wrap">{customer.notes}</p>
+            </div>
+          ) : null}
+          {!latestVisit?.detailsJson?.customerNotes && !customer?.notes ? <p>No customer notes saved yet.</p> : null}
+          <Link href={`/projects/${project.id}/intake`} className={buttonVariants({ variant: "outline" })}>
+            Update through site visit
+          </Link>
+        </CardContent>
+      </Card>
+    </section>
+  );
+}
+
 function CloseoutTab({
   project,
   jobs,
   contracts,
   invoices,
+  projectFiles,
   taskMembers,
   closeoutData,
+  canWrite,
+  canManage,
+  assigneeName,
 }: {
   project: Project;
   jobs: JobSummary[];
   contracts: ProjectDetailContract[];
   invoices: Invoice[];
+  projectFiles: ProjectFile[];
   taskMembers: Array<{ userId: string; fullName: string | null; email: string; status: string }>;
   closeoutData: ProjectCloseoutData | null;
+  // Backend gates mirrored so no form renders that would 403 on submit:
+  // crm.write for closeout/punch/warranty writes, manager roles
+  // (owner/admin/dispatcher) additionally for ready/handoff.
+  canWrite: boolean;
+  canManage: boolean;
+  assigneeName: (assignedUserId: string | null | undefined, assignedTo: string | null | undefined) => string | null;
 }) {
   if (!closeoutData) {
     return (
@@ -844,6 +956,9 @@ function CloseoutTab({
   return (
     <div className="grid gap-6">
       <h2 className="font-heading text-lg font-semibold text-foreground">Closeout and warranty</h2>
+      {!canWrite ? (
+        <p className="text-sm text-muted-foreground">Your role can view closeout, punch items, and warranties but cannot change them.</p>
+      ) : null}
       {closeout ? (
         checklist ? (
         <Card className="border-border/70">
@@ -898,12 +1013,14 @@ function CloseoutTab({
                     </ul>
                   </div>
                 ) : null}
-                <div>
-                  <MarkCloseoutReadyForm projectId={project.id} disabled={!checklist.ready} unpaidBalance={checklist.finalInvoice.unpaidBalance ?? 0} />
-                </div>
+                {canManage ? (
+                  <div>
+                    <MarkCloseoutReadyForm projectId={project.id} disabled={!checklist.ready} unpaidBalance={checklist.finalInvoice.unpaidBalance ?? 0} />
+                  </div>
+                ) : null}
               </div>
             ) : null}
-            {closeout.status === "ready" ? (
+            {closeout.status === "ready" && canManage ? (
               <RecordCloseoutHandoffForm projectId={project.id} unpaidBalance={checklist.finalInvoice.unpaidBalance ?? 0} />
             ) : null}
             <div>
@@ -919,9 +1036,9 @@ function CloseoutTab({
             description="The closeout record exists, but its readiness checklist did not load. Refresh the page to try again."
           />
         )
-      ) : (
+      ) : canWrite ? (
         <CloseoutStartForm projectId={project.id} hasCompletedJob={hasCompletedJob} />
-      )}
+      ) : null}
 
       <Card className="border-border/70">
         <CardHeader>
@@ -931,17 +1048,19 @@ function CloseoutTab({
           </p>
         </CardHeader>
         <CardContent className="grid gap-4">
+          {canWrite ? (
           <PunchItemCreateForm
             projectId={project.id}
             jobOptions={jobs.map((job) => ({ id: job.id, label: `${job.title} #${job.jobNumber}` }))}
             memberOptions={taskMembers.map((member) => ({ userId: member.userId, label: member.fullName ?? member.email }))}
           />
+          ) : null}
           {closeoutData.punchItemsUnavailable ? (
             <p className="text-sm text-muted-foreground">Punch items could not be loaded right now — refresh the page to try again.</p>
           ) : punchItems.length === 0 ? (
             <p className="text-sm text-muted-foreground">No punch items yet.</p>
           ) : (
-            punchItems.map((item) => <PunchItemRow key={item.id} projectId={project.id} item={item} jobs={jobs} />)
+            punchItems.map((item) => <PunchItemRow key={item.id} projectId={project.id} item={item} jobs={jobs} canWrite={canWrite} assigneeName={assigneeName} />)
           )}
         </CardContent>
       </Card>
@@ -952,6 +1071,7 @@ function CloseoutTab({
           <p className="mt-1 text-sm text-muted-foreground">Only warranties the contractor actually gave are recorded here.</p>
         </CardHeader>
         <CardContent className="grid gap-4">
+          {canWrite ? (
           <WarrantyCreateForm
             projectId={project.id}
             sourceOptions={[
@@ -967,20 +1087,34 @@ function CloseoutTab({
               })),
             ]}
           />
+          ) : null}
           {closeoutData.warrantiesUnavailable ? (
             <p className="text-sm text-muted-foreground">Warranties could not be loaded right now — refresh the page to try again.</p>
           ) : warranties.length === 0 ? (
             <p className="text-sm text-muted-foreground">No warranty recorded for this project</p>
           ) : (
-            warranties.map((warranty) => <WarrantyRow key={warranty.id} projectId={project.id} warranty={warranty} />)
+            warranties.map((warranty) => <WarrantyRow key={warranty.id} projectId={project.id} warranty={warranty} canWrite={canWrite} />)
           )}
         </CardContent>
       </Card>
+
+      <DocumentBucket
+        title="Warranty-related files"
+        items={projectFiles
+          .filter((file) => ["contracts", "specifications", "permits", "document"].includes(file.fileType))
+          .map((file) => ({
+            id: file.id,
+            title: file.fileName,
+            subtitle: file.fileType,
+            href: buildProjectFileAccessUrl(project.id, file),
+          }))}
+        empty="No warranty-supporting documents uploaded yet."
+      />
     </div>
   );
 }
 
-function PunchItemRow({ projectId, item, jobs }: { projectId: string; item: PunchItem; jobs: JobSummary[] }) {
+function PunchItemRow({ projectId, item, jobs, canWrite, assigneeName }: { projectId: string; item: PunchItem; jobs: JobSummary[]; canWrite: boolean; assigneeName: (assignedUserId: string | null | undefined, assignedTo: string | null | undefined) => string | null }) {
   const linkedJob = item.jobId ? jobs.find((job) => job.id === item.jobId) ?? null : null;
   return (
     <div className="rounded-xl border border-border/60 bg-muted/20 p-4">
@@ -994,12 +1128,12 @@ function PunchItemRow({ projectId, item, jobs }: { projectId: string; item: Punc
           <div className="mt-1 text-sm text-muted-foreground">
             {item.description ?? "No description recorded"}
             {linkedJob ? ` • ${linkedJob.title} #${linkedJob.jobNumber}` : ""}
-            {item.assignedTo ? ` • Assigned to ${item.assignedTo}` : " • Unassigned"}
+            {assigneeName(item.assignedUserId, item.assignedTo) ? ` • Assigned to ${assigneeName(item.assignedUserId, item.assignedTo)}` : " • Unassigned"}
             {item.dueDate ? ` • Due ${formatDate(item.dueDate)}` : ""}
             {item.resolvedAt ? ` • Resolved ${formatDateTime(item.resolvedAt)}` : ""}
           </div>
         </div>
-        <div className="flex flex-wrap gap-2">
+        {canWrite ? (<div className="flex flex-wrap gap-2">
           {(item.status === "open" || item.status === "in_progress") && (
             <PunchItemTransitionForm projectId={projectId} punchItemId={item.id} transition="resolve" />
           )}
@@ -1012,13 +1146,13 @@ function PunchItemRow({ projectId, item, jobs }: { projectId: string; item: Punc
           {item.status === "verified" && (
             <PunchItemTransitionForm projectId={projectId} punchItemId={item.id} transition="reopen" />
           )}
-        </div>
+        </div>) : null}
       </div>
     </div>
   );
 }
 
-function WarrantyRow({ projectId, warranty }: { projectId: string; warranty: WarrantyRecord }) {
+function WarrantyRow({ projectId, warranty, canWrite }: { projectId: string; warranty: WarrantyRecord; canWrite: boolean }) {
   return (
     <div className="rounded-xl border border-border/60 bg-muted/20 p-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -1034,7 +1168,7 @@ function WarrantyRow({ projectId, warranty }: { projectId: string; warranty: War
             Ends {warranty.endsAt ? formatDate(warranty.endsAt) : "No end date recorded"}
           </div>
         </div>
-        <DeleteWarrantyForm projectId={projectId} warrantyId={warranty.id} />
+        {canWrite ? <DeleteWarrantyForm projectId={projectId} warrantyId={warranty.id} warrantyTitle={warranty.title} /> : null}
       </div>
     </div>
   );
@@ -1042,13 +1176,11 @@ function WarrantyRow({ projectId, warranty }: { projectId: string; warranty: War
 
 function FieldDashboard({ projectId }: { projectId: string }) {
   const actions = [
-    { label: "Take photo", href: `/projects/${projectId}/intake` },
-    { label: "Add note", href: `/projects/${projectId}?tab=notes` },
-    { label: "Start visit", href: `/projects/${projectId}/intake` },
-    { label: "End visit", href: `/projects/${projectId}/intake` },
-    { label: "Record change", href: `/projects/${projectId}?tab=change-orders` },
-    { label: "Generate change order", href: `/projects/${projectId}?tab=change-orders` },
-    { label: "View estimate", href: `/projects/${projectId}?tab=estimate-history` },
+    { label: "Open field intake", href: `/projects/${projectId}/intake` },
+    { label: "Project notes", href: `/projects/${projectId}?tab=overview#project-notes` },
+    { label: "Photos & documents", href: `/projects/${projectId}?tab=photos-documents` },
+    { label: "Change orders", href: `/projects/${projectId}?tab=change-orders` },
+    { label: "View estimate", href: `/projects/${projectId}?tab=estimate` },
   ];
 
   return (

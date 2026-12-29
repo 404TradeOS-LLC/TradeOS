@@ -97,3 +97,16 @@ export interface JobCostSummaryDTO {
   profitCents: null;
   profitStatus: "revenue_not_attributed_to_job";
 }
+
+/**
+ * One job's slice of the project Expenses-tab batch read
+ * (GET /api/v1/projects/:id/job-expenses): the same expense list and
+ * cost summary the per-job endpoints return, for every job on the
+ * project in a single response. Jobs with no expenses are present
+ * with an empty list and a zeroed summary.
+ */
+export interface ProjectJobExpensesDTO {
+  jobId: string;
+  expenses: JobExpenseDTO[];
+  summary: JobCostSummaryDTO;
+}
