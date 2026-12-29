@@ -3522,3 +3522,5 @@ Note (2026-12-28, Train C batch 4 integration): #1642 518 D1 near-match ordering
 | #1702 | feat(field): dark offline foundation — SW app-shell + dedupe scope hardening (stacked on #1661, held) |
 
 Note (2026-12-28, Train C-M2): migration batch #1638 + #1662 + #1661 + #1702 lands via integration (3 additive migrations, manifest 119→122 regenerated, never hand-unioned). S103 dispute surface dark/sandbox only, field offline dark, 518 freshness/snapshot surfacing only. Staging migration dispatch + proof after merge; production approval Billy's Review deployments click (not approved by lane). Flags OFF, nothing sent.
+
+Note (2026-12-28, Train C batch 5 docs/fixall start): docs group #1649 component states, #1651 PILOT.md, #1653 S048 reconciliation, #1658 demo export-then-delete approval record, #1663 s082 acceptance packet, #1655 sprint-state reconciliation, #1716 Render staging follow-up risks; fixall start #1671 project workspace 16→9 tabs, #1683 workspace tab-content traps, #1691 project job-expenses batch read. No migrations, flags unchanged, nothing sent; staging pixel-accept of simplified workspace still owed on Render.
