@@ -107,6 +107,7 @@ Current enforced transitions:
 
 - `draft -> ready` is enforced by `EstimateEngineService.finalize`
 - `draft -> ready` additionally requires the DES-10-F2 Review readiness checklist: both review attestations (`exclusions_reviewed_at`, `price_sources_reviewed_at`) set. There is no line-count gate — decision 22-B (Billy's word 2026-11-23) allows finalizing a $0 estimate. A duplicated draft starts with null attestations and must be re-reviewed.
+- Manual discount (Lane A, dark behind `ESTIMATE_MANUAL_DISCOUNT_ENABLED`): a draft estimate may carry a contractor-entered discount or stated pre-tax total (builder Price stage); `recalculate` applies it before tax, later line edits recompute with honest variance against the anchor, and an edit pushing the discount past the sell price is refused. Finalize/proposal/portal/PDF/invoice all carry the discounted total with a customer-facing "Discount" line. Athena stated-total estimates refuse manual discount; their variance gate is unchanged.
 - `draft -> ready` for a stated-total estimate (`pricingBasis: "stated-total"`) additionally requires the lines to sum to the stored stated total (variance $0, round2 cents). Creation already enforces this before any write; the finalize gate catches post-creation line drift. A refused finalization changes nothing.
 - draft-only mutations are blocked after an estimate leaves `draft`
 

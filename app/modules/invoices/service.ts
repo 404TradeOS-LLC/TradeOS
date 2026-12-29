@@ -1082,7 +1082,24 @@ export class InvoicesService {
     const taxPct = Number(estimate.taxPct ?? 0);
     const taxAmount = sourceTotal > 0 && sourceTaxAmount > 0 ? roundCurrency(sourceTaxAmount * (estimateTotal / sourceTotal) * scale) : 0;
     const subtotal = roundCurrency(amount - taxAmount);
-    const allocations = allocateInvoiceLineCosts(lines.map((line) => line.directCost), subtotalCost, subtotal);
+    // Manual discount (Lane A): allocate the GROSS pre-tax sell price
+    // across the scope lines, then carry the discount as its own
+    // customer-facing "Discount" line — the lines keep their stated
+    // amounts (27h × $30 = $810) and the invoice foots exactly
+    // ($810 − $10 = $800) instead of silently rescaling every line.
+    // Progress invoices scale the discount with the same percent;
+    // a proposal finalPrice that differs from the estimate total
+    // scales it proportionally, mirroring the tax scaling above.
+    const sourceDiscount = Number(estimate.discountAmount ?? 0);
+    const discountLineTotal =
+      sourceDiscount > 0 && Number.isFinite(sourceDiscount)
+        ? roundCurrency(sourceDiscount * (sourceTotal > 0 ? estimateTotal / sourceTotal : 1) * scale)
+        : 0;
+    const allocations = allocateInvoiceLineCosts(
+      lines.map((line) => line.directCost),
+      subtotalCost,
+      roundCurrency(subtotal + discountLineTotal)
+    );
 
     const estimateLines: InvoiceLineItemInput[] = lines.map((line, index) => ({
       description: line.description,
@@ -1092,6 +1109,15 @@ export class InvoicesService {
       unitPrice: line.quantity > 0 ? roundUnitCost(allocations[index] / line.quantity) : 0,
       lineTotal: allocations[index],
     }));
+    if (discountLineTotal > 0) {
+      estimateLines.push({
+        description: "Discount",
+        quantity: 1,
+        unitOfMeasure: "EA",
+        unitPrice: -discountLineTotal,
+        lineTotal: -discountLineTotal,
+      });
+    }
 
     // Beta fix-list item #2: an approved change order is billable scope the
     // estimate never contained, so an estimate-derived invoice that ignores

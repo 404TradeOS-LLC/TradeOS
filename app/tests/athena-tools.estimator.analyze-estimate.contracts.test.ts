@@ -53,6 +53,10 @@ function makeEstimate(overrides: Partial<EstimateDTO> = {}, lineItems: EstimateL
     appliedTargetMarginPct: null,
     appliedOverheadPct: null,
     appliedPricingPolicyAt: null,
+    discountAmount: 0,
+    manualStatedTotal: null,
+    manualStatedTotalVariance: null,
+    manualDiscountEnabled: false,
     lineItems,
     ...overrides,
   };

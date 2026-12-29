@@ -1235,6 +1235,16 @@ model Estimate {
   // (they sum to themselves), so it is stored, not derived.
   pricingBasis           String   @default("catalog") @map("pricing_basis")
   statedTotal            Decimal? @map("stated_total") @db.Decimal(14, 2)
+  // Manual contractor-entered discount / stated total (Lane A, Dec 26
+  // 2026): fixed dollars off the pre-tax sell price, customer-labelled
+  // "Discount"; manualStatedTotal is the contractor's desired pre-tax
+  // total anchor the discount was derived from (variance shown
+  // internally after later line edits). Distinct from the Athena
+  // stated-total path above — its variance!=0 refusal is untouched.
+  // Entry is dark behind ESTIMATE_MANUAL_DISCOUNT_ENABLED (default
+  // OFF); a stored discount always applies in recalculation.
+  discountAmount         Decimal  @default(0) @map("discount_amount") @db.Decimal(14, 2)
+  manualStatedTotal      Decimal? @map("manual_stated_total") @db.Decimal(14, 2)
   // S081 applied-policy snapshot: recorded only on explicit author apply
   // of the active org pricing policy to a draft; manual pricing leaves
   // these NULL. Values are copied so later policy changes never rewrite

@@ -111,7 +111,7 @@ Creating an invoice with `estimateId` transfers the persisted customer-facing
 `Estimate.totalPrice` into `Invoice.amount`; an accepted proposal tied to the
 estimate overrides that source with its non-null `finalPrice`. The service does
 not sum the estimate's raw direct `unitCost` values. The persisted pre-tax
-subtotal is allocated across the existing itemized invoice lines in proportion
+subtotal is allocated across the existing itemized invoice lines in proportion When the estimate carries a manual discount (Lane A), the gross pre-tax sell price is allocated across the scope lines and a customer-facing `Discount` line (−amount, progress-scaled) is appended, so stated line amounts are preserved and the invoice foots exactly to the discounted total.
 to each line's persisted `lineCost` share of `Estimate.subtotalCost`; each
 allocation is rounded to cents and any residual is assigned to the largest
 line. Progress invoices scale the sell total and tax composition by

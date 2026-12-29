@@ -112,6 +112,15 @@ A draft estimate built from a contractor-stated total instead of catalog prices 
 
 Regression coverage: `app/tests/athena-stated-total.test.ts` (pure builder, parser, claims, Truth Protocol gate), `app/tests/athena-tools.estimator.create-stated-total-estimate.contracts.test.ts`, service tests in `app/tests/estimate-engine.service.test.ts`, and eval fixtures ST-001–ST-008 (`npm run athena:eval`: estimate accuracy 1.0, 16/16).
 
+## Manual discount / stated total (Lane A, Dec 26, 2026 — dark)
+
+A distinct, contractor-entered path for Billy's pricing pattern (hours known, total stated, small round-down: 9 labor lines, 27h × $30 = $810, stated $800). In the builder Price stage the contractor enters either a **discount amount** or a **stated total (before tax)**; the discount is derived as gross pre-tax sell price − stated total. Lines and hours are preserved exactly; the customer-facing label is "Discount" (−$10.00); internal variance against the stated anchor is shown honestly after later line edits (re-entering the stated total re-derives the discount). This does **not** weaken the Athena stated-total path above: its variance≠0 refusal (§12) is untouched, and manual discount is refused on `pricingBasis: "stated-total"` estimates.
+
+- **Math:** fixed dollars off the pre-tax sell price (after overhead + markup/margin) in `recalculate()`; tax allocates on the discounted taxable share. `totalPrice` stays authoritative, so proposal `finalPrice`, portal (whole-dollar), PDF summary (SUBTOTAL − DISCOUNT + TAX = TOTAL), send-gate snapshot, and invoice lines (gross allocation + a `Discount` line) all foot to the discounted total.
+- **Guards:** over-discount (negative total), negative discount (surcharge — use markup), stated total above gross, NaN/Infinity, and values past the `Decimal(14,2)` bound are refused in controller and service (`app/modules/estimate-engine/manualDiscount.ts`); an edit that would push a stored discount past the new sell price is refused (409), never clamped. Discount = gross ($0 total) and zero/clear are allowed.
+- **Schema/flag:** `Estimate.discountAmount` (`Decimal(14,2)`, default 0) + `Estimate.manualStatedTotal` (nullable anchor), migration `20261226210000_add_estimate_manual_discount` (additive, CHECK ≥ 0, no RLS change). Entry is dark behind `ESTIMATE_MANUAL_DISCOUNT_ENABLED` (default OFF, exact `"true"`); a stored discount always applies in recalculation and clearing always works, so merging enables nothing in production.
+- **Coverage:** `app/tests/estimate-manual-discount.test.ts` (exact Crowell case + edges + PDF/send/invoice footing), controller boundary tests in `app/tests/estimate-engine.controller.test.ts`.
+
 ## Frontend surfaces
 
 ### Starter-component mapping keyboard contract

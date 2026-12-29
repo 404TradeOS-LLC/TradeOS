@@ -85,6 +85,9 @@ export interface SendEstimateInput {
   pricingBasis: string;
   statedTotal: number | null;
   totalPrice: number | null;
+  /** Manual discount (Lane A): fixed dollars off the pre-tax sell price. */
+  discountAmount?: number | null;
+  taxAmount?: number | null;
   exclusionsReviewedAt: Date | null;
   priceSourcesReviewedAt: Date | null;
   createdAt: Date;
@@ -188,6 +191,12 @@ export interface SendSnapshot {
   exclusions?: string | null;
   timeline?: string | null;
   termsAndConditions?: string | null;
+   * Manual discount frozen at send (Lane A): the "Discount" amount the
+   * customer saw, so portal/PDF/email foot after later estimate edits.
+   * Absent on legacy snapshots (no discount existed).
+   */
+  discountAmount?: number;
+  taxAmount?: number;
 }
 
 export interface SendGateBuild {
@@ -769,6 +778,17 @@ function finishBuild(
     rangeLabels.high = claim.state !== "verified" ? formatClaimTag(claim) : null;
     parts.draftLines.push(`Price high — ${money(proposalAmounts.priceHigh)}`);
   }
+  // Manual discount (Lane A): a contractor-entered amount like the
+  // range/allowance amounts — kind 3, labelled, review-gated. The
+  // claim carries the positive amount; every customer surface renders
+  // it as "Discount −$X". Without this claim the discounted total
+  // would assert a number no claim explains (lines sum higher).
+  const discountAmount = round2(input.estimate?.discountAmount ?? 0);
+  if (input.estimate != null && discountAmount > 0) {
+    const claim = contractorClaim("Discount", discountAmount, "discountAmount", `estimate:${input.estimate.id}:manual-discount`);
+    rangeClaims.push(claim);
+    parts.draftLines.push(`Discount — ${money(discountAmount)}`);
+  }
   for (const allowance of proposalAmounts.allowances) {
     const claim = contractorClaim(
       `Allowance: ${allowance.description}`,
@@ -845,6 +865,8 @@ function finishBuild(
           termsAndConditions: input.proposalText.termsAndConditions,
         }
       : {}),
+    discountAmount,
+    taxAmount: round2(input.estimate?.taxAmount ?? 0),
   };
 
   return {

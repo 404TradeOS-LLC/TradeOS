@@ -137,7 +137,7 @@ test("Athena workspace supports a sheet-pinned composer and the job placeholder"
   assert.match(workspace, /stickyComposer\?: boolean/);
   assert.match(workspace, /compact && stickyComposer && !pendingNote && "sticky bottom-0 backdrop-blur"/);
   assert.match(workspace, /composerPlaceholder\?: string/);
-  assert.match(workspace, /placeholder=\{composerPlaceholder \?\? \(selectedScope/);
+  assert.match(workspace, /placeholder=\{talkthroughMode \? "[^"]*" : composerPlaceholder \?\? \(selectedScope/);
   // The desktop composer is pinned above the dock at every width: the old
   // 2xl:bottom-0 parked it under the dock, which is fixed at every width.
   assert.match(workspace, /sticky bottom-\[var\(--control-dock-clearance\)\] backdrop-blur/);

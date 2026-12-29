@@ -60,6 +60,10 @@ function createFakeEstimateEngine(): EstimateStatedTotalToolDeps["estimateEngine
           appliedTargetMarginPct: null,
           appliedOverheadPct: null,
           appliedPricingPolicyAt: null,
+          discountAmount: 0,
+          manualStatedTotal: null,
+          manualStatedTotalVariance: null,
+          manualDiscountEnabled: false,
         },
         lines,
         statedTotal: {
