@@ -281,6 +281,29 @@ sequencing with Lane A / route cleanup. This is draft-only: not merged, not
 deployed, and not live in any environment — serving is paused, and it needs
 Billy's pixel call plus merge-train sequencing before it can land.
 
+## Estimates list parity + nav dedupe — implemented on branch stacked on #1686, not merged (2026-12-27)
+
+Branch `audit/estimates-list-nav-dec27` (lane 14/17, draft,
+`status:do-not-merge`, stacked on `cleanup/customers-nav-edit-dec27` /
+PR #1686, the latest nav branch) carries the Dec 27 pages-audit fixes:
+the Estimates list no longer hard-codes the draft/ready statuses — it
+has status tabs (All by default, Draft & ready, Sent, Approved,
+Closed) over the existing organization queue backend, so sent/viewed
+and approved estimates are reachable from the list again, and
+`/estimates` joins the proxy session-refresh matcher. Needs You has
+one door — the Today view switcher — after removing the global nav
+entry, the duplicate panel link, and repointing the Today stat cards
+to the overview panel anchor. `/field` gains a nav entry gated to the
+same roles the field page admits (technician/owner/admin/dispatcher).
+All three nav lanes (#1672 Schedule rename, #1682 Invoices entry,
+#1686 Customers merge) edit the same small app-nav block, so this
+lane stacks on the latest (#1686) with a minimal nav diff; the
+merge-train resolution is mechanical — final secondary nav is Field
+(role-gated), Invoices, Costbook, Brand Studio, Settings, with
+Customers on `/crm` and Schedule on `/dispatch` in primary. Draft-only: not merged, not
+deployed, not live — serving is paused; needs Billy's pixel call and
+merge-train sequencing (land #1686 first, then retarget this branch).
+
 ## Athena Q4 actuals learning — first slice on branch, dark, not enabled (2026-12-24)
 
 Branch `feat/athena-actuals-learning-phase1` (PR #1605) carries the Q4
