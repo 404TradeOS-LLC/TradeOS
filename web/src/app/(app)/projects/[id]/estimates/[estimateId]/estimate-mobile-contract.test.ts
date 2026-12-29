@@ -302,12 +302,10 @@ test("Athena stays review-first and Review preserves finalize-before-proposal li
   assert.equal(contextualPanelBlocks.length, 1);
   assert.ok(contextualPanelBlocks.every((block) => block.includes("isDraft={isDraft}")));
   assert.ok(contextualAthena.includes("isDraft: boolean"));
-  // Add is offered on drafts only, for a resolved-target suggestion or
-  // for a scope line (beta item #4b): a scope line is a verbatim
-  // transcription of the reviewed scope, shown for review before adding
-  // — not an unreviewed catalog match — so it may be added as a $0
-  // custom line while an unresolved package still may not.
-  assert.ok(contextualAthena.includes("isDraft && (isScopeLine || suggestion.resolution.target)"));
+  // Lane F: the builder aside adds nothing itself — it launches the
+  // single structured review, where accept/edit/reject gates every line.
+  assert.ok(!contextualAthena.includes("clientFetch"));
+  assert.ok(contextualAthena.includes("Open Athena Estimate Review"));
 });
 
 

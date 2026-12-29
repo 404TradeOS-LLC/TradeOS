@@ -336,6 +336,12 @@ labels are preserved and a missing supplier price stays a labelled gap,
 never $0. ABC remains sandbox-only with no prices until #719 production
 approval; existing evidence routes stay reachable by deep link. Draft,
 do-not-merge; serving remains paused, nothing merged or deployed.
+## Lane F builder Athena single pipeline — draft stack 3, not merged (2026-12-27)
+
+Branch `prep/fixall-f-builder-athena-dec27` stacked on stack 2: builder
+aside is a launcher into Athena Estimate Review; legacy ai-suggestions
+routes/wrappers retired; structured draft/apply + D2 unchanged. Draft,
+do-not-merge; sequence with #1627/#1629/#1630/#1633/#1642.
 
 ## Lane F Costbook grouping + ABC move — draft stack 2, not merged (2026-12-27)
 
