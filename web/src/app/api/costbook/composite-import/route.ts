@@ -7,7 +7,7 @@ import { logActionError } from "@/lib/action-errors";
 const MAX_BATCH_SIZE = 500;
 
 export async function POST(request: Request) {
-  if (shouldRejectProxyMutation(request.method, request.url, request.headers.get("origin"))) {
+  if (shouldRejectProxyMutation(request.method, request.url, request.headers.get("origin"), null, false, { forwardedHost: request.headers.get("x-forwarded-host"), forwardedProto: request.headers.get("x-forwarded-proto") })) {
     return NextResponse.json({ error: "Cross-origin proxy mutation is not allowed" }, { status: 403 });
   }
 

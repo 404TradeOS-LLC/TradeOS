@@ -24,7 +24,7 @@ interface AddMemberFormProps {
  * workspace via POST /organizations/:id/members. It does not create a
  * sign-in and does not send an email invite: the person signs up first,
  * then the owner pastes their TradeOS sign-in ID here. Team-invite email is
- * not offered — production cannot send it (issue #872).
+ * not offered by this form.
  */
 export function AddMemberForm({ orgId, currentRole, onMemberAdded }: AddMemberFormProps) {
   const router = useRouter();

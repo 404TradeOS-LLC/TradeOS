@@ -1,11 +1,78 @@
 const SAFE_PROXY_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 
+export type ProxyOriginContext = {
+  // Edge-supplied public host/proto (Render/Vercel set these; the internal
+  // request URL behind the edge is https://localhost:<port>, so comparing
+  // the browser Origin to request.url alone 403s every signed-in mutation
+  // on Render — Finding X, Dec 28 2026). Only honored when TRUST_PROXY is
+  // enabled, matching the backend's trust-proxy posture.
+  forwardedHost?: string | null;
+  forwardedProto?: string | null;
+  env?: Record<string, string | undefined>;
+};
+
+function parseOrigin(value: string | undefined | null): string | null {
+  if (!value) return null;
+  try {
+    const url = new URL(value.trim());
+    if (url.protocol !== "http:" && url.protocol !== "https:") return null;
+    return url.origin;
+  } catch {
+    return null;
+  }
+}
+
+function trustProxyEnabled(env: Record<string, string | undefined>): boolean {
+  const value = env.TRUST_PROXY?.trim().toLowerCase();
+  return value === "1" || value === "true";
+}
+
+// The set of origins a browser mutation may legitimately come from: the
+// request URL itself (direct/Vercel serving), the configured public app
+// origin (APP_BASE_URL / NEXT_PUBLIC_APP_URL — authoritative when set),
+// and, only behind a trusted proxy, the edge-forwarded public origin.
+// Anything else fails closed.
+export function trustedProxyOrigins(
+  requestUrl: string,
+  context: ProxyOriginContext = {},
+): Set<string> {
+  const env = context.env ?? process.env;
+  const origins = new Set<string>();
+  const requestOrigin = parseOrigin(requestUrl);
+  if (requestOrigin) origins.add(requestOrigin);
+  for (const value of [env.APP_BASE_URL, env.NEXT_PUBLIC_APP_URL]) {
+    const origin = parseOrigin(value);
+    if (origin) origins.add(origin);
+  }
+  if (trustProxyEnabled(env)) {
+    const host = context.forwardedHost?.split(",")[0]?.trim();
+    const proto = context.forwardedProto?.split(",")[0]?.trim().toLowerCase();
+    if (host && /^[a-zA-Z0-9.-]+(?::\d{1,5})?$/.test(host)) {
+      const scheme = proto === "http" || proto === "https" ? proto : "https";
+      const origin = parseOrigin(`${scheme}://${host}`);
+      if (origin) origins.add(origin);
+    }
+  }
+  return origins;
+}
+
+export function isTrustedProxyOrigin(
+  originHeader: string | null,
+  requestUrl: string,
+  context: ProxyOriginContext = {},
+): boolean {
+  const origin = parseOrigin(originHeader);
+  if (!origin) return false;
+  return trustedProxyOrigins(requestUrl, context).has(origin);
+}
+
 export function shouldRejectProxyMutation(
   method: string,
   requestUrl: string,
   originHeader: string | null,
   secFetchSiteHeader: string | null = null,
   hasSameSiteProof: boolean = false,
+  context: ProxyOriginContext = {},
 ): boolean {
   if (SAFE_PROXY_METHODS.has(method.toUpperCase())) return false;
   // The literal string "null" is the serialized opaque origin: browsers send
@@ -16,11 +83,7 @@ export function shouldRejectProxyMutation(
   // missing Origin and falls through to the proofs below; it is never
   // authoritative. A present, parseable Origin stays authoritative.
   if (originHeader && originHeader !== "null") {
-    try {
-      return new URL(originHeader).origin !== new URL(requestUrl).origin;
-    } catch {
-      return true;
-    }
+    return !isTrustedProxyOrigin(originHeader, requestUrl, context);
   }
 
   // No (usable) Origin header: a same-origin browser navigation still proves
