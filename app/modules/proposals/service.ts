@@ -9,7 +9,7 @@ import { ProposalDocument } from "../proposal-generator/types";
 import { ProjectIntakeService } from "../project-intake/service";
 import { ActivityTimelineService } from "../intelligence/service";
 import { getDefaultAthenaEventService } from "../athena-events/service";
-import { legacyProposalStatusMap, normalizeEstimateStatus, normalizeProposalStatus } from "../../domain";
+import { legacyProjectStatusMap, legacyProposalStatusMap, normalizeEstimateStatus, normalizeProposalStatus } from "../../domain";
 import { verifyDraftClaims } from "../athena-kernel/truthprotocol";
 import { buildSendClaimsForEstimate, latestVerifiedSnapshot } from "./sendClaims";
 import type { SendRefusedLine, SendSnapshot } from "./sendClaims";
@@ -36,6 +36,49 @@ function formatWholeDollars(value: number): string {
   }).format(Math.round(value));
 }
 
+
+/**
+ * Lane B (Dec 26 job-add audit): proposal money columns
+ * (priceLow/priceHigh/finalPrice, allowance amount) are
+ * Decimal(14, 2). The controller schema enforces this for HTTP
+ * callers; the service re-checks so internal/Athena callers cannot
+ * store a non-finite, negative, column-overflowing, or inverted-range
+ * price either.
+ */
+const MAX_PROPOSAL_MONEY = 999_999_999_999.99;
+
+function assertProposalMoneyField(field: string, value: number | null | undefined): void {
+  if (value === undefined || value === null) return;
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > MAX_PROPOSAL_MONEY) {
+    throw new ApiError(400, `${field} must be a finite amount between 0 and ${MAX_PROPOSAL_MONEY}`);
+  }
+}
+
+function assertProposalMoney(input: {
+  priceLow?: number | null;
+  priceHigh?: number | null;
+  finalPrice?: number | null;
+}): void {
+  assertProposalMoneyField("priceLow", input.priceLow);
+  assertProposalMoneyField("priceHigh", input.priceHigh);
+  assertProposalMoneyField("finalPrice", input.finalPrice);
+  if (input.priceLow != null && input.priceHigh != null && input.priceLow > input.priceHigh) {
+    throw new ApiError(400, "priceLow must not exceed priceHigh");
+  }
+}
+
+/**
+ * Stored project statuses that may still move to "estimating" when a
+ * proposal is created/sent/resent/rejected/duplicated: every legacy
+ * spelling that normalizes to lead/estimating, plus on_hold (whose
+ * transition map allows estimating). Awarded/active/completed/
+ * archived — and legacy won/accepted/contract — are deliberately
+ * absent: a proposal action must never un-award a won project
+ * (Lane B, Dec 26 job-add audit).
+ */
+const ESTIMATING_ELIGIBLE_PROJECT_STATUSES = Object.entries(legacyProjectStatusMap)
+  .filter(([, canonical]) => canonical === "lead" || canonical === "estimating" || canonical === "on_hold")
+  .map(([stored]) => stored);
 
 function canonicalize(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(canonicalize);
@@ -97,7 +140,26 @@ export class ProposalsService {
   private readonly activityService = new ActivityTimelineService();
   private readonly paymentTerms = new PaymentTermsService();
 
+  /**
+   * Move a pre-award project to "estimating" without ever regressing a
+   * won/active/finished project. The status predicate is part of the
+   * UPDATE itself, so a concurrent award cannot be overwritten by a
+   * stale read; orgId scopes the write when known (defense in depth
+   * alongside RLS).
+   */
+  private async markProjectEstimating(projectId: string, orgId?: string | null): Promise<void> {
+    await prisma.project.updateMany({
+      where: {
+        id: projectId,
+        ...(orgId ? { orgId } : {}),
+        status: { in: ESTIMATING_ELIGIBLE_PROJECT_STATUSES },
+      },
+      data: { status: "estimating" },
+    });
+  }
+
   async create(input: CreateProposalInput): Promise<ProposalDTO> {
+    assertProposalMoney(input);
     const row = input.estimateId
       ? await this.createFromEstimate(input)
       : await this.createFromProject(input);
@@ -148,6 +210,7 @@ export class ProposalsService {
     input: CreateProposalInput,
     idempotencyKey: string
   ): Promise<{ proposal: ProposalDTO; replayed: boolean }> {
+    assertProposalMoney(input);
     if (!input.orgId) throw new ApiError(400, "Organization context is required");
     const requestHash = proposalRequestHash(input);
     let projectId: string;
@@ -604,6 +667,13 @@ export class ProposalsService {
     return this.inProposalMutationTransaction(async () => {
     await this.lockProposalForMutation(id);
     const existing = await this.findOrThrow(id, orgId);
+    // Lane B: validate the merged money fields — a partial update that
+    // only raises priceLow can still invert the stored range.
+    assertProposalMoney({
+      priceLow: input.priceLow !== undefined ? input.priceLow : toNullableNumber(existing.priceLow),
+      priceHigh: input.priceHigh !== undefined ? input.priceHigh : toNullableNumber(existing.priceHigh),
+      finalPrice: input.finalPrice !== undefined ? input.finalPrice : toNullableNumber(existing.finalPrice),
+    });
     // S102 §4.9: a finalPrice edit revalidates stored terms in the same
     // request; a broken invariant refuses the price edit with the delta.
     const revalidatedTerms =
@@ -839,7 +909,7 @@ export class ProposalsService {
       recipientEmail: row.project.customer?.email ?? null,
       metadata: { previousStatus: row.status, newStatus: "sent", verifiedSnapshot: snapshot, emailOutboxId: outbox.id, paymentTerms: sendTerms },
     });
-    await prisma.project.update({ where: { id: row.projectId }, data: { status: "estimating" } });
+    await this.markProjectEstimating(row.projectId, effectiveOrgId);
     return this.getById(id, orgId);
   }
 
@@ -1184,7 +1254,7 @@ export class ProposalsService {
       recipientEmail: row.project.customer?.email ?? null,
       metadata: { previousStatus: currentStatus, newStatus: "declined" },
     });
-    await prisma.project.update({ where: { id: row.projectId }, data: { status: "estimating" } });
+    await this.markProjectEstimating(row.projectId, orgId ?? row.project.orgId);
     return this.getById(row.id, orgId);
   }
 
@@ -1417,7 +1487,7 @@ export class ProposalsService {
       recipientEmail: row.project.customer?.email ?? null,
       metadata: { previousStatus: currentStatus, newStatus: "sent", verifiedSnapshot: snapshot, emailOutboxId: outbox.id, paymentTerms: resendTerms },
     });
-    await prisma.project.update({ where: { id: row.projectId }, data: { status: "estimating" } });
+    await this.markProjectEstimating(row.projectId, effectiveOrgId);
     return this.getById(id, orgId);
   }
 
@@ -1472,7 +1542,7 @@ export class ProposalsService {
       });
     }
     await this.paymentTerms.copyTermsToProposal(id, duplicated.id, orgId);
-    await prisma.project.update({ where: { id: row.projectId }, data: { status: "estimating" } });
+    await this.markProjectEstimating(row.projectId, orgId ?? row.project.orgId);
     // Reload the copy: the bare create result carries no relations, so
     // returning it directly would report empty selections and a zero
     // allowances total even though the children were just copied.
@@ -1651,7 +1721,7 @@ export class ProposalsService {
       },
     });
     if (input.paymentTerms) await this.paymentTerms.putTerms(proposal.id, input.paymentTerms, input.orgId);
-    await prisma.project.update({ where: { id: estimate.projectId }, data: { status: "estimating" } });
+    await this.markProjectEstimating(estimate.projectId, input.orgId);
     return proposal;
   }
 
@@ -1678,6 +1748,13 @@ export class ProposalsService {
       measurements: asRecord(latestVisit?.measurementsJson),
     });
 
+    // Lane B: the stored range merges caller input with intake-draft
+    // defaults; validate the merged values, not just the payload.
+    assertProposalMoney({
+      priceLow: input.priceLow ?? draft.priceLow,
+      priceHigh: input.priceHigh ?? draft.priceHigh,
+      finalPrice: input.finalPrice ?? null,
+    });
     // Intake-only drafts defer fixed pricing to draft review: authored
     // terms persist unpriced rather than rejecting the normal submission.
     if (input.paymentTerms) deriveAuthoredSchedule(dollarsToCents(input.finalPrice ?? null), input.paymentTerms);
@@ -1701,7 +1778,7 @@ export class ProposalsService {
       },
     });
     if (input.paymentTerms) await this.paymentTerms.putTerms(proposal.id, input.paymentTerms, input.orgId);
-    await prisma.project.update({ where: { id: project.id }, data: { status: "estimating" } });
+    await this.markProjectEstimating(project.id, input.orgId);
     return proposal;
   }
 
@@ -2030,8 +2107,8 @@ function validateAllowanceInput(
   }
   if (input.amount !== undefined) {
     const amount = typeof input.amount === "number" ? input.amount : Number(input.amount);
-    if (!Number.isFinite(amount) || amount < 0) {
-      throw new ApiError(400, "Allowance amount must be a finite number of 0 or more");
+    if (!Number.isFinite(amount) || amount < 0 || amount > MAX_PROPOSAL_MONEY) {
+      throw new ApiError(400, `Allowance amount must be a finite number between 0 and ${MAX_PROPOSAL_MONEY}`);
     }
     result.amount = amount;
   } else if (!partial) {

@@ -20,10 +20,10 @@ export function FinishSetupForm() {
         <form action={formAction} className="flex flex-col gap-4">
           <div className="flex flex-col gap-2">
             <Label htmlFor="organizationName">Company name</Label>
-            <Input id="organizationName" name="organizationName" required autoFocus />
+            <Input id="organizationName" name="organizationName" required autoFocus className="h-11" />
           </div>
           {state?.error && <p role="alert" className="text-sm text-destructive">{state.error}</p>}
-          <Button type="submit" disabled={isPending}>
+          <Button type="submit" disabled={isPending} className="h-11">
             {isPending ? "Setting up…" : "Continue"}
           </Button>
         </form>

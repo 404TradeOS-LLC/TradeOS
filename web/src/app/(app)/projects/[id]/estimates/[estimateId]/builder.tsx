@@ -32,7 +32,7 @@ import { nextRecalculationSnapshot, toMinorUnits } from "@/lib/motion/price-delt
 import type { RecalculationSnapshot } from "@/lib/motion/price-delta";
 import { groupSavedDirectCosts } from "@/lib/estimate-direct-costs";
 import { isHourlyUnitOfMeasure } from "@/lib/estimate-units";
-import { allowanceCountFor, isLowGrossMargin, isStatedTotalLaborOnly, OWNER_STATED_LABEL, OWNER_STATED_MARGIN_NOTE, priceReadinessCountsFor, summarizePriceReadiness } from "@/lib/estimate-price-readiness";
+import { allowanceCountFor, isLowGrossMargin, isStatedTotalLaborOnly, OWNER_STATED_LABEL, OWNER_STATED_MARGIN_NOTE, priceReadinessCountsFor, statedTotalVariance as computeStatedTotalVariance, summarizePriceReadiness } from "@/lib/estimate-price-readiness";
 import { canAddReviewedEstimateCatalogItem } from "@/lib/estimate-catalog-review";
 import { applyChecklistAttestation, applyChecklistValue, lineIntentFingerprint, mergeChecklistFieldsWrittenSince, resolveLineIntent, type ChecklistField, type LineIntent } from "@/lib/estimate-builder-save-state";
 import { createEstimateReviewNavigator } from "@/lib/estimate-review-navigation";
@@ -40,6 +40,7 @@ import { createEstimatePricingFreshness, markupPromptState, reconcileEstimatePri
 import { describePricingValues, fetchPricingPolicyResolution, policySuggestionFrom } from "@/lib/pricing-policy";
 import { EstimateCodesHints } from "@/components/estimate/estimate-codes-hints";
 import { EstimateDecisionRail } from "@/components/estimate/estimate-decision-rail";
+import { EstimateMaterialsPanel } from "@/components/estimate/estimate-materials-panel";
 
 interface LineItem {
   id: string;
@@ -516,6 +517,7 @@ export function EstimateBuilder({ projectId, projectName, estimateId, simpleScop
           policySuggestion: pricingPolicySuggestion,
           policyResolution: pricingPolicyResolution,
           appliedPricingPolicyId: estimate.appliedPricingPolicyId,
+          pricingBasis: estimate.pricingBasis,
           dismissed: markupPromptDismissed,
         });
         if (!prompt.show) return null;
@@ -732,7 +734,7 @@ function EstimateStageFlow({
   scopeSaveSuccess: boolean;
   scopeSaveError: string | null;
   estimate: EstimateDetail;
-  runningTotals: { totalPrice: number; preTaxTotalPrice: number; taxAmount: number; marginPct: number; grossProfit: number; lineItemCount: number };
+  runningTotals: { subtotalCost: number; totalPrice: number; preTaxTotalPrice: number; taxAmount: number; marginPct: number; grossProfit: number; lineItemCount: number };
   estimateId: string;
   isDraft: boolean;
   activeStage: EstimateStage;
@@ -763,12 +765,12 @@ function EstimateStageFlow({
   const proposalNewHref = `/projects/${projectId}/proposals/new?estimateId=${estimateId}${confirmedNoMatch ? "&confirmedNoMatch=1" : ""}`;
   const reviewChecklistComplete = estimate.exclusionsReviewedAt != null && estimate.priceSourcesReviewedAt != null;
   // Stated-total path (design §2–§3): the live variance against the
-  // contractor-stated total, shown where the total renders. The saved
-  // total is the live total at 0% markup; any drift from line edits
-  // after creation shows here and blocks finalize (§3).
+  // contractor-stated total, shown where the total renders. Basis is
+  // the line sum (subtotalCost), matching the backend finalize gate —
+  // not totalPrice, which adds overhead/markup/tax (Lane B).
   const statedTotalVariance =
     estimate.pricingBasis === "stated-total" && estimate.statedTotal != null
-      ? Math.round((estimate.statedTotal - runningTotals.totalPrice) * 100) / 100
+      ? computeStatedTotalVariance(estimate.statedTotal, runningTotals.subtotalCost)
       : null;
   // Decision rail (DES-10): the same readiness summary the Price stage
   // renders, computed once here so the aside needs no second pass.
@@ -996,6 +998,8 @@ function EstimateStageFlow({
               <h2 ref={(node) => { stageHeadingRefs.current.items = node; }} tabIndex={-1} className="font-heading text-xl font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring">Estimate items</h2>
               <p className="mt-1 text-sm text-muted-foreground">{estimate.lineItems.length} saved lines · review sources, quantities and costs before pricing.</p>
             </div>
+            {/* Billy 2026-12-25: materials checklist lives in Items/Review, not above the builder. */}
+            {activeStage === "items" ? <EstimateMaterialsPanel estimateId={estimateId} projectId={projectId} /> : null}
             {isDraft ? <LineItemPicker estimateId={estimateId} onAdded={onUpdated} currentTotalMinor={toMinorUnits(runningTotals.totalPrice)} active={activeStage === "items"} /> : null}
             {estimate.lineItems.length === 0 ? (
               <p className="border-b border-border/70 py-4 text-sm text-muted-foreground">No line items yet.</p>
@@ -1076,6 +1080,7 @@ function EstimateStageFlow({
               </div>
               <p className="mt-3 text-sm text-muted-foreground">{simpleScope?.trim() || "Estimate scope"}</p>
             </div>
+            {activeStage === "review" ? <EstimateMaterialsPanel estimateId={estimateId} projectId={projectId} /> : null}
             <div className="space-y-3">
               <p className="text-xs text-muted-foreground">Internal line costs below are not a customer proposal. The customer-facing amount is the saved sell total.</p>
               {estimate.lineItems.map((lineItem) => (
@@ -2895,6 +2900,7 @@ function EditableLineItem({ estimateId, lineItem, isDraft, onUpdated, currentTot
   const editorId = useId();
   const costHelpId = `${editorId}-cost-help`;
   const [editing, setEditing] = useState(false);
+  const [confirmingRemove, setConfirmingRemove] = useState(false);
   const [form, setForm] = useState({ description: lineItem.description, quantity: String(lineItem.quantity), unitCost: String(lineItem.unitCost), unitOfMeasure: lineItem.unitOfMeasure, section: lineItem.section, costType: lineItem.costType, taxable: lineItem.taxable });
   const [error, setError] = useState<string | null>(null);
   const update = useMutation({
@@ -2933,7 +2939,15 @@ function EditableLineItem({ estimateId, lineItem, isDraft, onUpdated, currentTot
       </div>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap gap-2 text-sm text-muted-foreground"><Badge variant="outline">{lineItem.costType}</Badge><Badge variant="outline">{lineItem.assemblyId ? "Assembly source" : lineItem.costItemId ? "Costbook source" : "Custom item"}</Badge>{lineItem.taxable && <Badge variant="secondary">taxable</Badge>}</div>
-        {isDraft && <div className="ml-auto flex gap-1"><Button className="min-h-11 lg:min-h-7" variant="ghost" size="sm" onClick={() => setEditing(true)}>Edit</Button><Button className="min-h-11 lg:min-h-7" variant="ghost" size="sm" onClick={onRemove} disabled={removing}>Remove</Button></div>}
+        {isDraft && (confirmingRemove ? (
+          <div className="ml-auto flex flex-wrap items-center gap-1" role="group" aria-label={`Confirm removing ${lineItem.description}`}>
+            <span className="text-sm text-foreground">Remove this line?</span>
+            <Button className="min-h-11 lg:min-h-7" variant="destructive" size="sm" onClick={onRemove} disabled={removing}>{removing ? "Removing…" : "Confirm remove"}</Button>
+            <Button className="min-h-11 lg:min-h-7" variant="ghost" size="sm" onClick={() => setConfirmingRemove(false)} disabled={removing}>Cancel</Button>
+          </div>
+        ) : (
+          <div className="ml-auto flex gap-1"><Button className="min-h-11 lg:min-h-7" variant="ghost" size="sm" onClick={() => setEditing(true)}>Edit</Button><Button className="min-h-11 lg:min-h-7" variant="ghost" size="sm" onClick={() => setConfirmingRemove(true)} disabled={removing}>Remove</Button></div>
+        ))}
       </div>
     </div>}
   </li>;
@@ -2987,6 +3001,19 @@ function PricingPanel({
   }
   const [tax, setTax] = useState(String(estimate.taxPct ?? 0));
   const [error, setError] = useState<string | null>(null);
+  // Stated-total drafts price at the contractor-stated total: a new
+  // nonzero markup/margin/overhead/tax layer would price the customer
+  // above it while the finalize variance gate still passes. The
+  // backend refuses those edits (409); mirror it here so the controls
+  // explain instead of failing on submit. Zeroing an existing layer
+  // (repair) and resending current values stay allowed.
+  const isStatedTotal = estimate.pricingBasis === "stated-total";
+  const statedTotalPricingBlocked =
+    isStatedTotal && Number(value) !== 0 && Number(value) !== (mode === "markup" ? estimate.profitPct ?? 0 : estimate.targetMarginPct ?? 0);
+  const statedTotalSettingsBlocked =
+    isStatedTotal &&
+    ((Number(overhead) !== 0 && Number(overhead) !== (estimate.overheadPct ?? 0)) ||
+      (Number(tax) !== 0 && Number(tax) !== (estimate.taxPct ?? 0)));
   const grossProfit = (estimate.preTaxTotalPrice ?? estimate.totalPrice - (estimate.taxAmount ?? 0)) - (estimate.costAfterOverhead ?? estimate.subtotalCost * (1 + estimate.overheadPct / 100));
   const costAfterOverhead = estimate.costAfterOverhead ?? estimate.subtotalCost * (1 + estimate.overheadPct / 100);
   const preTaxTotalPrice = estimate.preTaxTotalPrice ?? estimate.totalPrice - (estimate.taxAmount ?? 0);
@@ -3092,6 +3119,11 @@ function PricingPanel({
         </div>
       </CardHeader>
       <CardContent className="space-y-4">
+        {isStatedTotal ? (
+          <p className="rounded-lg border border-warning/40 bg-warning/10 p-3 text-sm text-foreground" role="note">
+            Contractor-stated total{estimate.statedTotal != null ? ` ${formatCurrency(estimate.statedTotal)}` : ""}: markup, overhead, and tax cannot be layered on top of the stated total. Adjust the lines to the stated total, or duplicate this estimate as a catalog estimate to price with markup. Setting a layer back to 0 is always allowed.
+          </p>
+        ) : null}
         <div className="grid grid-cols-2 gap-2">
           <Button type="button" variant={mode === "markup" ? "default" : "outline"} onClick={() => setMode("markup")}>
             Markup %
@@ -3121,7 +3153,7 @@ function PricingPanel({
             <Input id="pricing-value" type="number" min="0" step="any" value={value} onChange={(e) => setValue(e.target.value)} />
           </div>
           <div className="flex items-center gap-2">
-            <Button type="button" variant="outline" onClick={() => setPricingMode.mutate()} disabled={!isDraft || setPricingMode.isPending}>
+            <Button type="button" variant="outline" onClick={() => setPricingMode.mutate()} disabled={!isDraft || setPricingMode.isPending || statedTotalPricingBlocked}>
               {setPricingMode.isPending ? "Applying…" : "Apply"}
             </Button>
             {setPricingMode.isSuccess && !setPricingMode.isPending ? (
@@ -3134,7 +3166,7 @@ function PricingPanel({
           <div className="space-y-2"><Label htmlFor="tax-value">Tax %</Label><Input id="tax-value" type="number" min="0" max="100" step="any" value={tax} onChange={(e) => setTax(e.target.value)} disabled={!isDraft} /></div>
         </div>
         <div className="flex items-center gap-2">
-          <Button type="button" variant="outline" onClick={() => updateSettings.mutate()} disabled={!isDraft || updateSettings.isPending}>
+          <Button type="button" variant="outline" onClick={() => updateSettings.mutate()} disabled={!isDraft || updateSettings.isPending || statedTotalSettingsBlocked}>
             {updateSettings.isPending ? "Saving settings…" : "Save overhead / tax"}
           </Button>
           {updateSettings.isSuccess && !updateSettings.isPending ? <span className="text-xs text-success">Saved</span> : null}

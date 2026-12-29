@@ -69,14 +69,23 @@ test("canRecordPayment excludes technician and viewer, matching their lack of bi
   assert.ok(!frontendRoles.includes("viewer"), "viewer does not have billing.write and must not see the payment form");
 });
 
-test("the payment form is gated on billing.write, positive balance, and an eligible sent/viewed/overdue invoice", () => {
+test("the payment form is gated on billing.write, positive balance, and a payable status including partially_paid", () => {
   const source = readPageSource();
   assert.match(source, /const hasOpenBalance = invoice\.balanceDue > 0;/);
-  assert.match(source, /const canShowPaymentEntry =\s*canRecordPayment &&\s*hasOpenBalance &&\s*\(invoice\.status === "sent" \|\| invoice\.status === "viewed" \|\| invoice\.status === "overdue"\);/);
+  // partially_paid (portal part-payment) must not strand the remainder:
+  // payment entry and mark-paid both key off isInvoicePayableStatus.
+  assert.match(source, /const canShowPaymentEntry = canRecordPayment && hasOpenBalance && isInvoicePayableStatus\(invoice\.status\);/);
   assert.match(source, /canShowPaymentEntry \? \(\s*<RecordPaymentForm/);
-  // A customer view must not remove the contractor's payment controls:
-  // mark-paid without a payment stays offered for viewed invoices too.
-  assert.match(source, /const canMarkPaidWithoutPayment = invoice\.status === "sent" \|\| invoice\.status === "viewed" \|\| invoice\.status === "overdue";/);
+  assert.match(source, /const canMarkPaidWithoutPayment = canManageBilling && isInvoicePayableStatus\(invoice\.status\);/);
+  // Terminal actions are role-gated and confirm-before-submit, and void
+  // is withheld once a payment is recorded (backend refuses it).
+  assert.match(source, /const canManageBilling = canRecordPayment;/);
+  assert.match(source, /const canVoidInvoice = canManageBilling && !isPaid && !isVoided && !hasRecordedPayments;/);
+  assert.match(source, /<ConfirmableInvoiceAction/);
+  assert.doesNotMatch(source, /<form action=\{(sendInvoiceAction|markInvoicePaidAction|voidInvoiceAction)\}>/);
+  // Staff can see each recorded payment, not only the count.
+  assert.match(source, /Payment history/);
+  assert.match(source, /invoice\.payments\.map/);
 });
 
 test("the invoice detail page offers an edit link only for drafts to billing.write roles", () => {

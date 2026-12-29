@@ -22,7 +22,7 @@ import { SummaryMetricCard } from "@/components/shared/summary-metric-card";
 import { buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
-import type { ChangeOrder, ChangeOrderLineItem, Contract, Customer, Estimate, Invoice, JobSummary, Project, ProjectFile, ProjectTask, Proposal, PunchItem, SiteVisit, WarrantyRecord } from "@/lib/api";
+import type { ChangeOrder, ChangeOrderLineItem, Customer, Estimate, Invoice, JobSummary, Project, ProjectDetailContract, ProjectFile, ProjectTask, Proposal, PunchItem, SiteVisit, WarrantyRecord } from "@/lib/api";
 import { buildCloseoutChecklistArtifacts } from "@/lib/api";
 import { findMatchingProposal, buildRecoveredProposalUrl } from "@/lib/proposal-status-check";
 import {
@@ -53,7 +53,7 @@ interface ProjectWorkspaceProps {
   projectFiles: ProjectFile[];
   proposals: Proposal[];
   invoices: Array<Invoice & { lineItems: unknown[] }>;
-  contracts: Contract[];
+  contracts: ProjectDetailContract[];
   changeOrders: DetailedChangeOrder[];
   tasks: ProjectTask[];
   jobs?: JobSummary[];
@@ -140,6 +140,7 @@ export async function ProjectWorkspace({
                 <form action={updateProjectStatusAction} className="flex flex-col gap-3 sm:flex-row sm:items-center">
                   <input type="hidden" name="projectId" value={project.id} />
                   <select
+                    aria-label="Lifecycle status"
                     name="status"
                     defaultValue={project.status}
                     className="h-10 rounded-md border border-input bg-background px-3 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
@@ -814,7 +815,7 @@ function CloseoutTab({
 }: {
   project: Project;
   jobs: JobSummary[];
-  contracts: Contract[];
+  contracts: ProjectDetailContract[];
   invoices: Invoice[];
   taskMembers: Array<{ userId: string; fullName: string | null; email: string; status: string }>;
   closeoutData: ProjectCloseoutData | null;

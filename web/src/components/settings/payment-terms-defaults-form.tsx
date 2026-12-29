@@ -1,7 +1,7 @@
 "use client";
 
 import { useActionState } from "react";
-import { savePaymentTermsDefaultsAction } from "@/app/actions/payment-terms";
+import { clearPaymentTermsDefaultsAction, savePaymentTermsDefaultsAction } from "@/app/actions/payment-terms";
 import { PaymentScheduleFields } from "@/components/proposals/payment-schedule-fields";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -14,6 +14,7 @@ import type { PaymentTerms, PaymentTermsDefaults } from "@/lib/api";
  */
 export function PaymentTermsDefaultsForm({ defaults, unavailable = false }: { defaults: PaymentTermsDefaults | null; unavailable?: boolean }) {
   const [state, action, pending] = useActionState(savePaymentTermsDefaultsAction, undefined);
+  const [clearState, clearAction, clearPending] = useActionState(clearPaymentTermsDefaultsAction, undefined);
   const terms: PaymentTerms | null = defaults
     ? {
         proposalId: "",
@@ -54,13 +55,13 @@ export function PaymentTermsDefaultsForm({ defaults, unavailable = false }: { de
         )}
         <form action={action} className="grid gap-4">
           <fieldset disabled={unavailable} className="grid gap-4">
-          <PaymentScheduleFields schedule={[]} terms={terms} />
-          {state?.error && (
+          <PaymentScheduleFields key={defaults ? "saved" : "cleared"} schedule={[]} terms={terms} />
+          {state?.error && !(clearState?.success && !defaults) && (
             <p className="text-sm text-destructive" role="alert">
               {state.error}
             </p>
           )}
-          {state?.success && (
+          {state?.success && !(clearState?.success && !defaults) && (
             <p className="text-sm text-muted-foreground" role="status">
               {state.success}
             </p>
@@ -72,6 +73,25 @@ export function PaymentTermsDefaultsForm({ defaults, unavailable = false }: { de
           </div>
           </fieldset>
         </form>
+        {clearState?.error && !(state?.success && defaults) && (
+          <p className="mt-4 text-sm text-destructive" role="alert">
+            {clearState.error}
+          </p>
+        )}
+        {clearState?.success && !(state?.success && defaults) && (
+          <p className="mt-4 text-sm text-muted-foreground" role="status">
+            {clearState.success}
+          </p>
+        )}
+        {defaults && !unavailable && (
+          <form action={clearAction} className="mt-4 grid gap-2">
+            <div>
+              <Button type="submit" variant="ghost" disabled={clearPending}>
+                {clearPending ? "Clearing defaults…" : "Clear saved defaults"}
+              </Button>
+            </div>
+          </form>
+        )}
       </CardContent>
     </Card>
   );

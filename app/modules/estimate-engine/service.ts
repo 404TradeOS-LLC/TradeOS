@@ -55,6 +55,35 @@ export function isHourlyUnitOfMeasure(unitOfMeasure: string): boolean {
   return ["hr", "hour", "hours"].includes(unitOfMeasure.trim().toLowerCase());
 }
 
+/**
+ * Lane B (Dec 26 job-add audit): estimate money/percent fields must be
+ * finite and inside their column bounds before any write, for HTTP
+ * and internal/Athena callers alike. Bounds: quantity/unitCost are
+ * Decimal(12, 4) (quantity additionally capped at the repo's existing
+ * 1,000,000 convention), percents Decimal(5, 2), line/stated totals
+ * Decimal(14, 2). The controller schema mirrors these for HTTP.
+ */
+const MAX_QUANTITY = 1_000_000;
+const MAX_UNIT_COST = 99_999_999.9999;
+const MAX_PERCENT = 999.99;
+const MAX_ESTIMATE_MONEY = 999_999_999_999.99;
+
+function assertFiniteInRange(field: string, value: number | undefined, min: number, max: number, exclusiveMin = false): void {
+  if (value === undefined) return;
+  const belowMin = exclusiveMin ? value <= min : value < min;
+  if (typeof value !== "number" || !Number.isFinite(value) || belowMin || value > max) {
+    throw new ApiError(400, `${field} must be a finite number ${exclusiveMin ? "greater than" : "between"} ${min}${exclusiveMin ? "" : " and"} ${max}`);
+  }
+}
+
+function assertLineMoney(quantity: number, unitCost: number): void {
+  assertFiniteInRange("quantity", quantity, 0, MAX_QUANTITY, true);
+  assertFiniteInRange("unitCost", unitCost, 0, MAX_UNIT_COST);
+  if (round2(quantity * unitCost) > MAX_ESTIMATE_MONEY) {
+    throw new ApiError(400, `lineCost must not exceed ${MAX_ESTIMATE_MONEY}`);
+  }
+}
+
 /** A stored pricing default is usable only as a finite, non-negative number. */
 function toValidPricingDefault(value: unknown): number | null {
   if (value == null) return null;
@@ -67,6 +96,7 @@ export class EstimateEngineService {
   private readonly assembliesDatabase = new AssembliesDatabaseService();
 
   async create(input: CreateEstimateInput): Promise<EstimateDTO & { athenaEvent?: EstimateEventRef }> {
+    assertFiniteInRange("overheadPct", input.overheadPct, 0, MAX_PERCENT);
     const project = await prisma.project.findFirst({ where: { id: input.projectId, orgId: input.orgId } });
     if (!project) throw new ApiError(404, `Project ${input.projectId} not found`);
 
@@ -121,6 +151,7 @@ export class EstimateEngineService {
   }
 
   private async createStatedTotalInTransaction(input: CreateStatedTotalInput): Promise<StatedTotalEstimateResult> {
+    assertFiniteInRange("statedTotal", input.statedTotal?.amount, 0, MAX_ESTIMATE_MONEY, true);
     if (!input.orgId) throw new ApiError(400, "Organization context is required for estimate mutations");
     if (input.statedTotal.currency !== "USD") {
       throw new ApiError(400, `Stated totals are USD only; received ${input.statedTotal.currency}`);
@@ -415,6 +446,8 @@ export class EstimateEngineService {
   }
 
   private async addLineItemInTransaction(input: AddLineItemInput): Promise<EstimateLineItemDTO> {
+    assertFiniteInRange("quantity", input.quantity, 0, MAX_QUANTITY, true);
+    assertFiniteInRange("unitCost", input.unitCost, 0, MAX_UNIT_COST);
     if (!input.orgId) throw new ApiError(400, "Organization context is required for estimate line-item mutations");
     await this.lockEstimateForMutation(input.estimateId, input.orgId);
     await this.assertDraft(input.estimateId, input.orgId);
@@ -471,6 +504,9 @@ export class EstimateEngineService {
       }
     }
 
+    // Catalog/assembly/default-resolved rates are money too: bound the
+    // resolved unit cost and the resulting line total before writing.
+    assertLineMoney(input.quantity, unitCost);
     const lineCost = round2(unitCost * input.quantity);
     const maxSortOrder = await prisma.estimateLineItem.aggregate({
       where: { estimateId: input.estimateId },
@@ -562,6 +598,7 @@ export class EstimateEngineService {
 
     const quantity = input.quantity ?? Number(lineItem.quantity);
     const unitCost = input.unitCost ?? Number(lineItem.unitCost);
+    assertLineMoney(quantity, unitCost);
     const row = await prisma.estimateLineItem.update({
       where: { id: input.lineItemId },
       data: {
@@ -586,8 +623,14 @@ export class EstimateEngineService {
   }
 
   private async updateEstimateInTransaction(input: UpdateEstimateInput): Promise<EstimateDTO> {
+    assertFiniteInRange("overheadPct", input.overheadPct, 0, MAX_PERCENT);
+    assertFiniteInRange("taxPct", input.taxPct, 0, 100);
     await this.lockEstimateForMutation(input.estimateId, input.orgId);
     await this.assertDraft(input.estimateId, input.orgId);
+    await this.assertStatedTotalPricingEdit(input.estimateId, input.orgId, [
+      { label: "overhead", next: input.overheadPct, currentField: "overheadPct" },
+      { label: "tax", next: input.taxPct, currentField: "taxPct" },
+    ]);
     const data: Prisma.EstimateUncheckedUpdateInput = {
       overheadPct: input.overheadPct,
       taxPct: input.taxPct,
@@ -638,8 +681,22 @@ export class EstimateEngineService {
   }
 
   private async setPricingModeInTransaction(input: SetPricingModeInput): Promise<EstimateDTO> {
+    assertFiniteInRange("markupPct", input.markupPct, 0, MAX_PERCENT);
+    assertFiniteInRange("targetMarginPct", input.targetMarginPct, 0, 99.99);
     await this.lockEstimateForMutation(input.estimateId, input.orgId);
     await this.assertDraft(input.estimateId, input.orgId);
+    await this.assertStatedTotalPricingEdit(input.estimateId, input.orgId, [
+      {
+        label: "markup",
+        next: input.mode === "markup" ? input.markupPct ?? 0 : 0,
+        currentField: "profitPct",
+      },
+      {
+        label: "target margin",
+        next: input.mode === "targetMargin" ? input.targetMarginPct ?? 0 : 0,
+        currentField: "targetMarginPct",
+      },
+    ]);
     await prisma.estimate.update({
       where: { id: input.estimateId },
       data: {
@@ -727,6 +784,28 @@ export class EstimateEngineService {
         );
       }
     }
+    // A stated-total draft whose lines reconcile can still carry a
+    // markup/overhead/tax layer added before the pricing-edit guard
+    // existed (or by a path that bypassed it): totalPrice then exceeds
+    // the contractor-stated total while every label says owner-stated,
+    // and proposal create prices from totalPrice. Refuse finalize
+    // until those layers are zeroed (zeroing is always allowed by
+    // assertStatedTotalPricingEdit, so the repair path stays open).
+    // This only strengthens the variance refusal above; it never
+    // replaces or weakens it.
+    if (estimate.pricingBasis === "stated-total") {
+      const layers: string[] = [];
+      if (Number(estimate.profitPct ?? 0) !== 0) layers.push(`markup ${Number(estimate.profitPct)}%`);
+      if (estimate.targetMarginPct != null && Number(estimate.targetMarginPct) !== 0) layers.push(`target margin ${Number(estimate.targetMarginPct)}%`);
+      if (Number(estimate.overheadPct ?? 0) !== 0) layers.push(`overhead ${Number(estimate.overheadPct)}%`);
+      if (Number(estimate.taxPct ?? 0) !== 0) layers.push(`tax ${Number(estimate.taxPct)}%`);
+      if (layers.length > 0) {
+        throw new ApiError(
+          409,
+          `Estimate ${estimateId} is a contractor-stated-total estimate but carries ${layers.join(", ")} on top of the stated total. Set markup, overhead, and tax to 0 in the Price step (or duplicate it as a catalog estimate) before finalizing.`
+        );
+      }
+    }
     const row = await prisma.estimate.update({ where: { id: estimateId }, data: { status: "ready" } });
     await prisma.proposal.updateMany({
       where: { estimateId: row.id, finalPrice: null, priceLow: null, priceHigh: null },
@@ -769,6 +848,40 @@ export class EstimateEngineService {
       WHERE id = CAST(${estimateId} AS uuid) AND org_id = CAST(${orgId} AS uuid)
       FOR UPDATE
     `);
+  }
+
+  /**
+   * Stated-total manual Price edits (audit Dec 27, estimates §5.1,
+   * beyond #1627's prompt suppression): markup / target margin /
+   * overhead / tax layered onto a contractor-stated-total draft makes
+   * totalPrice exceed the stated total while the finalize variance
+   * gate (lines vs stated) still passes, so the customer would be
+   * priced above the contractor's stated number. Refuse any edit that
+   * introduces a NEW nonzero layer. Zeroing a layer, resending the
+   * current value unchanged (the builder always sends overhead+tax
+   * together), and checklist-only updates stay allowed so a draft
+   * polluted before this guard can always be repaired.
+   */
+  private async assertStatedTotalPricingEdit(
+    estimateId: string,
+    orgId: string | undefined,
+    edits: Array<{ label: string; next: number | undefined; currentField: "overheadPct" | "taxPct" | "profitPct" | "targetMarginPct" }>,
+  ): Promise<void> {
+    if (edits.every((edit) => edit.next === undefined || edit.next === 0)) return;
+    const current = await prisma.estimate.findFirst({
+      where: { id: estimateId, orgId },
+      select: { pricingBasis: true, overheadPct: true, taxPct: true, profitPct: true, targetMarginPct: true },
+    });
+    if (!current || current.pricingBasis !== "stated-total") return;
+    for (const edit of edits) {
+      if (edit.next === undefined || edit.next === 0) continue;
+      const currentValue = current[edit.currentField] == null ? 0 : Number(current[edit.currentField]);
+      if (round2(edit.next) === round2(currentValue)) continue;
+      throw new ApiError(
+        409,
+        `Estimate ${estimateId} is a contractor-stated-total estimate: ${edit.label} cannot be layered on top of the stated total. Adjust the lines to the stated total, or duplicate it as a catalog estimate to price with ${edit.label}.`
+      );
+    }
   }
 
   private async assertDraft(estimateId: string, orgId?: string): Promise<void> {

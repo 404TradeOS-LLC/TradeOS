@@ -290,7 +290,7 @@ separate. Run with `npx playwright test --config playwright.components.config.ts
 
 ## Customer materials shopping checklist (proposed branch, 2026-11-13)
 
-On an authenticated estimate workspace, the **Customer materials checklist** panel reads the existing organization-scoped saved Estimate detail. It projects only individual `costType=material` lines into a quantity/unit/description/section preview and offers **Preview PDF** and **Download PDF**. The API GET `/api/v1/estimates/:id/materials/pdf` uses the existing `crm.read` permission and organization-scoped Estimate and Project reads, and streams `application/pdf` through the authenticated `/api/documents/*` binary proxy. `?disposition=inline` previews instead of downloading.
+Placement (Billy, 2026-12-25): the panel renders inside the estimate builder's **Items** and **Review** stages only — not above the builder — so the Scope→Items→Price→Review stage track stays at the top of the page. On an authenticated estimate workspace, the **Customer materials checklist** panel reads the existing organization-scoped saved Estimate detail. It projects only individual `costType=material` lines into a quantity/unit/description/section preview and offers **Preview PDF** and **Download PDF**. The API GET `/api/v1/estimates/:id/materials/pdf` uses the existing `crm.read` permission and organization-scoped Estimate and Project reads, and streams `application/pdf` through the authenticated `/api/documents/*` binary proxy. `?disposition=inline` previews instead of downloading.
 
 No cost, unit price, line cost, margin, markup or estimate sell total is passed into the PDF renderer. A description that already contains a dollar-denominated amount is redacted. An estimate with no explicit material lines returns 409. Invalid material quantities also return 409. Assembly lines are **not** expanded: a top-level assembly may combine labor and materials and cannot be treated as a purchasable quantity. Such lines are counted for a printed warning and must be reviewed separately. The list is an unpriced purchasing aid, not a verified takeoff, supplier quote, purchase order or automatic customer communication.
 
@@ -318,3 +318,27 @@ pricing edits clear the snapshot. The Costbook pricing preview may seed
 its inputs from the governing policy read-only and remains
 calculation-only. Plan:
 `docs/architecture/S081_PERSISTED_ORGANIZATION_PRICING_POLICY_PLAN.md`.
+
+## Money-field validation and stated-total variance basis (Lane B, Dec 26 2026)
+
+Estimate money/percent inputs are finite and column-bounded at both the
+controller schema and the service layer: quantity (0, 1,000,000],
+unitCost [0, 99,999,999.9999] (Decimal(12,4)), overhead/markup percent
+[0, 999.99] and target margin [0, 99.99] (Decimal(5,2)), tax [0, 100],
+and line/stated totals within Decimal(14,2). Non-finite (`Infinity` via
+coercion), negative, or overflowing values are refused with 400 before
+any write, including catalog/default-resolved unit costs. The builder's
+stated-total variance uses the line-sum basis (`subtotalCost`), matching
+the backend finalize gate — not `totalPrice` with overhead/markup/tax —
+and the 0%-markup prompt does not fire on stated-total drafts, whose
+contractor rate is the price. Manual Price edits beyond that prompt are
+also gated (Dec 27 audit): introducing a new nonzero markup, target
+margin, overhead, or tax layer on a stated-total draft is refused 409
+in `setPricingMode`/`updateEstimate`, a pricing-policy apply is refused
+on stated-total drafts, and finalize refuses a stated-total draft that
+still carries such a layer even at zero variance — otherwise
+`totalPrice` (the proposal price basis) exceeds the stated total while
+the variance gate passes. Zeroing a layer or resending current values
+stays allowed so a previously polluted draft can be repaired; the
+builder Price panel mirrors the gate with an explanation instead of a
+submit-time failure.

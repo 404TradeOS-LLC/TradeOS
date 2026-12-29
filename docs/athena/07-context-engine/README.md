@@ -23,6 +23,8 @@ Material intake (2026-12-24, dark, PR #1599) does not assemble Athena context: `
 
 Deployment draft availability is resolved independently of context assembly. The configuration snapshot contains no context, actor identity, or credential value. The resolved deployment adapter controls delivery of the context already admitted by the kernel. The authenticated capability response exposes draft configuration without assembling context. Context providers continue to apply their existing scope and disclosure rules.
 
+Chat request rate is bounded separately from context assembly: `POST /api/v1/athena/chat` carries a dark per-user rate limiter (`ATHENA_CHAT_RATE_LIMIT_ENABLED`, default off; 30 requests / 5 minutes per `orgId:userId` when enabled) that rejects excess requests with HTTP 429 before any context is assembled. It changes no context section, budget, or provider contract.
+
 ## Required Context Sections
 
 Required means Athena recognizes the section contract, not that every section is
@@ -512,3 +514,14 @@ Note (2026-12-19, bug-class audit Step 3): kernel claim/plan validation failures
 Note (2026-12-23, durable multi-turn, dark): conversation turns can now persist org+user-scoped (`athena_conversation_turns`, forced RLS) behind `ATHENA_CONVERSATIONS_ENABLED`, and `buildContextWindow()` in `app/modules/athena-transport/service.ts` bounds provider context to the newest 20 turns / 12,000 chars with truncation reported. The kernel does not consume the window yet — `/chat` still sees a single message until the chat-integration slice. See docs/athena/roadmap/athena-voice-photo-conversation-transport-design.md.
 
 Note (2026-12-24, web-research Slices S-A + S-B, dark): S-A policy (`app/modules/athena-kernel/webResearchPolicy.ts`) plus S-B research tool — Gemini grounding client, citation validation against grounding metadata, publisher-domain tier post-filter, PII-redacted server-built queries, injection/price rejection, org-scoped forced-RLS finding store (`athena_web_research_findings`), and D4 ledger attribution — behind `ATHENA_WEB_RESEARCH_ENABLED` (default OFF) and per-org `allowWebResearch` opt-in (default OFF). The tool is not registered or routed; S-C UX and S-D eval/staging evidence remain, and nothing is enabled in production. See docs/athena/roadmap/athena-web-research-design.md.
+
+<!-- ci-fix-dec27-draft-train -->
+## Pending draft changes affecting this document (2026-12-27)
+
+As of 2026-12-27, the following draft PRs were `status:do-not-merge` — not merged, deployed, or enabled — and would affect the subject of this document if they later pass review/CI and merge. Until then, implementation status on `main` is unchanged; each merging PR must update this document to record its shipped behavior.
+
+| Draft PR | Title |
+| --- | --- |
+| #1629 | feat(athena): wire talk-through into workspace, dark, no discount bypass |
+| #1634 | fix(sec,perf): owner/admin money gates, brand URL schemes, list caps (lane5 quality) |
+Note (2026-12-27, audit finding 14, dark): tool `confirmationPolicy` declarations (contextual/always on the mutating tools) were registry-validated but consulted by no text-channel gate, and every registered tool is risk `low`, so approval could never trigger. The declaration is now wired through `athena-permissions/policy.ts`, `athena-action-engine/engine.ts`, and `athena-tool-registry/{policy,dispatcher}.ts` behind `ATHENA_CONFIRMATION_POLICY_ENABLED` (default OFF). Off/absent preserves the armed no-approval behavior exactly (founder decision 2026-12-04); only explicit enablement makes contextual/always tools require a verified bound approval, failing closed on a missing/invalid declaration. Tool risk/confirmation declarations were not reclassified (voice channel already consults them). Nothing is enabled in any environment.

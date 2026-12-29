@@ -31,7 +31,7 @@ export class CrmService {
     const requestedLimit = options.limit;
     const limit =
       requestedLimit === undefined
-        ? undefined
+        ? CUSTOMER_LIST_DEFAULT_LIMIT
         : Math.min(
             Math.max(Math.floor(Number.isFinite(requestedLimit) ? requestedLimit : CUSTOMER_LIST_DEFAULT_LIMIT), 1),
             CUSTOMER_LIST_MAX_LIMIT
@@ -52,7 +52,7 @@ export class CrmService {
           : {}),
       },
       orderBy: { name: "asc" },
-      ...(limit !== undefined ? { take: limit } : {}),
+      take: limit,
     });
   }
 

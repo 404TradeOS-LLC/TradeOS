@@ -331,6 +331,65 @@ describe("Copperline invoice and contract sections (F9)", () => {
     expect(text).toMatch(/PAGE 01 \/ 0\d/);
   });
 
+  it("renders the frozen payment-milestone snapshot whole-dollar (S102), and nothing without one", async () => {
+    const base = {
+      status: "signed",
+      termsText: "Existing contract terms.",
+      contractAmount: 7105.07,
+      scopeOfWork: "Scope",
+      signerName: "Customer",
+      signedAt: new Date("2026-08-24T00:00:00.000Z"),
+      createdAt: new Date("2026-08-23T00:00:00.000Z"),
+      project: { name: "Main Street", siteAddress: "1 Main St", customer: { name: "Customer" } },
+    };
+    const pdf = await renderContractPdf(
+      {
+        ...base,
+        paymentMilestones: [
+          { label: "Deposit", amountCents: 213152, amountPercent: null, dueTrigger: "on_acceptance", dueDate: null },
+          { label: "Progress", amountCents: 284203, amountPercent: null, dueTrigger: "fixed_date", dueDate: "2027-01-15" },
+          { label: "Balance on completion", amountCents: 213152, amountPercent: null, dueTrigger: "on_completion", dueDate: null },
+        ],
+        paymentTermsNote: "Deposit due on signing.",
+      },
+      { brand }
+    );
+    const text = extractPdfText(pdf);
+    expect(text).toContain("Payment schedule");
+    expect(text).toContain("Deposit (on acceptance)");
+    expect(text).toMatch(/\$2,132(?!\.\d)/);
+    expect(text).toContain("Progress (fixed date 2027-01-15)");
+    expect(text).toMatch(/\$2,842(?!\.\d)/);
+    expect(text).toContain("Deposit due on signing.");
+    expect(text).not.toContain("213152");
+
+    const legacy = extractPdfText(await renderContractPdf(base, { brand }));
+    expect(legacy).not.toContain("Payment schedule");
+
+    // Embedded line breaks in a label must not create a page-tall row
+    // that strands the amount on a continuation page.
+    const multiline = extractPdfText(
+      await renderContractPdf(
+        {
+          ...base,
+          paymentMilestones: [
+            {
+              label: `Progress${"\n".repeat(59)}payment`,
+              amountCents: 284203,
+              amountPercent: null,
+              dueTrigger: "manual",
+              dueDate: null,
+            },
+          ],
+          paymentTermsNote: null,
+        },
+        { brand },
+      ),
+    );
+    expect(multiline).toContain("Progress payment");
+    expect(multiline).toMatch(/\$2,842(?!\.\d)/);
+  });
+
   it("renders the unsigned contract with a pending-signature stage and blank signature lines", async () => {
     const pdf = await renderContractPdf(
       {

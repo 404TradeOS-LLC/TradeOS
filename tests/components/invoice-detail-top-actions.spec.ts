@@ -22,16 +22,18 @@ test.beforeAll(async () => {
   test.setTimeout(120_000);
   directory = mkdtempSync(join(tmpdir(), 'tradeos-invoice-top-actions-'));
   writeFileSync(join(directory, 'transport.ts'), `
-    export const sendInvoiceAction=(data)=>{
+    export const sendInvoiceAction=(_prev,data)=>{
       window.topActionAttempts.push(Object.fromEntries(data.entries()));
-      return Promise.resolve();
+      return Promise.resolve(undefined);
     };
+    export const markInvoicePaidAction=sendInvoiceAction;
+    export const voidInvoiceAction=sendInvoiceAction;
   `);
   writeFileSync(join(directory, 'entry.tsx'), `
     import React from 'react';import {createRoot} from 'react-dom/client';
     import {InvoiceTopActions} from '@/app/(app)/projects/[id]/invoices/[invoiceId]/top-actions';
     window.topActionAttempts=[];
-    createRoot(document.getElementById('root')).render(<InvoiceTopActions isDraft projectId='synthetic-project' invoiceId='invoice-1'/>);
+    createRoot(document.getElementById('root')).render(<InvoiceTopActions isDraft canSend projectId='synthetic-project' invoiceId='invoice-1' invoiceNumber={1043} customerEmail='customer@example.com' balanceLabel='$1,250.00'/>);
   `);
   writeFileSync(join(directory,'loader.cjs'),`const ts=require(${JSON.stringify(webRequire.resolve('typescript'))});module.exports=function(source){return ts.transpileModule(source,{compilerOptions:{jsx:ts.JsxEmit.ReactJSX,module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2020}}).outputText;};`);
   const webpack=webRequire('next/dist/compiled/webpack/webpack').webpack;
@@ -57,7 +59,12 @@ for (const width of [390, 1440]) {
       // Near the top of the page, not buried below the invoice body.
       expect((await send.boundingBox())!.y).toBeLessThan(200);
       expect((await pdf.boundingBox())!.y).toBeLessThan(200);
+      // Send is confirm-before-submit: the first tap only opens the
+      // confirm step naming amount + recipient; nothing is sent yet.
       await send.click();
+      await expect(page.getByText(/Send invoice #1043/)).toBeVisible();
+      expect(await page.evaluate(() => window.topActionAttempts.length)).toBe(0);
+      await page.getByRole('button', { name: 'Confirm send', exact: true }).click();
       await expect.poll(() => page.evaluate(() => window.topActionAttempts.length)).toBe(1);
       expect(await page.evaluate(() => window.topActionAttempts[0])).toEqual({ invoiceId: 'invoice-1', projectId: 'synthetic-project' });
     } else {

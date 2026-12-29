@@ -120,6 +120,21 @@ test("scaleManualLinesForProgress keeps line totals summing exactly to the scale
   assert.equal(Math.round((total + Number.EPSILON) * 100) / 100, 9.9);
 });
 
+test("scaleManualLinesForProgress never makes a line negative when the residual exceeds one line", () => {
+  // Four 1 x $0.01 lines at 50%: each rounds to $0.01 against a $0.02
+  // scaled total. The -$0.02 residual must spread across lines, not
+  // drive the first line to -$0.01 (the strict API refuses negatives).
+  const lines = ["A", "B", "C", "D"].map((description) => ({
+    description, quantity: 1, unitOfMeasure: "each", unitPrice: 0.01,
+  }));
+  const scaled = scaleManualLinesForProgress(lines, "progress", "50");
+  assert.ok(scaled.every((line) => (line.lineTotal ?? -1) >= 0));
+  assert.equal(
+    Math.round(scaled.reduce((sum, line) => sum + (line.lineTotal ?? 0), 0) * 100),
+    2,
+  );
+});
+
 test("scaleManualLinesForProgress passes full invoices and invalid percentages through untouched", () => {
   const parsed = parseManualLineItems(manualForm([{ description: "Clean windows", quantity: "2", unitPrice: "50" }]));
   assert.ok(!("error" in parsed));

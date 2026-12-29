@@ -33,6 +33,33 @@ export async function loadAuthorizedBetaSnapshot<T>(
   return getSnapshot();
 }
 
+/**
+ * TTL cache + in-flight coalescing for the beta snapshot collector
+ * (Lane 8 sweep, Dec 26). One snapshot fans out to ~25 GitHub/Vercel
+ * fetches; without this, every operator page view — and any automation
+ * refreshing it — paid the full fan-out (Fluid CPU). The snapshot's own
+ * fetchedAt stays honest, so the board shows the age of what it renders.
+ * A rejected load is never cached: the next caller retries immediately.
+ */
+export function createCachedSnapshotLoader<T>(
+  load: () => Promise<T>,
+  ttlMs: number,
+  now: () => number = Date.now,
+): () => Promise<T> {
+  let cached: { value: T; loadedAt: number } | null = null;
+  let inFlight: Promise<T> | null = null;
+  return () => {
+    if (cached && now() - cached.loadedAt < ttlMs) return Promise.resolve(cached.value);
+    if (!inFlight) {
+      inFlight = load().then(
+        (value) => { cached = { value, loadedAt: now() }; inFlight = null; return value; },
+        (error: unknown) => { inFlight = null; throw error; },
+      );
+    }
+    return inFlight;
+  };
+}
+
 export type EvidenceState = 'verified' | 'blocked' | 'unverified';
 export type CheckState = { name: string; status: string; conclusion: string | null; url: string | null; appId?: number | null };
 export type RequiredCheckBinding = { name: string; integrationIds: number[] };

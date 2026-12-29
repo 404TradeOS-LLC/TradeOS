@@ -17,6 +17,7 @@ import {
 } from "./lib/evidence-artifacts.mjs";
 import { isAcceptedS052AdminRole } from "./lib/s052-admin-role.mjs";
 import { assessGapRecords } from "./lib/s081-pricing-policy.mjs";
+import { assessGapRecords as assessS102GapRecords } from "./lib/s102-payment-terms.mjs";
 import { INSTANCE_COLD_GAP, assessVerdicts } from "./lib/s094-performance.mjs";
 
 const outDir = process.env.BETA_EVIDENCE_DIR || "../artifacts/beta-evidence";
@@ -78,6 +79,9 @@ const s058InvoiceEvidence = await readJsonIfPresent(path.join(outDir, "s058-invo
 const s055ContractEvidence = await readJsonIfPresent(path.join(outDir, "s055-contract-report.json"));
 const s054ProposalEvidence = await readJsonIfPresent(path.join(outDir, "s054-proposal-report.json"));
 const s060TodayEvidence = await readJsonIfPresent(path.join(outDir, "s060-today-report.json"));
+const s061TodayEvidence = await readJsonIfPresent(path.join(outDir, "s061-today-report.json"));
+const s062UniversalCreateEvidence = await readJsonIfPresent(path.join(outDir, "s062-universal-create-report.json"));
+const s063CrmEvidence = await readJsonIfPresent(path.join(outDir, "s063-crm-report.json"));
 const s064AssemblyEvidence = await readJsonIfPresent(path.join(outDir, "s064-assembly-picker-report.json"));
 const s065TakeoffEvidence = await readJsonIfPresent(path.join(outDir, "s065-takeoff-report.json"));
 const s066FieldWorkspaceEvidence = await readJsonIfPresent(path.join(outDir, "s066-field-workspace-report.json"));
@@ -86,6 +90,7 @@ const s076SloEvidence = await readJsonIfPresent(path.join(outDir, "s076-slo-repo
 const s077OperatorEvidence = await readJsonIfPresent(path.join(outDir, "s077-operator-report.json"));
 const s081PricingPolicyEvidence = await readJsonIfPresent(path.join(outDir, "s081-pricing-policy-report.json"));
 const s094PerformanceEvidence = await readJsonIfPresent(path.join(outDir, "s094-performance-report.json"));
+const s102PaymentTermsEvidence = await readJsonIfPresent(path.join(outDir, "s102-payment-terms-report.json"));
 
 const viewportReports = {};
 for (const viewport of viewports) {
@@ -121,7 +126,7 @@ const isolationResult = isolation?.result === "PASS" ? "PASS" : "FAIL";
 const artifactResult = validation.ok ? "PASS" : "FAIL";
 
 const scenarioFailures = [];
-if (!["canonical", "s052", "s053", "s054", "s055", "s056", "s057", "s058", "s060", "s064", "s065", "s066", "s067", "s076", "s077", "s081", "s094", "beta_pdf"].includes(scenario)) scenarioFailures.push("unknown evidence scenario");
+if (!["canonical", "s052", "s053", "s054", "s055", "s056", "s057", "s058", "s060", "s061", "s062", "s063", "s064", "s065", "s066", "s067", "s076", "s077", "s081", "s094", "s102", "beta_pdf"].includes(scenario)) scenarioFailures.push("unknown evidence scenario");
 if (scenario === "beta_pdf") {
   for (const [name, report] of [["target", target], ["authentication", auth], ["tenant isolation", isolation]]) {
     if (!expectedRunId || report?.runId !== expectedRunId) scenarioFailures.push(`${name}: stale or missing run identity`);
@@ -616,7 +621,7 @@ if (scenario === "s054") {
 }
 
 
-// S055/S058/S060/S064/S066/S067 share the bounded-scenario validator shape: exact SHA
+// S055/S058/S060/S061/S062/S063/S064/S065/S066/S067/S076/S077/S081 share the bounded-scenario validator shape: exact SHA
 // correlation, tenant-isolation probes with positive controls, a fresh
 // PASS report carrying every named check, and retained screenshots at
 // the required widths. A missing check, stale report, or missing
@@ -784,6 +789,121 @@ const boundedScenarioGates = {
       ...["1440", "1024", "768", "390"].map((name) => [name, "09v", "s060-today-board"]),
       ...["1440", "390"].map((name) => [name, "09w", "s060-needs-you"]),
       ["390", "09x", "s060-technician-today"],
+    ],
+  },
+  s061: {
+    label: "S061",
+    shaMessage: "deployment identity: S061 certification requires exact SHA correlation",
+    evidence: s061TodayEvidence,
+    reportFile: "s061-today-report.json",
+    staleMessage: "today evidence: S061 Today report is stale or belongs to another run",
+    passMessage: "today evidence: S061 Today report did not pass",
+    checkPrefix: "today evidence: S061 check",
+    probes: ["foreign customer"],
+    foreignProjectControl: true,
+    checks: [
+      "ownerIdentityVerified",
+      "todayJobScheduledInOrgDay",
+      "overdueTaskSeeded",
+      "sentProposalSeeded",
+      "overdueInvoiceSeededCentExact",
+      "upcomingJobSeededTomorrow",
+      "overviewStructure1440",
+      "overviewStructure1024",
+      "overviewStructure768",
+      "overviewStructure390",
+      "noDuplicateRegions",
+      "comingUpSeededJob",
+      "needsYouSeededRecords",
+      "needsYouInvoiceBalanceCentExact",
+      "todayWorkSeededJob",
+      "refreshPreservesToday",
+      "truthfulRestrictedDiagnostics",
+      "foreignProjectFixtureVerified",
+      "foreignProjectInvisibleNonActionable",
+    ],
+    screenshots: [
+      ...["1440", "1024", "768", "390"].map((name) => [name, "09v", "s061-today-overview"]),
+      ...["1440", "390"].map((name) => [name, "09w", "s061-today-work"]),
+    ],
+  },
+  s062: {
+    label: "S062",
+    shaMessage: "deployment identity: S062 certification requires exact SHA correlation",
+    evidence: s062UniversalCreateEvidence,
+    reportFile: "s062-universal-create-report.json",
+    staleMessage: "universal create evidence: S062 Universal Create report is stale or belongs to another run",
+    passMessage: "universal create evidence: S062 Universal Create report did not pass",
+    checkPrefix: "universal create evidence: S062 check",
+    probes: ["foreign customer"],
+    foreignProjectControl: true,
+    checks: [
+      "ownerIdentityVerified",
+      "contextProjectSeeded",
+      "createMenuEstimateFirst",
+      "createMenuContextFreeHrefs",
+      "createMenu1440",
+      "createMenu1024",
+      "createMenu768",
+      "createMenu390",
+      "athenaEntryGateConsistent",
+      "estimateFromScopeContinuity",
+      "customerCreateLandsOnRecord",
+      "customerRecordRefreshPersists",
+      "jobIntentSurvivesProjectCreate",
+      "invoiceIntentQueueContext",
+      "changeOrderIntentQueueContext",
+      "taskIntentQueueContext",
+      "scheduleEntryLandsOnDispatch",
+      "projectContextHrefsPreserved",
+      "projectContextJobLandsOnJobForm",
+      "technicianIdentityVerified",
+      "technicianCreateMenuRefused",
+      "technicianCreateApiForbidden",
+      "foreignProjectFixtureVerified",
+      "foreignProjectInvisibleNonActionable",
+    ],
+    screenshots: [
+      ...["1440", "1024", "768", "390"].map((name) => [name, "09x", "s062-create-menu"]),
+      ...["1440", "390"].map((name) => [name, "09y", "s062-customer-record"]),
+      ["390", "09z", "s062-job-continuity"],
+    ],
+  },
+  s063: {
+    label: "S063",
+    shaMessage: "deployment identity: S063 certification requires exact SHA correlation",
+    evidence: s063CrmEvidence,
+    reportFile: "s063-crm-report.json",
+    staleMessage: "crm evidence: S063 CRM report is stale or belongs to another run",
+    passMessage: "crm evidence: S063 CRM report did not pass",
+    checkPrefix: "crm evidence: S063 check",
+    probes: ["foreign customer"],
+    foreignProjectControl: true,
+    checks: [
+      "ownerIdentityVerified",
+      "leadLaneSeededBeyondFive",
+      "followUpsSeededAssignedUnassigned",
+      "sentProposalSeeded",
+      "acceptedProposalAwardsProject",
+      "crmOverview1440",
+      "crmOverview1024",
+      "crmOverview768",
+      "crmOverview390",
+      "followUpOwnershipDisclosed",
+      "recentCustomerReachable",
+      "pipelineLanesVisible",
+      "sentProposalWholeDollarAmount",
+      "leadRecordsReachableDesktop",
+      "leadRecordsReachableMobile",
+      "awardedLinkLandsOnProject",
+      "refreshPreservesCrm",
+      "foreignProjectFixtureVerified",
+      "foreignProjectInvisibleNonActionable",
+    ],
+    screenshots: [
+      ...["1440", "1024", "768", "390"].map((name) => [name, "10a", "s063-crm-overview"]),
+      ["1440", "10b", "s063-crm-pipeline-expanded"],
+      ["390", "10c", "s063-crm-mobile-pipeline"],
     ],
   },
   s064: {
@@ -1067,6 +1187,52 @@ const boundedScenarioGates = {
     ],
     screenshots: [],
   },
+  s102: {
+    label: "S102",
+    shaMessage: "deployment identity: S102 certification requires exact SHA correlation",
+    evidence: s102PaymentTermsEvidence,
+    reportFile: "s102-payment-terms-report.json",
+    staleMessage: "payment terms evidence: S102 payment terms report is stale or belongs to another run",
+    passMessage: "payment terms evidence: S102 deposit and payment-schedule report did not pass",
+    checkPrefix: "payment terms evidence: S102 check",
+    // Cross-tenant/wrong-role/portal denial is proven inside the
+    // scenario (foreign owner + technician + other-customer portal
+    // fixtures); canonical capture + tenant isolation still run and
+    // must pass overall.
+    probes: [],
+    checks: [
+      "stagingTargetVerified",
+      "ownerIdentityVerified",
+      "technicianIdentityVerified",
+      "foreignOwnerIdentityVerified",
+      "estimateFinalizedCentExact",
+      "negativeSchedulesRefusedNoPartialWrite",
+      "termsAuthoredCentExact",
+      "proposalSentFrozenTerms",
+      "postSendEditPersistedLive",
+      "editAfterSendPortalStillFrozen",
+      "acceptanceFreezesBillingPlan",
+      "depositDueVisibility",
+      "fixedDateDueReadTime",
+      "portalScheduleRoundedWholeDollars",
+      "milestoneBillPartialPayTransitions",
+      "acceptedTermsImmutable409",
+      "contractSnapshotScheduleExact",
+      "contractPdfScheduleOrGapRecorded",
+      "technicianWriteDenied403",
+      "foreignTenantDenied",
+      "unauthenticatedDenied401",
+      "portalOwnOrgOnly",
+      "browserSurfaces1440",
+      "browserSurfaces390",
+      "observabilityGapsRecorded",
+    ],
+    screenshots: [
+      ...["1440", "390"].map((name) => [name, "09s", "s102-proposal-schedule"]),
+      ...["1440", "390"].map((name) => [name, "09t", "s102-billing-plan"]),
+      ...["1440", "390"].map((name) => [name, "09u", "s102-portal-schedule"]),
+    ],
+  },
 };
 
 if (boundedScenarioGates[scenario]) {
@@ -1119,6 +1285,15 @@ if (boundedScenarioGates[scenario]) {
     if (viewports.some((viewport) =>
       (viewportReports[viewport.name]?.checkpoints ?? []).some((entry) => entry.name === "downstream-state"))) {
       scenarioFailures.push("contract evidence: unexpected downstream workflow evidence in bounded s055 capture");
+    }
+  }
+  if (gate.foreignProjectControl) {
+    const projectProof = gate.evidence?.foreignProjectFixture;
+    const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+    if (projectProof?.fixtureVerified !== true || projectProof?.passed !== true ||
+        !uuid.test(projectProof?.projectId ?? "") || !uuid.test(projectProof?.smokeOrgId ?? "") || !uuid.test(projectProof?.ownerOrgId ?? "") ||
+        projectProof.ownerOrgId.toLowerCase() === projectProof.smokeOrgId.toLowerCase() || ![403, 404].includes(projectProof?.apiStatus)) {
+      scenarioFailures.push(`${gate.label.toLowerCase()} evidence: foreign project fixture existence and distinct tenant ownership were not proven`);
     }
   }
   if (scenario === "s064") {
@@ -1199,6 +1374,18 @@ if (boundedScenarioGates[scenario]) {
       s081PricingPolicyEvidence?.legs ?? {},
     )) {
       scenarioFailures.push(`pricing policy evidence: S081 ${problem}`);
+    }
+  }
+  if (scenario === "s102") {
+    // Exact gap records for legs main cannot support; no gap for an
+    // exercised leg (the contract-PDF leg is probed live). Reuse the
+    // scenario's own assessment — a substring check would wave through
+    // softened/unknown records.
+    for (const problem of assessS102GapRecords(
+      s102PaymentTermsEvidence?.gaps ?? [],
+      s102PaymentTermsEvidence?.legs ?? {},
+    )) {
+      scenarioFailures.push(`payment terms evidence: S102 ${problem}`);
     }
   }
   if (scenario === "s094") {
@@ -1291,11 +1478,15 @@ const metadata = {
     s058InvoiceEvidence: scenario === "s058" ? (s058InvoiceEvidence?.result ?? "FAIL") : null,
     s055ContractEvidence: scenario === "s055" ? (s055ContractEvidence?.result ?? "FAIL") : null,
     s060TodayEvidence: scenario === "s060" ? (s060TodayEvidence?.result ?? "FAIL") : null,
+    s061TodayEvidence: scenario === "s061" ? (s061TodayEvidence?.result ?? "FAIL") : null,
+    s062UniversalCreateEvidence: scenario === "s062" ? (s062UniversalCreateEvidence?.result ?? "FAIL") : null,
+    s063CrmEvidence: scenario === "s063" ? (s063CrmEvidence?.result ?? "FAIL") : null,
     s065TakeoffEvidence: scenario === "s065" ? (s065TakeoffEvidence?.result ?? "FAIL") : null,
     s076SloEvidence: scenario === "s076" ? (s076SloEvidence?.result ?? "FAIL") : null,
     s077OperatorEvidence: scenario === "s077" ? (s077OperatorEvidence?.result ?? "FAIL") : null,
     s081PricingPolicyEvidence: scenario === "s081" ? (s081PricingPolicyEvidence?.result ?? "FAIL") : null,
     s094PerformanceEvidence: scenario === "s094" ? (s094PerformanceEvidence?.result ?? "FAIL") : null,
+    s102PaymentTermsEvidence: scenario === "s102" ? (s102PaymentTermsEvidence?.result ?? "FAIL") : null,
     viewports: Object.fromEntries(viewports.map((viewport) => [viewport.width, viewportResult(viewport.name)])),
   },
   screenshotCount: captured.length,

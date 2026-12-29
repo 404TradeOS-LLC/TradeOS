@@ -153,3 +153,7 @@ PDF rendering loads pdfkit lazily at render time (`app/modules/documents/pdfkit-
 ## Document frame.css deployed-path resolution — 2026-12-21
 
 `getFrameCss()` (`app/modules/documents/frame.ts`) resolves `frame.css` module-relative (`resolveFrameCssPath()`) instead of cwd-relative. In the Vercel deployment `@vercel/node` keys `includeFiles` relative to the repo root, so the stylesheet lands at `/var/task/app/modules/documents/frame.css`; the old cwd-relative lookup (`/var/task/modules/documents/frame.css`) ENOENT-500'd staff and portal closeout-document renders (s069 evidence run 50917554772, E2/F2). Module-relative resolution is correct in both the repo and deployed layouts, and a genuinely missing file still fails loudly — no silent fallback styling.
+
+## Repeated-header text-style preservation — 2026-12-28
+
+`repeatHeaderOnNewPages` (`app/modules/documents/pdf-copperline.ts`) now saves/restores the PDF graphics state around the repeated brand header and explicitly reapplies PDFKit's JS font, size, and fill-color state (which save/restore does not cover), so content interrupted by a page break (e.g. a multiline payment-terms note) continues in its original style instead of inheriting the header's. The cursor below the header is preserved explicitly.

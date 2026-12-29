@@ -12,23 +12,91 @@ import { requireOrgId, requirePermissions } from "../requestContext";
 import { commaSeparatedEnum } from "../queryParams";
 import { estimateStatuses } from "../../domain";
 import { estimateCostTypes } from "../../modules/estimate-engine/types";
+import { finiteNonnegative, finitePositive } from "../moneySchemas";
 
 const service = new TransactionalEstimateEngineService();
+
+// Lane B (Dec 26 job-add audit): estimate money/percent fields must be
+// finite and inside their column bounds — quantity/unitCost are
+// Decimal(12, 4), percents Decimal(5, 2). z.coerce would otherwise
+// accept "Infinity" and overflow values that only fail at the DB.
+// Bounds mirror the existing costbook/ai-estimate-assist conventions;
+// the service re-checks for non-HTTP callers.
+const percentField = finiteNonnegative.max(999.99);
+const quantityField = finitePositive.max(1_000_000);
+const unitCostField = finiteNonnegative.max(99_999_999.9999);
 const activityService = new ActivityTimelineService();
 
-const listQueueQuerySchema = z.object({
+export const estimateListQueueQuerySchema = z.object({
   status: commaSeparatedEnum(z.enum(estimateStatuses)),
   updatedAfter: z.string().datetime().optional(),
   updatedBefore: z.string().datetime().optional(),
   limit: z.coerce.number().int().min(1).max(50).optional(),
   cursor: z.string().optional(),
+}).strict();
+
+export const estimateCreateSchema = z.object({
+  projectId: z.guid(),
+  overheadPct: percentField.optional(),
+}).strict();
+
+export const estimateAddLineItemSchema = z
+  .object({
+    costItemId: z.guid().optional(),
+    assemblyId: z.guid().optional(),
+    quantity: quantityField,
+    description: z.string().trim().min(1).max(500).optional(),
+    section: z.string().trim().min(1).max(120).optional(),
+    costType: z.enum(estimateCostTypes).optional(),
+    unitOfMeasure: z.string().trim().min(1).max(40).optional(),
+    // Catalog unit costs may carry sub-cent precision; totals round
+    // where they are formed, not at this boundary.
+    unitCost: unitCostField.optional(),
+    taxable: z.boolean().optional(),
+    sourceKey: z.string().trim().min(1).max(200).optional(),
+  })
+  .strict()
+  .refine((v) => {
+    if (v.costItemId || v.assemblyId) return Boolean(v.costItemId) !== Boolean(v.assemblyId);
+    // Walkthrough P2 (Dec 9, 2026): a custom labor line may omit the
+    // unit cost — the service resolves the org's default labor rate
+    // from Settings > Pricing, or rejects with a clear 400 when none
+    // is configured. Non-labor custom lines still require a unit cost.
+    return Boolean(v.description && v.unitOfMeasure && (v.unitCost != null || v.costType === "labor"));
+  }, {
+    message: "Provide one catalog item or a custom description, unit, and unit cost (labor lines may use the organization's default labor rate)",
+  });
+
+export const estimateUpdateLineItemSchema = z.object({
+  description: z.string().trim().min(1).max(500).optional(),
+  section: z.string().trim().min(1).max(120).optional(),
+  costType: z.enum(estimateCostTypes).optional(),
+  unitOfMeasure: z.string().trim().min(1).max(40).optional(),
+  quantity: quantityField.optional(),
+  unitCost: unitCostField.optional(),
+  taxable: z.boolean().optional(),
+}).strict().refine((value) => Object.keys(value).length > 0, { message: "At least one line item field is required" });
+
+export const estimateUpdateSchema = z.object({
+  overheadPct: z.number().finite().min(0).max(999.99).optional(),
+  taxPct: z.number().finite().min(0).max(100).optional(),
+  exclusionsReviewed: z.boolean().optional(),
+  priceSourcesReviewed: z.boolean().optional(),
+}).strict().refine((value) => Object.keys(value).length > 0, { message: "At least one estimate setting is required" });
+
+export const estimatePricingModeSchema = z.object({
+  mode: z.enum(["markup", "targetMargin"]),
+  markupPct: percentField.optional(),
+  targetMarginPct: z.number().finite().min(0).max(99.99).optional(),
+}).strict().superRefine((value, ctx) => {
+  if (value.mode === "markup" && value.markupPct == null) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["markupPct"], message: "markupPct is required for markup mode" });
+  if (value.mode === "targetMargin" && value.targetMarginPct == null) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["targetMarginPct"], message: "targetMarginPct is required for target-margin mode" });
 });
 
 export const estimateEngineController = {
   async create(req: Request, res: Response) {
     const auth = requirePermissions(req, ["crm.write"]);
-    const schema = z.object({ projectId: z.guid(), overheadPct: z.coerce.number().min(0).optional() });
-    const estimate = await service.create({ ...schema.parse(req.body), orgId: requireOrgId(req) });
+    const estimate = await service.create({ ...estimateCreateSchema.parse(req.body), orgId: requireOrgId(req) });
     await activityService.record({
       orgId: requireOrgId(req),
       entityType: "estimate",
@@ -88,7 +156,7 @@ export const estimateEngineController = {
 
   async listOrganizationQueue(req: Request, res: Response) {
     requirePermissions(req, ["crm.read"]);
-    const query = listQueueQuerySchema.parse(req.query);
+    const query = estimateListQueueQuerySchema.parse(req.query);
     res.json(
       await service.listOrganizationQueue({
         orgId: requireOrgId(req),
@@ -103,30 +171,7 @@ export const estimateEngineController = {
 
   async addLineItem(req: Request, res: Response) {
     const auth = requirePermissions(req, ["crm.write"]);
-    const schema = z
-      .object({
-        costItemId: z.guid().optional(),
-        assemblyId: z.guid().optional(),
-        quantity: z.coerce.number().positive(),
-        description: z.string().trim().min(1).max(500).optional(),
-        section: z.string().trim().min(1).max(120).optional(),
-        costType: z.enum(estimateCostTypes).optional(),
-        unitOfMeasure: z.string().trim().min(1).max(40).optional(),
-        unitCost: z.coerce.number().min(0).optional(),
-        taxable: z.boolean().optional(),
-        sourceKey: z.string().trim().min(1).max(200).optional(),
-      })
-      .refine((v) => {
-        if (v.costItemId || v.assemblyId) return Boolean(v.costItemId) !== Boolean(v.assemblyId);
-        // Walkthrough P2 (Dec 9, 2026): a custom labor line may omit the
-        // unit cost — the service resolves the org's default labor rate
-        // from Settings > Pricing, or rejects with a clear 400 when none
-        // is configured. Non-labor custom lines still require a unit cost.
-        return Boolean(v.description && v.unitOfMeasure && (v.unitCost != null || v.costType === "labor"));
-      }, {
-        message: "Provide one catalog item or a custom description, unit, and unit cost (labor lines may use the organization's default labor rate)",
-      });
-    const body = schema.parse(req.body);
+    const body = estimateAddLineItemSchema.parse(req.body);
     const lineItem = await service.addLineItem({ estimateId: req.params.id, ...body, orgId: requireOrgId(req) });
     await activityService.record({
       orgId: requireOrgId(req),
@@ -147,16 +192,7 @@ export const estimateEngineController = {
 
   async updateLineItem(req: Request, res: Response) {
     const auth = requirePermissions(req, ["crm.write"]);
-    const schema = z.object({
-      description: z.string().trim().min(1).max(500).optional(),
-      section: z.string().trim().min(1).max(120).optional(),
-      costType: z.enum(estimateCostTypes).optional(),
-      unitOfMeasure: z.string().trim().min(1).max(40).optional(),
-      quantity: z.coerce.number().positive().optional(),
-      unitCost: z.coerce.number().min(0).optional(),
-      taxable: z.boolean().optional(),
-    }).refine((value) => Object.keys(value).length > 0, { message: "At least one line item field is required" });
-    const body = schema.parse(req.body);
+    const body = estimateUpdateLineItemSchema.parse(req.body);
     const lineItem = await service.updateLineItem({ estimateId: req.params.id, lineItemId: req.params.lineItemId, ...body, orgId: requireOrgId(req) });
     await activityService.record({
       orgId: requireOrgId(req), entityType: "estimate", entityId: req.params.id,
@@ -168,13 +204,7 @@ export const estimateEngineController = {
 
   async updateEstimate(req: Request, res: Response) {
     const auth = requirePermissions(req, ["crm.write"]);
-    const schema = z.object({
-      overheadPct: z.coerce.number().min(0).max(999.99).optional(),
-      taxPct: z.coerce.number().min(0).max(100).optional(),
-      exclusionsReviewed: z.boolean().optional(),
-      priceSourcesReviewed: z.boolean().optional(),
-    }).refine((value) => Object.keys(value).length > 0, { message: "At least one estimate setting is required" });
-    const body = schema.parse(req.body);
+    const body = estimateUpdateSchema.parse(req.body);
     const estimate = await service.updateEstimate({ estimateId: req.params.id, ...body, orgId: requireOrgId(req) });
     await activityService.record({
       orgId: requireOrgId(req), entityType: "estimate", entityId: estimate.id,
@@ -201,15 +231,7 @@ export const estimateEngineController = {
 
   async setPricingMode(req: Request, res: Response) {
     const auth = requirePermissions(req, ["crm.write"]);
-    const schema = z.object({
-      mode: z.enum(["markup", "targetMargin"]),
-      markupPct: z.coerce.number().min(0).optional(),
-      targetMarginPct: z.coerce.number().min(0).max(99.99).optional(),
-    }).superRefine((value, ctx) => {
-      if (value.mode === "markup" && value.markupPct == null) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["markupPct"], message: "markupPct is required for markup mode" });
-      if (value.mode === "targetMargin" && value.targetMarginPct == null) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["targetMarginPct"], message: "targetMarginPct is required for target-margin mode" });
-    });
-    const body = schema.parse(req.body);
+    const body = estimatePricingModeSchema.parse(req.body);
     const estimate = await service.setPricingMode({ estimateId: req.params.id, ...body, orgId: requireOrgId(req) });
     await activityService.record({
       orgId: requireOrgId(req),

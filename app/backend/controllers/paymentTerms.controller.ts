@@ -33,6 +33,14 @@ export const paymentTermsSchema = z
 
 const waiveSchema = z.object({ reason: z.string().trim().min(3).max(500) }).strict();
 
+const splitSchema = z
+  .object({
+    firstAmountCents: z.number().int().positive(),
+    firstLabel: z.string().trim().min(1).max(120).optional(),
+    secondLabel: z.string().trim().min(1).max(120).optional(),
+  })
+  .strict();
+
 export const paymentTermsController = {
   async getTerms(req: Request, res: Response) {
     requirePermissions(req, ["billing.read"]);
@@ -92,6 +100,13 @@ export const paymentTermsController = {
       ),
     );
   },
+  async splitMilestone(req: Request, res: Response) {
+    requirePermissions(req, ["billing.write"]);
+    const input = splitSchema.parse(req.body);
+    res.status(201).json(
+      await service.splitMilestone(req.params.milestoneId, requireOrgId(req), input, requireAuthContext(req).userId),
+    );
+  },
   async getOrgDefaults(req: Request, res: Response) {
     requirePermissions(req, ["billing.read"]);
     res.json(await service.getOrgDefaults(requireOrgId(req)));
@@ -105,5 +120,10 @@ export const paymentTermsController = {
         paymentTermsNote: input.paymentTermsNote ?? null,
       }),
     );
+  },
+  async deleteOrgDefaults(req: Request, res: Response) {
+    requirePermissions(req, ["documents.manage"]);
+    await service.deleteOrgDefaults(requireOrgId(req));
+    res.status(204).send();
   },
 };

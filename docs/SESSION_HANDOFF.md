@@ -12,7 +12,15 @@ related_docs:
   - docs/agent-prompts/NEXT_SPRINT_PROTOCOL.md
 ---
 
+## S094 remaining-optimization audit — 2026-12-27
+
+- Main `2e0b3f224`; S094 sole READY, not DONE; rendered Today last retained p50 2637/2511 ms vs 2500 ms budget (run 51603340965, pre-round-3); bootstrap aggregate (#1613, `0f6cddb96`) remains conditional fallback only if evidence fails again; evidence serving-gated until 2027-01-23.
+- Deduped vs drafts #1611–#1662: one safe local optimization remained — `GET /api/v1/billing-milestones/due` (S102 #1604 Today queue read, added after round 3) was missing from `databaseSession`'s read fan-out allowlist and queued on the shared pool alone. Branch `perf/s094-remaining-dec27` allowlists it (GET-only exact path; writes + read-after-write exclusions stay shared; identical RLS/gates/shape), with the rejected alternatives recorded in CURRENT_STATE. Draft PR with `status:do-not-merge`; no merge/deploy.
+- Next: when serving returns, merge at the bar, promote, retained `s094` evidence at exact SHA; only if it still breaches does the bootstrap fallback come off the shelf.
+
 ## S094 performance repair round 3 — 2026-12-24
+
+- Lane B Dec 25 (local/unpushed, worktree `tradeos-lane-b-s050-s102`, base main `2e0b3f224`): S102 gaps (milestone split, clear org defaults, dark fixed-date cron, credit COs, contract-PDF frozen milestone snapshot) + S050 readiness contract/plan. S050 stays PLANNED: S048 DONE gate (founder PENDING execution-record rows) and sole-READY S094 both block promotion. Zero deploys/pushes; cron flag `PAYMENT_TERMS_FIXED_DATE_CRON_ENABLED` off with no vercel.json entry until staging proof after serving returns (2027-01-23).
 
 - Retained `s094` run 51603340965 (staging `cea1bb77`, #1601 round 2 merged in) failed only rendered Today: 1440 p50 2637.3/2500ms, 390 p50 2510.7/2500ms (p95s within 5000ms, 5 samples); other ten budgets PASS incl. costbook-search-concurrent p50 1020.4/1500ms. S094 remains sole READY, not DONE; budgets/sample floors unchanged (Billy: optimize, never loosen).
 - Root cause: queue width. Round 2 pipelined auth vs handler but left auth resolution 1-wide — Today's ~14 authenticated requests each serialize a resolution transaction (BEGIN, two set_config, user + membership selects, COMMIT) on the single auth connection before their handler transaction starts; handler transactions queue ~6-deep on each of two connections; hero project read and first-run/field GETs still queue on the shared pool alone. Decoration is not the tail: geocode/weather are revalidate-cached and fail-soft capped.
@@ -95,6 +103,11 @@ related_docs:
 - S064 retained full `s064` run 50910693241 PASSED on the same staging SHA/inputs. S064 DONE in backlog; S065 dependency satisfied.
 - S066 run 50908133187 and S067 run 50909342731 FAILED on evidence-script soft-navigation races (no product defect); fixes pushed as PR #1541 after the deployment guard cleared. S066/S067 stay IN_REVIEW until retained PASS.
 - S055 promoted sole READY (dep S054 DONE; decline/expiry certify-as-is per Billy Dec 21; plan `docs/architecture/S055_CONTRACT_SIGNATURE_CERTIFICATION_PLAN.md`). S060 and S065 are also dependency-eligible but higher-numbered — PLANNED under the sole-READY invariant, promote in backlog order. S055 implementation auto-started from the chain-prep lane (`0770f877`) onto current main; do not duplicate. Beta posture unchanged: founder dogfooding only.
+
+## S061/S062/S063 evidence scenarios built — 2026-12-21
+
+- Bounded Beta Evidence scenarios `s061`, `s062`, and `s063` built in one batch (guard-aware; one staging promotion serves all three): capture modules `s061-today-evidence.mjs`, `s062-universal-create-evidence.mjs`, `s063-crm-evidence.mjs` over shared `lib/scenario-session.mjs` plus `lib/foreign-project.mjs`; workflow options, runner/capture allowlists, forced SHA correlation, validator gates, and preflight/full fixture gates extended; contract tests use real innerText-shaped fixtures (CSS-uppercased eyebrows, CRM whole-dollar vs Today cent-exact invoice balance, exact-href/visibility-scoped locators for repeated labels); contracts in `docs/testing/S06{1,2,3}_*_EVIDENCE.md`. No new secrets (foreign project/owner reused; S056 technician for `s062`), no product/schema/permission change.
+- All three remain `IN_REVIEW`. Landing sequence: merge on exact-head green, one staging promotion (nine-file delta preserved, guard checked), update `BETA_RC_DEPLOYMENT_SHA`, then sequential full dispatches — `s063` first (S052/S054 DONE; flip on retained PASS), then `s062` (S058 prerequisite DONE 2026-12-21; DONE flip waits its own retained PASS), then `s061` (S060 prerequisite DONE 2026-12-22; DONE flip waits its own retained structural evidence) (`target_environment=staging`, `use_test_org=true`, TEST Org `smoke_org_id`, staging `expected_sha`). Rebased onto current main 2026-12-23 (Billy git go-ahead): union-merged with the S055/S060/S065/S076/S077/S081 scenarios, `lib/foreign-project.mjs` unified on main's `verifyForeignProjectIsolation`, and the S061 no-duplicate-regions count adapted to the #1563 canonical Today stats panel ("Active jobs" exactly twice: panel subline + stat). Beta posture unchanged: founder dogfooding only.
 
 ## Joist steal-list queued S101–S103 — 2026-12-21
 

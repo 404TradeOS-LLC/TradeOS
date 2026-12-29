@@ -48,6 +48,19 @@ export function isStatedTotalLaborOnly(
   );
 }
 
+/**
+ * Stated-total variance (design §3): statedTotal − Σ lineAmounts,
+ * round2 cents. The line sum is the estimate's subtotalCost — NOT
+ * totalPrice, which adds overhead/markup/tax on top. The backend
+ * finalize gate compares against subtotalCost; the builder must use
+ * the same basis or it reports a variance the gate does not see (and
+ * vice versa) whenever markup/overhead/tax is non-zero (Lane B,
+ * Dec 26 job-add audit).
+ */
+export function statedTotalVariance(statedTotal: number, lineSum: number): number {
+  return Math.round((statedTotal - lineSum) * 100) / 100;
+}
+
 export type PriceReadinessLine = Pick<
   EstimateLineItem,
   "priceReadiness" | "costType" | "description" | "unitOfMeasure" | "lineCost"

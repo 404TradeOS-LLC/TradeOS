@@ -72,7 +72,7 @@ Change-order reads require `billing.read`; change-order creation, edits, line-it
 
 S008 changes estimate lifecycle normalization only. It does not change estimate permissions, roles, organization scoping, or the existing `crm.read`/`crm.write` boundaries.
 
-S094 rounds 2–3 change no permissions: auth resolution moving to the dedicated auth pools (round-robined two-wide in round 3), the read fan-out pool round-robin for allowlisted GETs (three-wide in round 3), and capabilities mounting before `databaseSession` (still behind `requireAuth`) alter only which pooled connection a transaction runs on — role gates, membership checks, and forced RLS are identical.
+S094 rounds 2–3 change no permissions: auth resolution moving to the dedicated auth pools (round-robined two-wide in round 3), the read fan-out pool round-robin for allowlisted GETs (three-wide in round 3; 2026-12-27 audit adds the S102 `GET /api/v1/billing-milestones/due` Today queue read, `billing.read` gate unchanged), and capabilities mounting before `databaseSession` (still behind `requireAuth`) alter only which pooled connection a transaction runs on — role gates, membership checks, and forced RLS are identical.
 
 The Dispatch week calendar (#1396) changes no permissions: job reads keep the existing jobs RLS narrowing, and dated tasks render through the existing `crm.read` org task feed (now with an optional due-date window). Scheduled site visits on the same board (#1401) likewise render through a `crm.read` org-scoped feed (`GET /api/v1/projects/site-visits`) inside the existing auth/RLS session stack; no new permission or role.
 
@@ -221,6 +221,8 @@ The supplier price-sync endpoint uses a platform Cron bearer secret; this does *
 
 ## Validation runtime and permissions
 
+Strict money-router schemas (Dec 27 audit) change validation only, never authorization: permission and role checks run exactly as before, and a caller-supplied `orgId` (or any unknown key) in a money-router body/query is now a 400 rather than a silently stripped field. No role gains or loses a permission.
+
 The Zod 4 security migration preserves the previous identifier shape contract using `z.guid()`. Parsing a nil/legacy identifier conveys no authority: JWT identity, organization membership, domain permissions, parent-record checks and forced RLS are unchanged. Customer portal identity and technician assignment restrictions remain in force. No role or permission is added by this dependency repair. See `docs/architecture/API_VALIDATION_RUNTIME_UPGRADE.md` for dependency versions, verification and rollback.
 
 ## Personal field-task ownership and status updates (2026-10-27)
@@ -337,4 +339,4 @@ and Supabase `session_id`-bound proof, org `mfa_policy` default
 `optional`. Enablement still requires staging migration + evidence,
 key placement, Billy-approved production migration, and Billy's own
 enrollment custody step.
-S102 payment terms (prep, local only, 2026-12-21): terms/plan reads require `billing.read`; terms authoring and org defaults require `documents.manage`; milestone bill/mark-due/waive require `billing.write`. Portal customers read only their own project's terms/plan under restrictive RLS scope policies and may insert the frozen plan/milestones only inside their own proposal-acceptance transaction; they get no update/delete on any S102 table and no pay action (S103).
+S102 payment terms (prep, local only, 2026-12-21): terms/plan reads require `billing.read`; terms authoring and org defaults require `documents.manage`; milestone bill/mark-due/waive require `billing.write`. Portal customers read only their own project's terms/plan under restrictive RLS scope policies and may insert the frozen plan/milestones only inside their own proposal-acceptance transaction; they get no update/delete on any S102 table and no pay action (S103). Lane B (2026-12-25, local/unpushed, no migration): milestone split, clear org defaults, dark fixed-date cron sweep (flag off, no vercel.json entry), credit change orders end to end, contract PDF renders the frozen milestone snapshot; S050 readiness contract written in the backlog + `docs/architecture/S050_LAUNCH_STABILIZATION_PLAN.md` (S050 stays PLANNED behind S048 DONE + READY-slot gates).

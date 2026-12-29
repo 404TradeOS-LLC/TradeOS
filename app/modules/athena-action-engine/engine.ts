@@ -64,6 +64,14 @@ export interface AthenaActionEngineDeps {
   toolRegistry: Pick<AthenaToolRegistry, "resolve">;
   approvalVerifier?: AthenaApprovalVerifier;
   idempotencyStore?: AthenaIdempotencyStore;
+  // Audit finding 14 wiring (dark, default off): when exactly true, a
+  // resolved tool declaring confirmationPolicy "contextual"/"always"
+  // requires a verified approval at this execution boundary even if the
+  // supplied permission decision says "allow" (defense in depth — the
+  // kernel's A4 gate applies the same rule, but a caller bypassing it
+  // must not execute ungated). Absent/false preserves the armed
+  // no-approval behavior exactly (founder decision, Dec 4, 2026).
+  confirmationPolicyEnabled?: boolean;
 }
 
 interface ZodLikeSchema {
@@ -297,7 +305,15 @@ export async function executeAthenaAction<TInput = unknown, TData = unknown>(dep
     toolCategoryForAudit = tool.category;
     authoritativeRisk = tool.risk;
     compensationPolicy = tool.compensationPolicy;
-    approvalRequirement = decision.decision === "approval_required" ? "required" : "not_required";
+    // Audit finding 14: confirmation gating reads the resolved tool's own
+    // declared policy (never a caller-supplied value), and anything other
+    // than "never" gates — including an invalid value a registry bypass
+    // let through — so enabled mode fails closed. Default off: this is
+    // exactly the pre-wiring approvalRequirement.
+    const confirmationApprovalRequired =
+      deps.confirmationPolicyEnabled === true && decision.decision === "allow" && tool.confirmationPolicy !== "never";
+    const approvalRequired = decision.decision === "approval_required" || confirmationApprovalRequired;
+    approvalRequirement = approvalRequired ? "required" : "not_required";
 
     // Step 4 - deny fails immediately, before any input validation,
     // hashing, or approval work.
@@ -336,7 +352,7 @@ export async function executeAthenaAction<TInput = unknown, TData = unknown>(dep
     // step it was never scoped to, so approvalId, idempotencyKey, planId,
     // and stepId are all required together before verification is even
     // attempted.
-    if (decision.decision === "approval_required") {
+    if (approvalRequired) {
       if (!request.approvalId || !request.idempotencyKey || !request.planId || !request.stepId) {
         transition("awaiting_approval");
         throw athenaActionApprovalRequiredError(correlationId);

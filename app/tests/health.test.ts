@@ -476,4 +476,63 @@ describe("production health surfaces", () => {
       missingColumns: ["contracts.signature_ip_reported"],
     });
   });
+
+  it("coalesces concurrent readiness probes into one transaction, then re-probes", async () => {
+    // Fluid CPU audit: concurrent /ready hits share one in-flight probe;
+    // a call after it settles must probe again (no cached readiness).
+    let releaseProbe: (rows: unknown[]) => void = () => undefined;
+    queryRawUnsafe.mockResolvedValueOnce([]);
+    queryRawUnsafe.mockResolvedValueOnce([{ "?column?": 1 }]);
+    queryRawUnsafe.mockImplementationOnce(
+      () => new Promise((resolve) => { releaseProbe = resolve as (rows: unknown[]) => void; }),
+    );
+    const first = checkReadiness(new Date("2026-12-25T20:00:00.000Z"));
+    const second = checkReadiness(new Date("2026-12-25T20:00:00.000Z"));
+    // Let both callers reach the probe before releasing it.
+    await new Promise((resolve) => setImmediate(resolve));
+    releaseProbe([]);
+    const [a, b] = await Promise.all([first, second]);
+    expect(a.status).toBe("not_ready"); // empty schema result, both callers
+    expect(b.status).toBe("not_ready");
+    expect(transaction).toHaveBeenCalledTimes(1);
+
+    queryRawUnsafe.mockResolvedValueOnce([]);
+    queryRawUnsafe.mockResolvedValueOnce([{ "?column?": 1 }]);
+    queryRawUnsafe.mockResolvedValueOnce([]);
+    await checkReadiness(new Date("2026-12-25T20:00:01.000Z"));
+    expect(transaction).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("readiness probe coalescing", () => {
+  beforeEach(() => { jest.clearAllMocks(); });
+
+  it("shares one probe across concurrent callers and re-probes after it settles", async () => {
+    let release: ((rows: unknown) => void) | undefined;
+    queryRawUnsafe.mockImplementation(
+      () => new Promise((resolve) => { release = resolve; }),
+    );
+    const first = checkReadiness(new Date("2026-12-26T23:00:00.000Z"));
+    const second = checkReadiness(new Date("2026-12-26T23:00:01.000Z"));
+    const third = checkReadiness(new Date("2026-12-26T23:00:02.000Z"));
+    expect(second).toBe(first);
+    expect(third).toBe(first);
+    expect(transaction).toHaveBeenCalledTimes(1);
+
+    // Drain the probe: SET LOCAL, SELECT 1, then the schema lookup (empty
+    // result -> not_ready, which still proves the shared verdict path).
+    for (let i = 0; i < 3; i++) {
+      await Promise.resolve();
+      release?.([]);
+    }
+    const payload = await first;
+    expect(payload.timestamp).toBe("2026-12-26T23:00:00.000Z");
+    expect(payload.status).toBe("not_ready");
+
+    // No post-settle caching: the next caller opens a fresh probe.
+    queryRawUnsafe.mockReset();
+    queryRawUnsafe.mockResolvedValue([]);
+    await checkReadiness(new Date("2026-12-26T23:00:03.000Z"));
+    expect(transaction).toHaveBeenCalledTimes(2);
+  });
 });

@@ -842,3 +842,59 @@ describe("athena action engine - executeAthenaAction", () => {
     } finally { warnSpy.mockRestore(); errorSpy.mockRestore(); }
   });
 });
+
+describe("athena action engine - confirmationPolicy wiring (audit finding 14, dark)", () => {
+  it.each(["contextual", "always"] as const)("armed default: %s low-risk tool executes on an allow decision with gating absent or off", async (confirmationPolicy) => {
+    for (const confirmationPolicyEnabled of [undefined, false]) {
+      const registry = createAthenaToolRegistry();
+      let executed = 0;
+      registry.register(createEchoFixtureTool({ confirmationPolicy, onExecuted: () => { executed += 1; } }));
+      const outcome = await executeAthenaAction({ toolRegistry: registry, confirmationPolicyEnabled }, buildRequest());
+      expect(executed).toBe(1);
+      expect(outcome.result.state).toBe("succeeded");
+      expect(outcome.action.approvalRequirement).toBe("not_required");
+    }
+  });
+
+  it.each(["contextual", "always"] as const)("enabled: %s tool does not execute on allow alone - awaits a verified approval", async (confirmationPolicy) => {
+    const registry = createAthenaToolRegistry();
+    let executed = 0;
+    registry.register(createEchoFixtureTool({ confirmationPolicy, onExecuted: () => { executed += 1; } }));
+    const outcome = await executeAthenaAction({ toolRegistry: registry, confirmationPolicyEnabled: true }, buildRequest());
+    expect(executed).toBe(0);
+    expect(outcome.result.state).toBe("awaiting_approval");
+    expect(outcome.action.approvalRequirement).toBe("required");
+    expect(outcome.audit.reasonCode).toBe("approval_missing");
+  });
+
+  it("enabled: a valid bound approval lets a contextual low-risk tool execute", async () => {
+    const registry = createAthenaToolRegistry();
+    let executed = 0;
+    registry.register(createEchoFixtureTool({ confirmationPolicy: "contextual", onExecuted: () => { executed += 1; } }));
+    const approvals = grantedApprovalStore({ riskLevel: "low" });
+    const outcome = await executeAthenaAction(
+      { toolRegistry: registry, approvalVerifier: approvals, confirmationPolicyEnabled: true },
+      buildRequest({ approvalId: "approval-1", idempotencyKey: "key-1" })
+    );
+    expect(executed).toBe(1);
+    expect(outcome.result.state).toBe("succeeded");
+    expect(outcome.action.approvalRequirement).toBe("required");
+  });
+
+  it("enabled: 'never' tool executes without approval; deny decision still denies a contextual tool", async () => {
+    const registry = createAthenaToolRegistry();
+    registry.register(createEchoFixtureTool({ confirmationPolicy: "never" }));
+    const allowed = await executeAthenaAction({ toolRegistry: registry, confirmationPolicyEnabled: true }, buildRequest());
+    expect(allowed.result.state).toBe("succeeded");
+
+    const registry2 = createAthenaToolRegistry();
+    let executed = 0;
+    registry2.register(createEchoFixtureTool({ confirmationPolicy: "contextual", onExecuted: () => { executed += 1; } }));
+    const denied = await executeAthenaAction(
+      { toolRegistry: registry2, confirmationPolicyEnabled: true },
+      buildRequest({ permissionDecision: denyDecision() })
+    );
+    expect(executed).toBe(0);
+    expect(denied.result.state).toBe("denied");
+  });
+});

@@ -1100,7 +1100,7 @@ export function getProject(token: string, id: string, signal?: AbortSignal) {
       projectFiles: ProjectFile[];
       proposals: Proposal[];
       invoices: Array<Invoice & { lineItems: InvoiceLineItem[] }>;
-      contracts: Contract[];
+      contracts: ProjectDetailContract[];
       changeOrders: Array<ChangeOrder & { lineItems: ChangeOrderLineItem[] }>;
       tasks: ProjectTask[];
       jobs: JobSummary[];
@@ -1916,6 +1916,15 @@ export interface Contract {
   events: ContractEvent[];
 }
 
+// The project-detail endpoint (getProject) narrows its contract payload:
+// it does not fetch termsText (or the signature/snapshot detail fields)
+// and restores the omitted keys as null, so termsText is always null on
+// that route. Full-contract endpoints (getContract, listContractsByProject,
+// portal) still return the stored terms and keep the Contract type above.
+export type ProjectDetailContract = Omit<Contract, "termsText"> & {
+  termsText: string | null;
+};
+
 export function listContractsByProject(token: string, projectId: string) {
   return apiFetch<Contract[]>(`/api/v1/contracts/by-project/${projectId}`, { token }).then((contracts) =>
     contracts.map((contract) => ({ ...contract, status: normalizeStatus(contract.status, legacyContractStatusMap, contractStatuses, "draft") }))
@@ -2214,6 +2223,47 @@ export interface DispatchSummary {
 
 export function getDispatchSummary(token: string, options: { signal?: AbortSignal } = {}) {
   return apiFetch<DispatchSummary>("/api/v1/jobs/dispatch-summary", { token, signal: options.signal });
+}
+
+// S094 Today bootstrap aggregate: one authenticated request returning
+// every Today queue section (payloads verbatim from the individual
+// endpoints, per-section ready/unavailable/restricted state mirroring
+// loadTodayData's per-source semantics). Not yet consumed by
+// loadTodayData — staging evidence must prove the collapsed read
+// before the fan-out is retired.
+export type TodayBootstrapSection<T> =
+  | { state: "ready"; data: T }
+  | { state: "unavailable" }
+  | { state: "restricted" };
+
+export interface TodayBootstrapResponse {
+  generatedAt: string;
+  sections: {
+    settings: TodayBootstrapSection<OrganizationSettingsResponse>;
+    dispatchSummary: TodayBootstrapSection<DispatchSummary>;
+    schedule: TodayBootstrapSection<{ items: DispatchJob[]; total: number; complete: boolean }>;
+    overdueJobs: TodayBootstrapSection<{ items: DispatchJob[]; total: number; complete: boolean }>;
+    upcomingJobs: TodayBootstrapSection<{ items: DispatchJob[]; total: number; complete: boolean }>;
+    tasks: TodayBootstrapSection<OrganizationProjectTask[]>;
+    proposals: TodayBootstrapSection<WorkQueueResponse<ProposalQueueItem>>;
+    proposalsUnsigned: TodayBootstrapSection<WorkQueueResponse<ProposalQueueItem>>;
+    estimates: TodayBootstrapSection<WorkQueueResponse<EstimateQueueItem>>;
+    billingMilestones: TodayBootstrapSection<DueBillingMilestone[]>;
+    invoices: TodayBootstrapSection<WorkQueueResponse<InvoiceQueueItem>>;
+    approvals: TodayBootstrapSection<AthenaApprovalRecord[]>;
+    conflicts: TodayBootstrapSection<ScheduleConflictResult>;
+  };
+}
+
+export function getTodayBootstrap(
+  token: string,
+  options: { includeRecentUnsigned?: boolean; signal?: AbortSignal } = {},
+) {
+  const qs = options.includeRecentUnsigned ? "?includeRecentUnsigned=true" : "";
+  return apiFetch<TodayBootstrapResponse>(`/api/v1/today/bootstrap${qs}`, {
+    token,
+    signal: options.signal,
+  });
 }
 
 // Crew groups (beta fix-list item 16): named groups of crew members that

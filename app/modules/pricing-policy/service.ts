@@ -230,6 +230,15 @@ export class PricingPolicyService {
       if (estimate.status !== "draft") {
         throw new ApiError(409, `Estimate ${estimateId} is not in draft status and can no longer be modified`);
       }
+      // Stated-total drafts price at the contractor-stated total; a
+      // policy apply would layer markup/overhead on top while the
+      // finalize variance gate still passes (audit Dec 27 §5.1).
+      if ((estimate as { pricingBasis?: string | null }).pricingBasis === "stated-total") {
+        throw new ApiError(
+          409,
+          `Estimate ${estimateId} is a contractor-stated-total estimate: a pricing policy cannot be layered on top of the stated total. Duplicate it as a catalog estimate to price with a policy.`
+        );
+      }
       const rows = await prisma.organizationPricingPolicy.findMany({
         where: { orgId: actor.orgId, activatedAt: { not: null } },
         orderBy: [{ effectiveFrom: "desc" }, { version: "desc" }],

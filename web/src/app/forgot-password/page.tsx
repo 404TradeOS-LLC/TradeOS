@@ -22,11 +22,11 @@ export default function ForgotPasswordPage() {
           <form action={formAction} className="flex flex-col gap-4">
             <div className="flex flex-col gap-2">
               <Label htmlFor="email">Email</Label>
-              <Input id="email" name="email" type="email" autoComplete="email" required />
+              <Input id="email" name="email" type="email" autoComplete="email" required className="h-11" />
             </div>
             {state?.error && <p role="alert" className="text-sm text-destructive">{state.error}</p>}
             {state?.success && <p role="status" className="text-sm text-success">{state.success}</p>}
-            <Button type="submit" disabled={isPending}>
+            <Button type="submit" disabled={isPending} className="h-11">
               {isPending ? "Sending link…" : "Send reset link"}
             </Button>
           </form>

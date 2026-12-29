@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
-import { gatePromotion, nextSafeAction, evaluateChecks, prCardStatus, prStatusTileLabel, isBetaReadinessOperatorRole, parseRequiredCheckPolicy, commitStatusToCheck, collectLatestCommitStatuses, markReviewFetchFailure, isAuthorizedBetaOperator, loadAuthorizedBetaSnapshot, firstStagingDeployment, vercelDeploymentsNextCursor, releaseGates, type PrStatus } from './beta-control.ts';
+import { gatePromotion, nextSafeAction, evaluateChecks, prCardStatus, prStatusTileLabel, isBetaReadinessOperatorRole, parseRequiredCheckPolicy, commitStatusToCheck, collectLatestCommitStatuses, markReviewFetchFailure, isAuthorizedBetaOperator, loadAuthorizedBetaSnapshot, createCachedSnapshotLoader, firstStagingDeployment, vercelDeploymentsNextCursor, releaseGates, type PrStatus } from './beta-control.ts';
 
 const candidate: PrStatus = { number: 810, title:'Job handoff', url:'https://github.com/404TradeOS-LLC/TradeOS/pull/810', state:'open', head:'a'.repeat(40), base:'b'.repeat(40), draft:false, mergeable:true, behind:0, unresolvedThreads:0, review:'approved', checks:[{name:'CI', status:'completed', conclusion:'success', url:null}], requiredChecksKnown:true, requiredCheckNames:['CI'], error:null };
 
@@ -367,4 +367,27 @@ test('missing required evidence is unverified only when the collector failed', (
     checks: [{name:'CI',status:'in_progress',conclusion:null,url:null}],
   };
   assert.equal(prCardStatus(pending), 'blocked', 'an observed incomplete required check remains blocking');
+});
+
+test('cached snapshot loader coalesces concurrent loads and serves TTL hits without refetching', async () => {
+  let loads = 0;
+  let clock = 1_000;
+  const load = createCachedSnapshotLoader(async () => { loads += 1; return loads; }, 60_000, () => clock);
+  const [a, b] = await Promise.all([load(), load()]);
+  assert.equal(a, 1); assert.equal(b, 1); assert.equal(loads, 1);
+  clock += 59_999;
+  assert.equal(await load(), 1); assert.equal(loads, 1);
+  clock += 2;
+  assert.equal(await load(), 2); assert.equal(loads, 2);
+});
+
+test('cached snapshot loader never caches a rejection', async () => {
+  let loads = 0;
+  const load = createCachedSnapshotLoader(async () => {
+    loads += 1;
+    if (loads === 1) throw new Error('collector down');
+    return loads;
+  }, 60_000, () => 0);
+  await assert.rejects(load(), /collector down/);
+  assert.equal(await load(), 2);
 });

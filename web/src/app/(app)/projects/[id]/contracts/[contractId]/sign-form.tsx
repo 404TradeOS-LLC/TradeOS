@@ -19,10 +19,15 @@ export function SignContractForm({ contractId, projectId, portal = false }: { co
         <Label htmlFor="signerName">Signer name</Label>
         <Input id="signerName" name="signerName" required />
       </div>
-      <div className="flex flex-col gap-2">
-        <Label htmlFor="signerEmail">Signer email</Label>
-        <Input id="signerEmail" name="signerEmail" type="email" />
-      </div>
+      {/* Portal signing attributes the signature to the customer
+          record's email server-side; the portal schema is strict and
+          does not accept a signerEmail key. */}
+      {!portal && (
+        <div className="flex flex-col gap-2">
+          <Label htmlFor="signerEmail">Signer email</Label>
+          <Input id="signerEmail" name="signerEmail" type="email" />
+        </div>
+      )}
       <div className="flex flex-col gap-2">
         <Label>Drawn signature</Label>
         <SignaturePad inputName="signatureDataUrl" />

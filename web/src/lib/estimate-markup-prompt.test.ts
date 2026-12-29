@@ -458,3 +458,27 @@ test("overhead editor syncs pristine state after policy apply, preserves unsaved
   // No server change: untouched.
   assert.deepEqual(syncPercentEditorState("7", "5", "5"), { editor: "7", lastServer: "5" });
 });
+
+test("no markup prompt on a stated-total draft: the contractor rate is the price (Lane B)", () => {
+  const stated = markupPromptState({
+    status: "draft",
+    profitPct: 0,
+    targetMarginPct: null,
+    orgDefaultMarkupPercent: "18",
+    pricingBasis: "stated-total",
+    dismissed: false,
+  });
+  assert.equal(stated.show, false);
+  // Catalog and mixed drafts keep the prompt.
+  for (const pricingBasis of ["catalog", "mixed", null, undefined]) {
+    const state = markupPromptState({
+      status: "draft",
+      profitPct: 0,
+      targetMarginPct: null,
+      orgDefaultMarkupPercent: "18",
+      pricingBasis,
+      dismissed: false,
+    });
+    assert.equal(state.show, true, `pricingBasis=${String(pricingBasis)}`);
+  }
+});

@@ -1201,6 +1201,48 @@ describe("InvoicesService", () => {
     );
   });
 
+  it("marks a partially_paid invoice paid so the portal part-payment remainder stays closable", async () => {
+    mockPrisma.invoice.findFirst
+      .mockResolvedValueOnce({
+        id: "invoice-1",
+        projectId: "project-1",
+        status: "partially_paid",
+        invoiceNumber: 1,
+        project: { orgId: "org-1", customer: { email: "billing@example.com" } },
+        deliveries: [],
+      })
+      .mockResolvedValueOnce({
+        id: "invoice-1",
+        projectId: "project-1",
+        estimateId: null,
+        proposalId: null,
+        invoiceNumber: 1,
+        type: "full",
+        status: "paid",
+        percentComplete: null,
+        amount: 500,
+        dueDate: null,
+        sentAt: new Date(),
+        paidAt: new Date(),
+        createdAt: new Date(),
+        lineItems: [],
+        deliveries: [],
+      });
+    mockPrisma.invoice.update.mockResolvedValue({
+      id: "invoice-1",
+      projectId: "project-1",
+      status: "paid",
+      amount: 500,
+      createdAt: new Date(),
+    });
+
+    const invoice = await new InvoicesService().markPaid("invoice-1", "org-1", "user-1", "admin");
+    expect(invoice.status).toBe("paid");
+    expect(mockPrisma.invoice.update).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ status: "paid" }) })
+    );
+  });
+
   // DES-7 (c): the mark-viewed writer — a portal view records viewedAt /
   // viewed status, idempotently, and only for invoices that have been sent.
 

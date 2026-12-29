@@ -57,9 +57,15 @@ describe("invoicesController.listOrganizationQueue", () => {
     await expect(invoicesController.listOrganizationQueue(req, buildResponse())).rejects.toThrow();
   });
 
-  it("forwards a multi-status filter and never trusts a caller-supplied organization id from the query", async () => {
-    const req = buildRequest("owner", { status: "sent,overdue", orgId: "org-attacker" });
+  it("forwards a multi-status filter with the authenticated organization id", async () => {
+    const req = buildRequest("owner", { status: "sent,overdue" });
     await invoicesController.listOrganizationQueue(req, buildResponse());
     expect(listOrganizationQueueMock).toHaveBeenCalledWith(expect.objectContaining({ orgId: "org-1", statuses: ["sent", "overdue"] }));
+  });
+
+  it("rejects a caller-supplied organization id in the query instead of stripping it (strict schema)", async () => {
+    const req = buildRequest("owner", { status: "sent,overdue", orgId: "org-attacker" });
+    await expect(invoicesController.listOrganizationQueue(req, buildResponse())).rejects.toThrow(/orgId/);
+    expect(listOrganizationQueueMock).not.toHaveBeenCalled();
   });
 });

@@ -33,8 +33,8 @@ export function ChangeOrderCreateForm({
         </div>
         <div className="grid gap-2">
           <Label htmlFor="amount">Amount</Label>
-          <Input id="amount" name="amount" type="number" min="0" step="0.01" placeholder="65.00" />
-          <p className="text-xs text-muted-foreground">Optional. Creates one line item priced at this amount, so the change order is priced at creation instead of $0.</p>
+          <Input id="amount" name="amount" type="number" step="0.01" placeholder="65.00" />
+          <p className="text-xs text-muted-foreground">Optional. Creates one line item priced at this amount instead of $0. Use a negative amount for a credit change order.</p>
         </div>
         <div className="grid gap-2 md:col-span-2">
           <Label htmlFor="estimateId">Original estimate</Label>
@@ -72,7 +72,7 @@ export function ChangeOrderLineItemForm({ projectId, changeOrderId }: { projectI
       <div className="grid gap-3 md:grid-cols-[1.6fr_0.7fr_0.7fr_auto]">
         <Input name="description" placeholder="Line item description" />
         <Input name="quantity" type="number" min="0" step="0.01" placeholder="Qty" />
-        <Input name="unitCost" type="number" min="0" step="0.01" placeholder="Unit cost" />
+        <Input name="unitCost" type="number" step="0.01" placeholder="Unit cost (negative = credit)" />
         <Button type="submit" disabled={isPending}>
           {isPending ? "Adding…" : "Add line"}
         </Button>

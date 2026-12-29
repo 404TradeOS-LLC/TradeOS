@@ -55,6 +55,7 @@ export class ContractsService {
         ? frozenPaymentScheduleRows(frozenTerms.terms)
         : proposal.paymentScheduleJson,
       billingPlanId: billingPlan?.id ?? null,
+      paymentTermsNote: billingPlan?.paymentTermsNote ?? null,
       paymentMilestones: billingPlan
         ? billingPlan.milestones.filter((milestone) => !milestone.changeOrderId).map((milestone) => ({
             label: milestone.label,
@@ -225,6 +226,12 @@ export class ContractsService {
           typeof snapshot?.scopeOfWork === "string"
             ? snapshot.scopeOfWork
             : "Legacy contract: immutable scope snapshot unavailable.",
+        // S102: render the milestone snapshot frozen at contract
+        // creation — never live billing-plan state, which moves as
+        // milestones are billed/paid/split after signing.
+        paymentMilestones: contractSnapshotMilestones(snapshot),
+        paymentTermsNote:
+          typeof snapshot?.paymentTermsNote === "string" ? snapshot.paymentTermsNote : null,
       },
       { brand, logoImage }
     );
@@ -358,4 +365,50 @@ function assertContractWriteAccess(role?: string) {
   if (!role || !hasPermission(role, "documents.manage")) {
     throw new ApiError(403, "You do not have permission to manage contracts");
   }
+}
+
+/**
+ * Milestone rows for the contract PDF, from the immutable snapshot only.
+ * Prefers the cent-exact paymentMilestones snapshot; falls back to the
+ * legacy percent paymentSchedule snapshot for contracts created before
+ * S102. Malformed rows are dropped, never rendered as invented amounts.
+ */
+export function contractSnapshotMilestones(
+  snapshot: Record<string, unknown> | null,
+): Array<{ label: string; amountCents: number | null; amountPercent: number | null; dueTrigger: string | null; dueDate: string | null }> {
+  const milestones = snapshot?.paymentMilestones;
+  if (Array.isArray(milestones)) {
+    return milestones.flatMap((row) => {
+      if (!row || typeof row !== "object") return [];
+      const entry = row as Record<string, unknown>;
+      if (typeof entry.label !== "string" || !entry.label.trim()) return [];
+      if (typeof entry.amountCents !== "number" || !Number.isSafeInteger(entry.amountCents)) return [];
+      return [{
+        label: entry.label,
+        amountCents: entry.amountCents,
+        amountPercent: null,
+        dueTrigger: typeof entry.dueTrigger === "string" ? entry.dueTrigger : null,
+        dueDate: typeof entry.dueDate === "string" ? entry.dueDate.slice(0, 10) : null,
+      }];
+    });
+  }
+  const schedule = snapshot?.paymentSchedule;
+  if (Array.isArray(schedule)) {
+    return schedule.flatMap((row) => {
+      if (!row || typeof row !== "object") return [];
+      const entry = row as Record<string, unknown>;
+      if (typeof entry.label !== "string" || !entry.label.trim()) return [];
+      const amountCents = typeof entry.amountCents === "number" && Number.isSafeInteger(entry.amountCents) ? entry.amountCents : null;
+      const amountPercent = typeof entry.amountPercent === "number" && Number.isFinite(entry.amountPercent) ? entry.amountPercent : null;
+      if (amountCents === null && amountPercent === null) return [];
+      return [{
+        label: entry.label,
+        amountCents,
+        amountPercent,
+        dueTrigger: typeof entry.dueTrigger === "string" ? entry.dueTrigger : null,
+        dueDate: typeof entry.dueDate === "string" ? entry.dueDate.slice(0, 10) : null,
+      }];
+    });
+  }
+  return [];
 }

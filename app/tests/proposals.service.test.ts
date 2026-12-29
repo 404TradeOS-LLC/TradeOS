@@ -5,6 +5,7 @@ const mockPrisma = {
   project: {
     findFirst: jest.fn(),
     update: jest.fn(),
+    updateMany: jest.fn(),
   },
   proposal: {
     create: jest.fn(),
@@ -458,6 +459,25 @@ describe("ProposalsService", () => {
     expect(mockPrisma.project.update).not.toHaveBeenCalled();
   });
 
+  it("rejects inverted/non-finite proposal money at the service layer, including merged update ranges (Lane B)", async () => {
+    // Create with priceLow > priceHigh never reaches the insert.
+    await expect(
+      new ProposalsService().create({ orgId: "org-1", estimateId: "estimate-1", priceLow: 900, priceHigh: 800 }),
+    ).rejects.toMatchObject({ statusCode: 400 });
+    await expect(
+      new ProposalsService().create({ orgId: "org-1", estimateId: "estimate-1", finalPrice: Number.POSITIVE_INFINITY }),
+    ).rejects.toMatchObject({ statusCode: 400 });
+    expect(mockPrisma.proposal.create).not.toHaveBeenCalled();
+
+    // Partial update: raising only priceLow above the stored priceHigh
+    // is inverted once merged, even though the payload alone is not.
+    mockPrisma.proposal.findFirst.mockResolvedValue({ ...proposalRow("draft"), priceLow: 700, priceHigh: 800 });
+    await expect(
+      new ProposalsService().update("proposal-1", { priceLow: 900 }, "org-1"),
+    ).rejects.toMatchObject({ statusCode: 400 });
+    expect(mockPrisma.proposal.updateMany).not.toHaveBeenCalled();
+  });
+
   it("rejects edits to an accepted proposal", async () => {
     mockPrisma.proposal.findFirst.mockResolvedValue(proposalRow("accepted"));
     mockPrisma.proposal.updateMany.mockResolvedValue({ count: 0 });
@@ -562,7 +582,10 @@ describe("ProposalsService", () => {
         }),
       }),
     );
-    expect(mockPrisma.project.update).toHaveBeenCalledWith({ where: { id: "project-1" }, data: { status: "estimating" } });
+    expect(mockPrisma.project.updateMany).toHaveBeenCalledWith({
+      where: { id: "project-1", orgId: "org-1", status: { in: expect.arrayContaining(["lead", "estimating", "on_hold"]) } },
+      data: { status: "estimating" },
+    });
   });
 
   it("rejects a Send that loses a draft transition without publishing or changing the project", async () => {
@@ -1086,7 +1109,10 @@ describe("ProposalsService", () => {
         }),
       })
     );
-    expect(mockPrisma.project.update).toHaveBeenCalledWith({ where: { id: "project-1" }, data: { status: "estimating" } });
+    expect(mockPrisma.project.updateMany).toHaveBeenCalledWith({
+      where: { id: "project-1", orgId: "org-1", status: { in: expect.arrayContaining(["lead", "estimating", "on_hold"]) } },
+      data: { status: "estimating" },
+    });
   });
 
   it("duplicates an existing proposal back into draft status", async () => {
@@ -1307,7 +1333,10 @@ describe("ProposalsService", () => {
     expect(proposal.projectId).toBe("project-1");
     expect(proposal.estimateId).toBeNull();
     expect(mockPrisma.project.findFirst).toHaveBeenCalled();
-    expect(mockPrisma.project.update).toHaveBeenCalledWith({ where: { id: "project-1" }, data: { status: "estimating" } });
+    expect(mockPrisma.project.updateMany).toHaveBeenCalledWith({
+      where: { id: "project-1", orgId: "org-1", status: { in: expect.arrayContaining(["lead", "estimating", "on_hold"]) } },
+      data: { status: "estimating" },
+    });
     expect(mockPrisma.proposal.create).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({

@@ -94,7 +94,7 @@ const mockPrisma: Record<string, unknown> = {
             (where.proposalId !== undefined && candidate?.proposalId === where.proposalId),
         ) ?? null;
       return plan
-        ? { ...plan, milestones: state.milestones.filter((row) => row.planId === plan.id) }
+        ? { ...plan, milestones: state.milestones.filter((row) => row.planId === plan.id).sort((a, b) => Number(a.sortOrder) - Number(b.sortOrder)) }
         : null;
     }),
     findMany: jest.fn(async ({ where }: { where: Record<string, unknown> }) =>
@@ -123,7 +123,7 @@ const mockPrisma: Record<string, unknown> = {
         return true;
       });
       return plan
-        ? { ...plan, milestones: state.milestones.filter((row) => row.planId === plan.id) }
+        ? { ...plan, milestones: state.milestones.filter((row) => row.planId === plan.id).sort((a, b) => Number(a.sortOrder) - Number(b.sortOrder)) }
         : null;
     }),
     create: jest.fn(async ({ data }: { data: Record<string, unknown> & { milestones: { create: Array<Record<string, unknown>> } } }) => {
@@ -146,8 +146,44 @@ const mockPrisma: Record<string, unknown> = {
     }),
   },
   billingMilestone: {
-    findMany: jest.fn(async ({ where, take }: { where: Record<string, unknown>; take?: number }) =>
-      state.milestones
+    findMany: jest.fn(async ({ where, take, orderBy }: { where: Record<string, unknown>; take?: number; orderBy?: unknown }) => {
+      // Plan-lock milestone ID re-read (credit netting).
+      if (where.planId !== undefined && where.sortOrder === undefined && where.dueTrigger === undefined && where.orgId === undefined) {
+        return state.milestones.filter((row) => row.planId === where.planId).map((row) => ({ id: row.id }));
+      }
+      // Split-sibling lookup: plan rows after a sortOrder.
+      if (where.planId !== undefined && where.sortOrder !== undefined) {
+        const gt = (where.sortOrder as { gt: number }).gt;
+        return state.milestones
+          .filter((row) => row.planId === where.planId && row.orgId === where.orgId && Number(row.sortOrder) > gt)
+          .sort((a, b) => Number(b.sortOrder) - Number(a.sortOrder))
+          .map((row) => ({ id: row.id, sortOrder: row.sortOrder }));
+      }
+      // Fixed-date sweep lookup.
+      if (where.dueTrigger === "fixed_date") {
+        const lte = (where.dueDate as { lte: Date }).lte;
+        const statuses = (where.status as { in: string[] }).in;
+        return state.milestones
+          .filter(
+            (row) =>
+              row.dueTrigger === "fixed_date" &&
+              row.dueDate instanceof Date &&
+              row.dueDate.getTime() <= lte.getTime() &&
+              row.dueAt == null &&
+              statuses.includes(String(row.status)) &&
+              Number(row.amountCents) > 0,
+          )
+          .slice(0, take ?? Number.MAX_SAFE_INTEGER)
+          .map((row) => ({
+            id: row.id,
+            orgId: row.orgId,
+            status: row.status,
+            dueDate: row.dueDate,
+            plan: { projectId: state.plan?.projectId },
+          }));
+      }
+      void orderBy;
+      return state.milestones
         .filter(
           (row) =>
             (where.kind === undefined ||
@@ -168,8 +204,8 @@ const mockPrisma: Record<string, unknown> = {
           ...row,
           plan: { projectId: state.plan?.projectId, proposalId: state.plan?.proposalId },
         }))
-        .slice(0, take ?? Number.MAX_SAFE_INTEGER),
-    ),
+        .slice(0, take ?? Number.MAX_SAFE_INTEGER);
+    }),
     findFirst: jest.fn(async ({ where }: { where: Record<string, unknown> }) => {
       const found = state.milestones.find(
         (row) =>
@@ -201,6 +237,12 @@ const mockPrisma: Record<string, unknown> = {
       return row;
     }),
     updateMany: jest.fn(async ({ where, data }: { where: Record<string, unknown>; data: Record<string, unknown> }) => {
+      if (where.id !== undefined) {
+        const row = state.milestones.find((entry) => entry.id === where.id);
+        if (!row || row.dueAt !== where.dueAt || row.status !== where.status) return { count: 0 };
+        Object.assign(row, data);
+        return { count: 1 };
+      }
       let count = 0;
       for (const row of state.milestones) {
         const statusClause = where.status as string | { in: string[] };
@@ -292,6 +334,10 @@ const mockPrisma: Record<string, unknown> = {
   },
   organizationSettings: {
     findUnique: jest.fn(async () => state.settings),
+    update: jest.fn(async ({ data }: { data: { settingsJson: Record<string, unknown> } }) => {
+      state.settings = { settingsJson: data.settingsJson };
+      return state.settings;
+    }),
     upsert: jest.fn(async ({ create, update }: { create: { settingsJson: Record<string, unknown> }; update: { settingsJson: Record<string, unknown> } }) => {
       state.settings = { settingsJson: state.settings ? update.settingsJson : create.settingsJson };
       return state.settings;
@@ -836,14 +882,18 @@ describe("S102 review repairs round 2 (PR #1604 Codex)", () => {
     expect(deposit.status).toBe("paid");
     expect(deposit.paidCents).toBe(deposit.amountCents);
     expect(deposit.balanceCents).toBe(0);
-    // Approved credit CO: negative milestone is not unapplied cash.
+    // Approved credit CO nets against the latest unbilled milestone;
+    // the adjustment row records the negative amount as void (plan
+    // totals exclude void) and is not unapplied cash.
     const credit = await service.appendChangeOrderAdjustment({
       projectId: "project-1", orgId: "org-1", changeOrderId: "co-credit", coNumber: 7, amount: -100,
     });
     expect(credit?.amountCents).toBe(-10000);
+    expect(credit?.status).toBe("void");
     expect(credit?.unappliedCents).toBe(0);
     plan = await service.getBillingPlanForProject("project-1", "org-1");
-    expect(plan!.milestones.find((row) => row.amountCents === -10000)?.unappliedCents).toBe(0);
+    expect(plan!.milestones.find((row) => row.id === "milestone-2")?.amountCents).toBe(213152 - 10000);
+    expect(plan?.totalCents).toBe(710507 - 10000);
   });
 
   it("stamps dueAt on already-invoiced milestones when the job trigger fires", async () => {
@@ -993,5 +1043,98 @@ describe("S102 review repairs round 2 (PR #1604 Codex)", () => {
     expect(saved.rows[0].fixedCents).toBe(20_000_000);
     const read = await service.getOrgDefaults("org-1");
     expect(read?.rows[0].fixedCents).toBe(20_000_000);
+  });
+});
+
+describe("S102 gaps (lane B Dec 25): split, clear-defaults, fixed-date sweep, credit CO", () => {
+  async function freezePlan() {
+    await service.putTerms("proposal-1", TERMS, "org-1");
+    const prepared = await service.validateForTransition("proposal-1", "org-1");
+    return service.freezeOnAcceptance({
+      proposalId: "proposal-1", projectId: "project-1", orgId: "org-1",
+      acceptedAt: new Date("2026-12-21T12:00:00.000Z"), prepared,
+    });
+  }
+
+  it("splits a scheduled milestone cent-exact, shifting later rows, plan total unchanged", async () => {
+    const plan = await freezePlan();
+    const { first, second } = await service.splitMilestone("milestone-1", "org-1", { firstAmountCents: 100000 });
+    expect(first.amountCents).toBe(100000);
+    expect(second.amountCents).toBe(284203 - 100000);
+    expect(first.label).toContain("(1 of 2)");
+    expect(second.label).toContain("(2 of 2)");
+    expect(second.sortOrder).toBe(first.sortOrder + 1);
+    const after = await service.getBillingPlanById(plan!.id, "org-1");
+    expect(after?.totalCents).toBe(710507);
+    expect(after?.milestones.map((row) => row.sortOrder)).toEqual([0, 1, 2, 3]);
+    expect(after?.milestones[3].label).toBe("Balance on completion");
+  });
+
+  it("split deposit keeps deposit kind only on the first half; invalid splits refuse", async () => {
+    await freezePlan();
+    const { first, second } = await service.splitMilestone("milestone-0", "org-1", { firstAmountCents: 100000 });
+    expect(first.kind).toBe("deposit");
+    expect(second.kind).toBe("milestone");
+    expect(second.status).toBe("due");
+    await expect(service.splitMilestone("milestone-1", "org-1", { firstAmountCents: 0 })).rejects.toMatchObject({ statusCode: 400 });
+    await expect(service.splitMilestone("milestone-1", "org-1", { firstAmountCents: 284203 })).rejects.toMatchObject({ statusCode: 400 });
+    await service.billMilestone("milestone-1", "org-1", {});
+    await expect(service.splitMilestone("milestone-1", "org-1", { firstAmountCents: 100 })).rejects.toMatchObject({ statusCode: 409 });
+  });
+
+  it("refuses splitting a change-order adjustment or credit milestone", async () => {
+    await freezePlan();
+    const credit = await service.appendChangeOrderAdjustment({
+      projectId: "project-1", orgId: "org-1", changeOrderId: "co-credit", coNumber: 2, amount: -500,
+    });
+    expect(credit?.amountCents).toBe(-50000);
+    expect(credit?.status).toBe("void");
+    await expect(service.splitMilestone(credit!.id, "org-1", { firstAmountCents: 100 })).rejects.toMatchObject({ statusCode: 409 });
+    await expect(service.billMilestone(credit!.id, "org-1", {})).rejects.toMatchObject({ statusCode: 409 });
+    const plan = await service.getBillingPlanForProject("project-1", "org-1");
+    expect(plan?.totalCents).toBe(710507 - 50000);
+    await expect(
+      service.appendChangeOrderAdjustment({
+        projectId: "project-1", orgId: "org-1", changeOrderId: "co-too-big", coNumber: 3, amount: -99999,
+      }),
+    ).rejects.toMatchObject({ statusCode: 409 });
+  });
+
+  it("clears org defaults preserving other settings, idempotently", async () => {
+    state.settings = { settingsJson: { theme: "dark" } };
+    await service.putOrgDefaults("org-1", { rows: TERMS.rows, paymentTermsNote: null });
+    expect(await service.getOrgDefaults("org-1")).not.toBeNull();
+    await service.deleteOrgDefaults("org-1");
+    expect(await service.getOrgDefaults("org-1")).toBeNull();
+    expect(state.settings?.settingsJson.theme).toBe("dark");
+    await service.deleteOrgDefaults("org-1");
+    state.settings = null;
+    await service.deleteOrgDefaults("org-1");
+  });
+
+  it("sweeps arrived fixed-date milestones to due, stamps invoiced, idempotent", async () => {
+    await service.putTerms("proposal-1", {
+      rows: [
+        { kind: "deposit", label: "Deposit", basis: "percent", percentBp: 3000, dueTrigger: "fixed_date", dueDate: "2026-12-20" },
+        { label: "Progress", basis: "percent", percentBp: 4000, dueTrigger: "fixed_date", dueDate: "2027-02-01" },
+        { kind: "final", label: "Balance", basis: "remainder", dueTrigger: "fixed_date", dueDate: "2026-12-22" },
+      ],
+    }, "org-1");
+    const prepared = await service.validateForTransition("proposal-1", "org-1");
+    await service.freezeOnAcceptance({
+      proposalId: "proposal-1", projectId: "project-1", orgId: "org-1",
+      acceptedAt: new Date("2026-12-01T12:00:00.000Z"), prepared,
+    });
+    await service.billMilestone("milestone-2", "org-1", {});
+    const now = new Date("2026-12-25T12:00:00.000Z");
+    const summary = await service.sweepFixedDateMilestones(now);
+    expect(summary).toEqual({ stampedDue: 1, stampedInvoiced: 1 });
+    const byId = new Map(state.milestones.map((row) => [row.id, row]));
+    expect(byId.get("milestone-0")?.status).toBe("due");
+    expect((byId.get("milestone-0")?.dueAt as Date).toISOString()).toBe("2026-12-20T00:00:00.000Z");
+    expect(byId.get("milestone-1")?.status).toBe("scheduled");
+    expect(byId.get("milestone-2")?.status).toBe("invoiced");
+    expect(byId.get("milestone-2")?.dueAt).not.toBeNull();
+    expect(await service.sweepFixedDateMilestones(now)).toEqual({ stampedDue: 0, stampedInvoiced: 0 });
   });
 });

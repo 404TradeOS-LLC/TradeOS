@@ -724,7 +724,7 @@ export class AthenaKernelService {
             orgId: actor.orgId,
             userId: actor.userId,
             grantedPermissions: actor.permissions as DomainPermission[],
-            request: { kind: "tool", id: step.toolId, requiredPermissions: tool.permissions as DomainPermission[], risk: tool.risk, ...(resourceRequest ? { resourceRequest } : {}) },
+            request: { kind: "tool", id: step.toolId, requiredPermissions: tool.permissions as DomainPermission[], risk: tool.risk, confirmationPolicy: tool.confirmationPolicy, confirmationPolicyEnabled: flags.confirmationPolicyEnabled, ...(resourceRequest ? { resourceRequest } : {}) },
           });
 
           if (stepDecision.decision === "deny") {
@@ -818,7 +818,7 @@ export class AthenaKernelService {
           // on the recovered outcome.
           const actionOutcome = await runInDatabaseTransaction(basePrisma, async () => {
             const outcome = await executeAthenaAction(
-              { toolRegistry, approvalVerifier: input.approvalVerifier, idempotencyStore: input.idempotencyStore },
+              { toolRegistry, approvalVerifier: input.approvalVerifier, idempotencyStore: input.idempotencyStore, confirmationPolicyEnabled: flags.confirmationPolicyEnabled },
               {
                 planId: plan.planId,
                 stepId: step.stepId,

@@ -7,10 +7,11 @@ import { commaSeparatedEnum, strictOptionalBoolean } from "../queryParams";
 import { proposalStatuses } from "../../domain";
 import { sanitizeDownloadFilename } from "../../modules/documents/format";
 import { paymentTermsSchema } from "./paymentTerms.controller";
+import { nonnegativeMoney } from "../moneySchemas";
 
 const service = new TransactionalProposalsService();
 
-const listQueueQuerySchema = z.object({
+export const proposalListQueueQuerySchema = z.object({
   status: commaSeparatedEnum(z.enum(proposalStatuses)),
   sent: strictOptionalBoolean,
   viewed: strictOptionalBoolean,
@@ -20,9 +21,22 @@ const listQueueQuerySchema = z.object({
   updatedBefore: z.string().datetime().optional(),
   limit: z.coerce.number().int().min(1).max(50).optional(),
   cursor: z.string().optional(),
-});
+}).strict();
 
-const createSchema = z.object({
+// Audit lane 06 F14: proposal prices accepted negatives (and any
+// fractional cent). Prices are cent-exact and nonnegative; a range
+// whose low exceeds its high is refused when both are supplied.
+const proposalPrice = nonnegativeMoney.max(999_999_999_999.99).nullable().optional();
+function refinePriceRange(
+  value: { priceLow?: number | null; priceHigh?: number | null },
+  ctx: z.RefinementCtx,
+) {
+  if (value.priceLow != null && value.priceHigh != null && value.priceLow > value.priceHigh) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["priceLow"], message: "priceLow must not exceed priceHigh" });
+  }
+}
+
+export const proposalCreateSchema = z.object({
   estimateId: z.guid().optional(),
   projectId: z.guid().optional(),
   companyName: z.string().optional(),
@@ -31,9 +45,9 @@ const createSchema = z.object({
   assumptions: z.string().optional(),
   exclusions: z.string().optional(),
   timeline: z.string().optional(),
-  priceLow: z.number().nullable().optional(),
-  priceHigh: z.number().nullable().optional(),
-  finalPrice: z.number().nullable().optional(),
+  priceLow: proposalPrice,
+  priceHigh: proposalPrice,
+  finalPrice: proposalPrice,
   paymentScheduleJson: z.unknown().optional(),
   paymentTerms: paymentTermsSchema.nullable().optional(),
   termsAndConditions: z.string().optional(),
@@ -42,25 +56,27 @@ const createSchema = z.object({
   // in the loaded list, then created again. Recorded as an activity event
   // on a fresh create; excluded from the idempotency hash in the service.
   confirmedNoMatch: z.boolean().optional(),
-}).refine((value) => value.estimateId || value.projectId, {
-  message: "Either estimateId or projectId is required",
-  path: ["estimateId"],
+}).strict().superRefine((value, ctx) => {
+  if (!value.estimateId && !value.projectId) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["estimateId"], message: "Either estimateId or projectId is required" });
+  }
+  refinePriceRange(value, ctx);
 });
 
-const updateSchema = z.object({
+export const proposalUpdateSchema = z.object({
   companyName: z.string().optional(),
   showLineItemDetail: z.boolean().optional(),
   scopeOfWork: z.string().optional(),
   assumptions: z.string().optional(),
   exclusions: z.string().optional(),
   timeline: z.string().optional(),
-  priceLow: z.number().nullable().optional(),
-  priceHigh: z.number().nullable().optional(),
-  finalPrice: z.number().nullable().optional(),
+  priceLow: proposalPrice,
+  priceHigh: proposalPrice,
+  finalPrice: proposalPrice,
   paymentScheduleJson: z.unknown().optional(),
   paymentTerms: paymentTermsSchema.nullable().optional(),
   termsAndConditions: z.string().optional(),
-});
+}).strict().superRefine(refinePriceRange);
 
 const offlineAcceptanceSchema = z.object({
   channel: z.enum(["in_person", "phone", "signed_document"]),
@@ -104,14 +120,14 @@ const updateSelectionSchema = z.object({
   dueDate: z.string().datetime().nullable().optional(),
 }).strict();
 
-const createAllowanceSchema = z.object({
+export const proposalCreateAllowanceSchema = z.object({
   description: z.string().trim().min(1).max(200),
-  amount: z.number().finite().min(0),
+  amount: nonnegativeMoney,
 }).strict();
 
-const updateAllowanceSchema = z.object({
+export const proposalUpdateAllowanceSchema = z.object({
   description: z.string().trim().min(1).max(200).optional(),
-  amount: z.number().finite().min(0).optional(),
+  amount: nonnegativeMoney.optional(),
 }).strict();
 
 export const proposalsController = {
@@ -121,7 +137,7 @@ export const proposalsController = {
   },
   async listOrganizationQueue(req: Request, res: Response) {
     requirePermissions(req, ["billing.read"]);
-    const query = listQueueQuerySchema.parse(req.query);
+    const query = proposalListQueueQuerySchema.parse(req.query);
     res.json(
       await service.listOrganizationQueue({
         orgId: requireOrgId(req),
@@ -147,7 +163,7 @@ export const proposalsController = {
   },
   async create(req: Request, res: Response) {
     requirePermissions(req, ["documents.manage"]);
-    const input = { ...createSchema.parse(req.body), orgId: requireOrgId(req) };
+    const input = { ...proposalCreateSchema.parse(req.body), orgId: requireOrgId(req) };
     const rawIdempotencyKey = req.headers["idempotency-key"];
     // Keep older web bundles and external clients working during independent
     // web/API deployments. First-party forms always send a key; unkeyed legacy
@@ -163,7 +179,7 @@ export const proposalsController = {
   },
   async update(req: Request, res: Response) {
     requirePermissions(req, ["documents.manage"]);
-    res.json(await service.update(req.params.id, updateSchema.parse(req.body), requireOrgId(req)));
+    res.json(await service.update(req.params.id, proposalUpdateSchema.parse(req.body), requireOrgId(req)));
   },
   async getPdf(req: Request, res: Response) {
     requirePermissions(req, ["billing.read"]);
@@ -198,12 +214,12 @@ export const proposalsController = {
   },
   async createAllowance(req: Request, res: Response) {
     requirePermissions(req, ["documents.manage"]);
-    const input = createAllowanceSchema.parse(req.body);
+    const input = proposalCreateAllowanceSchema.parse(req.body);
     res.status(201).json(await service.createAllowance(req.params.id, input, requireOrgId(req)));
   },
   async updateAllowance(req: Request, res: Response) {
     requirePermissions(req, ["documents.manage"]);
-    const input = updateAllowanceSchema.parse(req.body);
+    const input = proposalUpdateAllowanceSchema.parse(req.body);
     res.json(await service.updateAllowance(req.params.allowanceId, req.params.id, input, requireOrgId(req)));
   },
   async deleteAllowance(req: Request, res: Response) {

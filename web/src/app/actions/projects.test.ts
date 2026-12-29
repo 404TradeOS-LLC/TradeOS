@@ -121,7 +121,7 @@ test("change-order create forwards an optional amount so a priced order is creat
   const source = readActionSource("createChangeOrderAction");
 
   assert.match(source, /const amount = String\(formData\.get\("amount"\) \?\? ""\)\.trim\(\)/);
-  assert.match(source, /Amount must be a non-negative number\./);
+  assert.match(source, /Use a negative amount for a credit change order\./);
   assert.match(source, /amount: amount \? Number\(amount\) : undefined/);
   assert.match(source, /apiFetch\(`\/api\/v1\/change-orders`/);
 });

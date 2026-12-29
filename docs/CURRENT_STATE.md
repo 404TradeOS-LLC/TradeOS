@@ -117,6 +117,50 @@ Sec-Fetch-Site/cookie proofs. The same trusted-origin rule covers the staff
 proxy, customer-portal proxy/redeem, Costbook composite import, and
 Team & Time route. This branch is staging fallback only — not merged to
 main, not production.
+## Project-detail payload narrowing + tenant-index declarations — draft PR #1666 (2026-12-27)
+
+Draft PR #1666 (`prep/quality-remainder-dec27`, held
+`status:do-not-merge`, not merged or deployed) narrows the project-detail
+endpoint (`GET /api/v1/projects/:id`): its proposal rows no longer fetch
+`signatureDataUrl`, the reported signer IP/user-agent, or
+`idempotencyHash`, and its contract rows no longer fetch
+`signatureDataUrl`, the reported signer IP/user-agent, `termsText`, or
+`snapshotJson`. The omitted keys are restored as `null` in the response
+so the payload shape is unchanged; the stored values remain available
+from the proposal/contract detail endpoints. On the web side,
+`getProject` therefore types its contracts as `ProjectDetailContract`
+(`termsText: string | null`, always null on this route) while
+full-contract endpoints keep `Contract` (`termsText: string`). The same
+PR declares four pre-existing tenant indexes in `app/prisma/schema.prisma`
+— `idx_suppliers_org` (Supplier), `idx_subcontractors_org`
+(Subcontractor), `idx_customers_org` and `idx_customers_org_deleted`
+(Customer) — matching migrations `20260623180000_enable_org_rls` and
+`20260624090000_add_customer_deleted_at`, so a future migrate diff does
+not propose dropping them. No new migration; the indexes already exist.
+## Strict Zod money routers — implemented on branch, draft held (2026-12-28)
+
+Branch `audit/strict-zod-money-dec27` (whole-app audit Dec 27, lane 03
+finding 3 + lane 06 F8/F14) makes money-router request schemas strict:
+invoices, recorded payments, proposals/allowances, estimates, change
+orders, contracts, portal proposal/contract responses, and job
+expenses reject unknown keys, coerced/string money, fractional cents,
+and negative prices with 400; invoice `lineTotal` is accepted and
+verified so manual progress lines foot. Draft held
+`status:do-not-merge` while serving is paused; not merged, not
+deployed, no behavior change for valid first-party payloads.
+## Athena chat rate limit — implemented on branch, dark, not enabled (2026-12-27)
+
+Branch `feat/athena-chat-ratelimit-dec27` adds a per-user (`orgId:userId`)
+rate limiter on `POST /api/v1/athena/chat`, inert unless
+`ATHENA_CHAT_RATE_LIMIT_ENABLED` is exactly `"true"` (default budget
+30 requests / 5 minutes, env-overridable). It reduces per-user request
+rate against the Gemini spend surface (per-instance counts, so it is
+a rate reducer, not a spend guarantee); the $1/day spend cap itself
+is unchanged, and the
+spend-reservation design remains a follow-up after the #1631 enable
+stack. Per-instance memory store, same accepted limitation as the
+other limiters. Not enabled in any environment; enablement is a
+separate founder word.
 
 ## Athena Q4 actuals learning — first slice on branch, dark, not enabled (2026-12-24)
 
@@ -155,6 +199,10 @@ moves. Not merged, not promoted, S103 not DONE: staging test-mode keys,
 retained evidence, and the design §13 live checklist (Billy's explicit
 live word) remain owed. See
 `docs/architecture/S103_PORTAL_PAYMENTS_SANDBOX.md`.
+
+## S094 remaining-optimization audit — due-milestone queue joins read fan-out, on branch, not merged (2026-12-27)
+
+Audit of main `2e0b3f224` against draft PRs #1611–#1662 (bootstrap aggregate #1613 / `0f6cddb96` stays conditional fallback only if retained evidence fails again; perf-budgets #1615 and fluid #1611 are disjoint): the one safe local optimization not already in those drafts is allowlisting `GET /api/v1/billing-milestones/due` in `databaseSession`'s read fan-out. S102 (#1604) added that queue read to Today's fan-out after round 3 froze the allowlist, so it alone among Today's queue lists queued on the shared pool's sole connection (behind the third of fan-out traffic landing there and the hero project read); it now cycles shared + two fan-out pools like proposals/estimates/invoices. GET-only exact path; bill/mark-due/waive POSTs and the read-after-write exclusions (projects, assigned-job-tasks, onboarding state, hero project) stay on the shared pool; identical RLS session variables, `billing.read` gate, and response shape. Rejected in the same audit: a fourth fan-out / third auth pool (unproven connection budget), allowlisting the read-after-write GETs, skipping auth-resolution DB reads for capabilities, collapsing memberships' per-org name reads (RLS-bound), and combining auth-resolution queries (security-sensitive). No budget, sample-floor, harness, schema, or Today-content change. Not merged, not promoted; S094 remains sole READY, not DONE — retained `s094` evidence at the exact promoted SHA is still owed and serving-gated until 2027-01-23.
 
 ## S094 performance repair round 3 — implemented on branch, not merged (2026-12-24)
 
@@ -244,6 +292,10 @@ Beta Evidence run 50548058839 failed the S056 responsive gate on `/dispatch?view
 ## Bug-class audit Step 7 Suite A: policy-matrix PR-gating test (2026-12-19, branch `test/policy-matrix-suite-a-step7`, PR #1480)
 
 Dec 19 bug-class audit fix-order Step 7 Suite A (Sweep 5; Billy approved Dec 19, 2026): `app/tests/policy-matrix/matrix.ts` declares every public table's RLS/force-RLS flags and exact policy inventory (120 tables, 311 policies), with behavioral select/insert/update/delete expectations across 14 session planes (anon, owner, admin, dispatcher, estimator, technician, viewer, foreign tenant, disabled membership, portal, login-lookup, Resend webhook, background, service) for 40 highest-risk tables (money, tokens, memberships, project files, invoices/payments, jobs/crew/site visits/expenses, settings/brand, invites, Athena core, email journal; 2,240 cells); the other 80 tables are declared pending with reasons and still inventory-enforced. `app/tests/policy-matrix.integration.ts` runs in the existing PR-gating `test:integration` job: a completeness guard diffs `pg_tables`/`pg_policies` against the declaration (new tables/policies cannot ship undeclared; guard failure demonstrated by removing the invoices entry), behavioral cells execute against real migrations in rolled-back transactions, and session-issuance proofs cover disabled/no-membership rejection, background identity, and the provisioning plane. Twelve KNOWN-GAP findings are tagged in the matrix with actual behavior asserted, not blessed — notably portal sessions can select org-wide estimates/payments/billing/email journal/Athena org memories/settings, foreign administer sessions can reach any user's TOTP/reset-token rows, technician DB write breadth exceeds app RBAC via `current_app_can_write()`, dispatcher membership writes exceed `team.manage`, and estimator crew-member writes fail closed through the membership subquery. Suite B (local Supabase CI + staging Storage probe) remains separate future work; Storage drift coverage depends on the Step 4 scheduled bucket/policy verification (PR #1477, in flight), and no scheduled Storage drift check exists before it merges. No schema, policy, or production behavior changed.
+
+## Bug-class audit Suite B: Storage policy-matrix probe (2026-12-21, branch `forge/policy-matrix-suite-b`, local only)
+
+Suite B (Sweep 5 remainder; Billy confirmed Dec 21, 2026 local-only, no push/deployments) implemented on top of Suite A: shared probe `scripts/storage-policy-matrix-probe.mjs` asserts the declared Storage shape (exactly one private `project-files` bucket, zero Storage policies) and runs the anon / authenticated (synthetic user created and deleted by the probe) / service-role download/list/upload/overwrite/delete matrix over synthetic `policy-matrix/<run-id>/` objects, deleted and verified gone even on failure, secret values never printed. Local lane `.github/workflows/storage-policy-matrix-local.yml` boots a disposable Supabase stack on PRs touching storage code/migrations (bucket created per declared spec, `pg_policies` inventory via the Step 4 verifier SQL; app migrations not applied — Suite A rehearses them — with a fail-closed guard if a migration ever references the storage schema). Staging probe `.github/workflows/storage-policy-matrix-staging-probe.yml` runs nightly plus dispatch in the staging environment, staging ref pinned and production refused, BLOCKED fail-closed naming the secret until Billy provisions `STAGING_SUPABASE_ANON_KEY` / `STAGING_SUPABASE_SERVICE_ROLE_KEY` in the GitHub staging environment. App-layer companion: 20 new behavioral web tests (project-files proxy 5, brand-assets proxy 4, settings upload/remove 4, project document upload/delete 7) prove foreign/read-only (technician) calls are refused before any service-role touch, joining the existing receipt-proxy tests. Local evidence Dec 21: probe unit tests 15/15 (fake Storage/Auth surface, incl. leak/rogue/delete/list drift), companion 20/20, staging target correctly BLOCKED exit 2 with secrets absent. Not yet landed and neither lane has run where it runs (no Docker in the authoring VM; staging secrets unplaced), so FLOW_PROOF_BACKLOG §5 keeps both lane boxes unchecked until green CI/staging runs; no schema, policy, or production behavior changed.
 
 ## Bug-class audit Step 5: hardening batch (2026-12-19, branch `fix/hardening-batch-step5`)
 
@@ -3224,4 +3276,54 @@ change. Staging proof (synthetic records only) follows merge-train
 promotion; no production deletion is part of that proof.
 
 Note (2026-12-24, web-research Slices S-A + S-B, dark): S-A policy (`app/modules/athena-kernel/webResearchPolicy.ts`) plus S-B research tool — Gemini grounding client, citation validation against grounding metadata, publisher-domain tier post-filter, PII-redacted server-built queries, injection/price rejection, org-scoped forced-RLS finding store (`athena_web_research_findings`), and D4 ledger attribution — behind `ATHENA_WEB_RESEARCH_ENABLED` (default OFF) and per-org `allowWebResearch` opt-in (default OFF). The tool is not registered or routed; S-C UX and S-D eval/staging evidence remain, and nothing is enabled in production. See docs/athena/roadmap/athena-web-research-design.md.
+S102 deposit + payment-schedule terms: design approved by Billy 2026-12-21 (D1–D9), implemented in PR #1604 (relational terms, frozen billing plan at acceptance, milestone billing, org defaults, due visibility; no payment collection — S103 owns portal self-pay, livemode fence untouched). Acceptance freezes the terms package actually shown to the customer; milestone amounts are frozen against invoice edits/sends, net of succeeded refunds, and change-order adjustments reconcile with the Option A billing ledger. The additive migration `20261224120000_add_payment_terms_billing_milestones` applies after merge (manifest 116, alongside the two other 20261224120000 migrations); staging live-RLS/browser evidence and Billy's same-day production-migration click follow merge. S102 is not DONE until that evidence lands. Lane B (2026-12-25, local/unpushed, no migration): milestone split, clear org defaults, dark fixed-date cron sweep (flag off, no vercel.json entry), credit change orders end to end, contract PDF renders the frozen milestone snapshot; S050 readiness contract written in the backlog + `docs/architecture/S050_LAUNCH_STABILIZATION_PLAN.md` (S050 stays PLANNED behind S048 DONE + READY-slot gates).
+
+<!-- ci-fix-dec27-draft-train -->
+## Pending draft changes affecting this document (2026-12-27)
+
+As of 2026-12-27, the following draft PRs were `status:do-not-merge` — not merged, deployed, or enabled — and would affect the subject of this document if they later pass review/CI and merge. Until then, implementation status on `main` is unchanged; each merging PR must update this document to record its shipped behavior.
+
+| Draft PR | Title |
+| --- | --- |
+| #1613 | perf(s094): Today bootstrap aggregate endpoint, prep |
+| #1614 | fix(today): stop Day timeline time label hard-clipping in narrow blocks (#1479) |
+| #1618 | docs(settings): record Billy 2026-12-25 approvals — pricing policy leave empty, push keep off |
+| #1620 | feat(settings): live read-only Knowledge Engine counts panel |
+| #1623 | feat(athena): standalone review-notes screen matching draft frames 1263:2449/2480 |
+| #1625 | feat(a11y): static accessibility guard pinning S095 baseline |
+| #1628 | fix(auth): signup success slot, 44px auth touch targets, login-verify Card |
+| #1630 | fix(estimate): stack materials panel on phones so text is not squeezed |
+| #1632 | ci(s096): nightly regression timeouts, retained run-scoped logs, flaky rules |
+| #1633 | fix(web): accessibility audit — focus, contrast, labels, touch targets |
+| #1634 | fix(sec,perf): owner/admin money gates, brand URL schemes, list caps (lane5 quality) |
+| #1638 | feat(518): catalog price-freshness surfacing + estimate-line recipe snapshots |
+| #1640 | fix(518): CSI 04 Masonry division + render reviewedOn/regionalBasis provenance |
+| #1642 | feat(518): D1 near-match ordering/label, D2 unit datalist, D4 TARGET kept |
+| #1643 | feat(documents): dark Copperline field renderers — scope, work order, site visit, handover |
+| #1645 | feat(documents): dark Copperline money renderers — payment receipt, account statement |
+| #1647 | feat(ui): Dialog, Sheet, Tabs, Toast primitives + toast/sheet/tab fixes |
+| #1648 | feat(abc-catalog): delta sync leg for #735 acceptance item 5 |
+| #1659 | feat(needs-you): dark field-issue list, deterministic, D2 verbatim, link-only |
+| #1660 | feat(abc): fail-closed production environment gate, sandbox default (#719) |
+| #1661 | feat(field): dark offline note outbox + clientMutationId dedupe, migration staged |
+| #1662 | feat(s103): dispute card/banner, Stripe link-out, portal-silent, gated re-request (dark, sandbox only) |
+
+Note (2026-12-28, S094 Today bootstrap aggregate, #1613): PR #1613 adds `GET /api/v1/today/bootstrap` as prep (pending until this PR merges) — one authenticated request in one request-scoped RLS transaction returning every Today queue section with payloads verbatim from the individual endpoints and role gating mirroring `loadTodayData` (never wider than the raw endpoints). This is the conditional S094 pair with #1665; S094 remains not DONE — retained `s094` evidence at the exact promoted SHA is still owed, and no serving/promotion claim follows from the merge.
+
+Note (2026-12-28, auth signup fixes, #1628): signup success slot, 44px auth touch targets, and login-verify Card rendering fixes land with PR #1628; no auth contract, route, or permission change.
+Lane B traps (Dec 27 2026, draft stacked on #1627): `partially_paid`
+invoices keep staff Record Payment + mark-paid (backend and UI), staff
+payment history is listed cent-exact, Send/Void/Mark-paid are
+`billing.write`-gated confirm-before-submit actions with inline
+refusals, saved line deletes confirm, and manual markup/margin/
+overhead/tax or pricing-policy apply can no longer be layered onto a
+stated-total draft (finalize also refuses a carried layer; variance
+gate only strengthened). S103 stays dark; no sends/payments/deploy.
+
+Lane B job-add audit fixes (Dec 26 2026, local/unpushed at authoring): estimate/proposal money-field finite/max validation with `priceLow <= priceHigh` on merged values; stated-total variance basis aligned to the line sum (`subtotalCost`) in the builder with no markup prompt on stated-total drafts; proposal create/send/resend/reject/duplicate no longer un-award a won project (pre-award statuses only, org-scoped); expense cost summary's latest-estimate lookup is org-scoped. No schema, route, permission, or RLS change.
+
+Note (2026-12-28, #1630): estimate materials panel stacks on phones so text is not squeezed.
+Note (2026-12-28, #1614): Today Day timeline time label no longer hard-clips in narrow blocks (#1479).
 S102 deposit + payment-schedule terms: design approved by Billy 2026-12-21 (D1–D9), implemented in PR #1604 (relational terms, frozen billing plan at acceptance, milestone billing, org defaults, due visibility; no payment collection — S103 owns portal self-pay, livemode fence untouched). Acceptance freezes the terms package actually shown to the customer; milestone amounts are frozen against invoice edits/sends, net of succeeded refunds, and change-order adjustments reconcile with the Option A billing ledger. The additive migration `20261224120000_add_payment_terms_billing_milestones` applies after merge (manifest 116, alongside the two other 20261224120000 migrations); staging live-RLS/browser evidence and Billy's same-day production-migration click follow merge. S102 is not DONE until that evidence lands.
+
+Note (2026-12-27, audit finding 14, dark): tool `confirmationPolicy` declarations (contextual/always on the mutating tools) were registry-validated but consulted by no text-channel gate, and every registered tool is risk `low`, so approval could never trigger. The declaration is now wired through `athena-permissions/policy.ts`, `athena-action-engine/engine.ts`, and `athena-tool-registry/{policy,dispatcher}.ts` behind `ATHENA_CONFIRMATION_POLICY_ENABLED` (default OFF). Off/absent preserves the armed no-approval behavior exactly (founder decision 2026-12-04); only explicit enablement makes contextual/always tools require a verified bound approval, failing closed on a missing/invalid declaration. Tool risk/confirmation declarations were not reclassified (voice channel already consults them). Nothing is enabled in any environment.

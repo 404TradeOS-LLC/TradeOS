@@ -45,9 +45,14 @@ export class ChangeOrdersService {
     // A priced create must survive the recalculate-on-approve path, which
     // derives the total from line items. Price as a real line item, never
     // as a standalone amount that the next recalculate would wipe to $0.
+    // Negative amounts are credit change orders (S102 D6): priced as a
+    // negative line item so recalculate/approve carry the credit, and
+    // approval nets the credit against eligible unbilled billing-plan
+    // milestones (refused when it exceeds the unbilled balance), so
+    // the customer is actually billed less.
     const initialAmount = input.amount === undefined ? 0 : round2(input.amount);
-    if (!Number.isFinite(initialAmount) || initialAmount < 0) {
-      throw new ApiError(400, "amount must be a non-negative number");
+    if (!Number.isFinite(initialAmount)) {
+      throw new ApiError(400, "amount must be a finite number");
     }
 
     const row = await runInDatabaseTransaction(basePrisma, async (transaction) => {
@@ -75,7 +80,7 @@ export class ChangeOrdersService {
         },
       });
 
-      if (initialAmount > 0) {
+      if (initialAmount !== 0) {
         await transaction.changeOrderLineItem.create({
           data: {
             changeOrderId: created.id,
@@ -133,6 +138,9 @@ export class ChangeOrdersService {
       }
     }
 
+    if (!Number.isFinite(unitCost) || !Number.isFinite(input.quantity) || input.quantity <= 0) {
+      throw new ApiError(400, "quantity must be positive and unitCost must be finite (negative unitCost is a credit line)");
+    }
     const lineCost = round2(unitCost * input.quantity);
     const nextSort = (changeOrder.lineItems.at(-1)?.sortOrder ?? 0) + 1;
 

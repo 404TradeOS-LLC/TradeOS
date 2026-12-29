@@ -1,5 +1,5 @@
 import 'server-only';
-import { releaseGates, parseRequiredCheckPolicy, collectLatestCommitStatuses, firstStagingDeployment, vercelDeploymentsNextCursor, type BetaSnapshot, type CheckState, type PrStatus, markReviewFetchFailure, type DeploymentObservation, type RequiredCheckBinding } from './beta-control';
+import { releaseGates, parseRequiredCheckPolicy, collectLatestCommitStatuses, firstStagingDeployment, vercelDeploymentsNextCursor, type BetaSnapshot, type CheckState, type PrStatus, markReviewFetchFailure, createCachedSnapshotLoader, type DeploymentObservation, type RequiredCheckBinding } from './beta-control';
 
 const OWNER='404TradeOS-LLC';
 const REPO='TradeOS';
@@ -166,7 +166,7 @@ async function workflowRuns():Promise<BetaSnapshot['workflowRuns']>{
   }catch{return [];}
 }
 
-export async function getBetaSnapshot():Promise<BetaSnapshot> {
+async function fetchBetaSnapshot():Promise<BetaSnapshot> {
   const [required, reviews] = await Promise.all([
     requiredCheckPolicy(),
     Promise.all(PR_NUMBERS.map(async number=>{
@@ -203,3 +203,5 @@ export async function getBetaSnapshot():Promise<BetaSnapshot> {
   return {fetchedAt:new Date().toISOString(),prs,gates:releaseGates,
     deployments:{api,web,runtimeBindingIdentity:null},workflowRuns:runs,errors};
 }
+// 60 s in-process cache + coalescing: see createCachedSnapshotLoader.
+export const getBetaSnapshot = createCachedSnapshotLoader(fetchBetaSnapshot, 60_000);

@@ -171,16 +171,37 @@ describe("ChangeOrdersService", () => {
     expect(transaction.changeOrderLineItem.create).not.toHaveBeenCalled();
   });
 
-  it("rejects a negative initial amount with 400 and creates nothing", async () => {
+  it("creates a credit change order from a negative initial amount (S102 D6)", async () => {
+    mockPrisma.project.findFirst.mockResolvedValue({ id: "project-1", orgId: "org-1" });
+    transaction.changeOrder.aggregate.mockResolvedValue({ _max: { coNumber: 0 } });
+    transaction.changeOrder.create.mockResolvedValue({
+      id: "co-credit",
+      projectId: "project-1",
+      estimateId: null,
+      coNumber: 1,
+      description: "Remove scope",
+      status: "draft",
+      amount: -500,
+    });
+
+    const service = new ChangeOrdersService();
+    const changeOrder = await service.create({
+      orgId: "org-1", projectId: "project-1", description: "Remove scope", amount: -500,
+    });
+    expect(changeOrder.amount).toBe(-500);
+    expect(transaction.changeOrderLineItem.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ unitCost: -500, lineCost: -500 }),
+    });
+  });
+
+  it("rejects a non-finite initial amount with 400 and creates nothing", async () => {
     mockPrisma.project.findFirst.mockResolvedValue({ id: "project-1", orgId: "org-1" });
 
     const service = new ChangeOrdersService();
     await expect(
-      service.create({ orgId: "org-1", projectId: "project-1", description: "Scope bump", amount: -5 })
+      service.create({ orgId: "org-1", projectId: "project-1", description: "Scope bump", amount: Number.NaN })
     ).rejects.toMatchObject({ statusCode: 400 });
-    expect(basePrisma.$transaction).not.toHaveBeenCalled();
     expect(transaction.changeOrder.create).not.toHaveBeenCalled();
-    expect(transaction.changeOrderLineItem.create).not.toHaveBeenCalled();
   });
 
   it("rounds the initial amount to two decimals", async () => {

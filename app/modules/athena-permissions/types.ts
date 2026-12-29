@@ -11,6 +11,12 @@ import type { CanonicalRole, DomainPermission } from "../../domain";
 
 export type AthenaPermissionRisk = "low" | "medium" | "high";
 
+// Same closed union as AthenaToolConfirmationPolicy
+// (athena-tool-registry/types.ts), redeclared rather than imported:
+// athena-tool-registry/types.ts already imports from this module, so
+// importing back would create a cycle for one three-value union.
+export type AthenaConfirmationPolicy = "never" | "contextual" | "always";
+
 // Closed union, not a generic string: "tool" carries risk-based approval
 // classification, the other three do not. New kinds require a deliberate
 // type change here, not a silent runtime fallthrough.
@@ -54,6 +60,15 @@ export interface AthenaToolCapabilityRequest {
   id: string;
   requiredPermissions: readonly DomainPermission[];
   risk: AthenaPermissionRisk;
+  // Audit finding 14 wiring (dark): the resolved tool's declared
+  // confirmationPolicy plus whether confirmation gating is explicitly
+  // enabled (ATHENA_CONFIRMATION_POLICY_ENABLED, default off — Athena is
+  // armed with no approval step per the founder's Dec 4, 2026 decision).
+  // Both optional so every existing caller keeps its exact current
+  // decision; policy.ts only consults confirmationPolicy when
+  // confirmationPolicyEnabled is exactly true.
+  confirmationPolicy?: AthenaConfirmationPolicy;
+  confirmationPolicyEnabled?: boolean;
   resourceRequest?: AthenaResourceRequest;
 }
 

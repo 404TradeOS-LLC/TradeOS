@@ -16,6 +16,10 @@ related_code:
 
 Workspace Settings and CRM company profile saves serialize updates to the shared organization settings document. Concurrent writes preserve keys owned by the other save path.
 
+## Athena chat rate limit (dark)
+
+`POST /api/v1/athena/chat` carries a per-user rate limiter (`athenaChatRateLimit.ts`, keyed `orgId:userId` from the authenticated context) that is inert unless `ATHENA_CHAT_RATE_LIMIT_ENABLED` is exactly `"true"`. When enabled, the default budget is 30 requests per 5 minutes per user (`ATHENA_CHAT_RATE_LIMIT_WINDOW_MS` / `ATHENA_CHAT_RATE_LIMIT_MAX` override); excess requests receive HTTP 429 with `{ error: "Too many Athena chat requests, try again later" }` and standard `RateLimit` headers. The Gemini daily spend cap is separate and unchanged. Not enabled in any environment as of 2026-12-27.
+
 ## Athena daily spend visibility
 
 `GET /api/v1/athena/observability/daily-spend` uses the existing owner/admin observability gate. When real Gemini drafts are configured, returns `{ state, estimatedSpendUsd, capUsd, resetsAt }` for the authenticated organization and current UTC day. State is `below_limit` or `reached`. Deployments with inactive Gemini drafts receive `{ state: "inactive" }`. The endpoint reads the kernel’s existing recorded-spend ledger. A zero cap is reported as reached and continues to pause real drafts after the UTC reset.
@@ -607,6 +611,16 @@ Copperline proposal sections 03 (selections) and 04 (allowances) are persisted a
 
 A selection carries `label` (1–120 chars), nullable `detail` (≤ 500 chars), `status` (`action_required` | `confirmed`), and a nullable ISO `dueDate`. An allowance carries `description` (1–200 chars) and `amount` (>= 0). Writes on an accepted proposal, or one with a contract, fail with `409`; a missing or foreign-org proposal fails with `404`. Duplicating a proposal carries its selections and allowances to the copy. The allowances total is display-only: it is never added to `finalPrice`, and the customer-portal proposal representation includes the same fields. The proposal representation also carries `sendSnapshot` (null until a gated send, offline acceptance, or resend freezes it): the verified amounts as checked — lines with per-line labels, total + total label, range labels, allowances with labels — which the portal and the PDF render instead of the live rows. See [modules/proposals.md](modules/proposals.md).
 
+## Money-router request validation (strict schemas)
+
+The money routers — invoices, recorded payments (`POST /api/v1/invoices/:id/payments`), proposals (including allowances and portal accept/decline), estimates, change orders, contracts (including portal sign), and job expenses — validate request bodies and queue query strings with strict Zod schemas (`app/backend/moneySchemas.ts` plus the exported schemas in each controller). Unknown keys are rejected with `400 Validation failed` instead of being silently stripped, so a sent-but-unread field fails loudly at the boundary rather than drifting.
+
+- Body money, quantity, and percent fields must be JSON numbers; strings, booleans, and null are not coerced into amounts. (Queue query strings still coerce, as query values are strings.)
+- Dollar amounts on invoice, payment, proposal, allowance, change-order, and service-agreement surfaces are cent-exact and nonnegative (payments strictly positive); a fractional cent or a negative price is a `400`. Proposal `priceLow` must not exceed `priceHigh` when both are supplied.
+- Catalog unit costs on estimate and change-order lines may carry sub-cent precision; totals round where they are formed. Invoice line `unitPrice` is cent-exact.
+- Invoice create/update line items accept an optional cent-exact `lineTotal` (the web progress scaler's residual-carrying total). It is verified against `quantity x unitPrice` within rounding; a mismatched total is a `400`. Persisted lines therefore foot the invoice amount.
+- Expenses already required positive integer `amountCents` under strict schemas; that contract is unchanged and now pinned by the same regression suite (`app/tests/money-routers.strict-zod.test.ts`).
+
 ## Route groups
 
 Mounted route groups from `app/backend/server.ts`:
@@ -632,6 +646,7 @@ Mounted route groups from `app/backend/server.ts`:
 - `/api/v1/customers`
 - `/api/v1/projects`
 - `/api/v1/jobs` (including `GET /api/v1/jobs/dispatch-summary`, a read-only org-wide dispatch-attention aggregate). Job mutations use named lifecycle routes backed by the centralized transition contract in `app/modules/jobs/lifecycle.ts`: schedule/reschedule, dispatch, travel, arrival, pause/resume, completion, cancellation, reopen, and ready-for-invoice. Completion remains `on_site -> completed`; the route surface does not expose generic arbitrary status mutation. The job detail payload (`GET /api/v1/jobs/:jobId` and every other `JobDTO` response) carries `assignedTechnicians` (`{ assignmentId, userId, name }[]`, active assignments only) in the same shape as the dispatch list, alongside the full `assignments` records.
+- `GET /api/v1/today/bootstrap` (S094 prep) — authenticated Today aggregate: one request / one request-scoped RLS transaction returning every Today queue section (`settings`, `dispatchSummary`, `schedule`, `overdueJobs`, `upcomingJobs`, `tasks`, `proposals`, optional `proposalsUnsigned` via `?includeRecentUnsigned=true`, `estimates`, `billingMilestones`, `invoices`, `approvals`, `conflicts`), each `{state:"ready",data}` / `{state:"unavailable"}` / `{state:"restricted"}` with payloads verbatim from the individual endpoints and role gating mirroring `loadTodayData` (never wider than the raw endpoints). Sections run sequentially under savepoints so a failing source marks itself unavailable; `schedule`, `overdueJobs`, and `upcomingJobs` additionally depend on `dispatchSummary` (its ranges bound them), so a `dispatchSummary` failure also marks those three unavailable, and for managers `conflicts` too. Not yet consumed by the web Today loader and not on the read fan-out allowlist; staging S094 evidence must prove the collapsed read before the fan-out retires.
 - `/api/v1/jobs/:jobId/expenses` — authenticated, org/job-scoped expense endpoints. All expense IDs are additionally checked against the job in the URL (cross-job and cross-org access fails closed):
   - `GET /`: list expenses, including soft-voided records for audit history; `GET /summary`: active contractor-paid `actualCents` and `byCategoryCents`, `customerPaidCents`, active `expenseCount`, latest project quoted `estimatedCents` and `varianceCents` (null without a quote). `profitCents` and `recognizedRevenueCents` are null because verified job-level earned revenue is unavailable.
   - `POST /`: positive integer `amountCents` (max 2,147,483,647), optional `currency: "USD"`, `description`, category from estimate vocabulary, `paymentResponsibility: "contractor" | "customer"` (contractor default), `vendor`, `receiptNote`, `incurredOn` (`YYYY-MM-DD`), and optional UUID `idempotencyKey`. The unique (org, job, key) insert is atomic; a retry must match the original payload or returns 409.
@@ -663,7 +678,7 @@ Importer publish (operator CLI, not an HTTP route) batches statements for sessio
 - `/api/v1/brand-studio`
 - `/api/v1/intelligence`
 - `/api/v1/athena`
-  - `GET /api/v1/athena/capabilities` — authenticated, read-only deployment capability discovery. Configuration-only (no database read), so it mounts after `requireAuth` but before `databaseSession` (S094); the response shape is unchanged. S094 rounds 2–3 pool routing (auth resolution round-robined across two dedicated auth pools; allowlisted read fan-out GETs cycling shared + two fan-out pools) changes no route, request, or response shape — only which pooled connection a transaction runs on. `kernelEnabled` continues to report the chat route's feature gate. `draftConfiguration` contains `version: 1` and one of these shapes:
+  - `GET /api/v1/athena/capabilities` — authenticated, read-only deployment capability discovery. Configuration-only (no database read), so it mounts after `requireAuth` but before `databaseSession` (S094); the response shape is unchanged. S094 rounds 2–3 pool routing (auth resolution round-robined across two dedicated auth pools; allowlisted read fan-out GETs cycling shared + two fan-out pools; 2026-12-27 audit adds `GET /api/v1/billing-milestones/due`, the S102 Today queue read added after round 3) changes no route, request, or response shape — only which pooled connection a transaction runs on. `kernelEnabled` continues to report the chat route's feature gate. `draftConfiguration` contains `version: 1` and one of these shapes:
     - `{ state: "effective", provider: "google" | "fake" }`
     - `{ state: "restricted", reason: "kernel-disabled" | "drafts-disabled" | "daily-spend-disabled" }`
     - `{ state: "unavailable", reason: "provider-disabled" }`
@@ -934,7 +949,16 @@ the customer first opens the invoice in the portal) and the `deliveries`
 history, which carries any `invoice.payment_failed` record. Persisted `paid`
 remains authoritative for a zero `balanceDue` even when manual mark-paid has
 no corresponding Payment row. The organization remains derived from
-authenticated membership context and forced RLS.
+authenticated membership context and forced RLS. `POST
+/api/v1/invoices/:id/mark-paid` (`billing.write`) accepts
+`sent`/`viewed`/`overdue`/`partially_paid` — the last is the raw status
+a portal part-payment persists, so its remainder stays closable by
+staff; recording a payment accepts the same status set. Estimate
+pricing writes (`POST /api/v1/estimates/:id/pricing-mode`, overhead/tax
+`PATCH`, pricing-policy apply) refuse 409 when they would layer a new
+nonzero markup/margin/overhead/tax onto a contractor-stated-total
+draft, and finalize refuses a stated-total draft still carrying such a
+layer; zeroing a layer remains allowed.
 
 `/api/v1/knowledge/*` reads from data vendored into `app/vendor/knowledge-engine/` at build time (`app/scripts/vendor-knowledge-engine.js`) rather than directly from `packages/knowledge-engine/` — that package lives outside the `tradeos-costbook` Vercel project's Root Directory (`app`) and is not present at runtime in production otherwise. The Vercel function package explicitly includes that vendored tree via `app/vercel.json` (`functions.index.ts.includeFiles: "vendor/knowledge-engine/**"`), and the loader resolves both source-style Vercel execution and compiled `dist/` execution paths. No `/api/v1/knowledge/*` request or response contract changes are introduced by that packaging fix. See [modules/ai-estimate-assist.md](modules/ai-estimate-assist.md)'s Known Limitations.
 
@@ -1057,6 +1081,15 @@ replayed as if execution succeeded. Mobile field context remains
 `text` requests do not hydrate it. The assembled bounded context snapshot is
 forwarded into downstream tool execution and the model-provider seam without
 changing authorization, selected scope, or the public request shape.
+
+Text-channel confirmation gating is dark by default (audit finding 14,
+2026-12-27): with `ATHENA_CONFIRMATION_POLICY_ENABLED` unset or not `true`,
+chat tool execution keeps the armed no-approval behavior exactly (founder
+decision, 2026-12-04) and no request/response shape changes. Only an explicit
+`ATHENA_CONFIRMATION_POLICY_ENABLED=true` makes a low-risk tool declaring
+`confirmationPolicy: contextual|always` require a verified approval before
+execution; the existing approval-required response path then applies. The
+flag is not reported by `GET /api/v1/athena/capabilities`.
 
 The optional `idempotencyKey` is a caller-generated, trimmed, non-empty retry key
 of at most 200 characters. It is not an approval token and grants no permission.
@@ -1350,7 +1383,7 @@ Project lifecycle behavior:
 
 `POST /api/v1/proposals/:id/send` retains its existing request/response shape. Under A12.1, the `ProposalSent` canonical event must persist in the same database transaction as the `draft -> sent` mutation; failure of required event persistence rolls that mutation back. Subscriber delivery remains asynchronous and is not part of the HTTP transaction contract. Send and resend both require a linked customer with an email address on the project: with no customer linked, or a customer with a blank email, both return 409 before any state change, delivery event, or project update, so a proposal can never read Sent to nobody. See [modules/proposals.md](modules/proposals.md). Real email send (Lane 1, 2026-12-23): invoice send, proposal send, and proposal resend queue customer email through the S074 durable outbox (`invoice_sent` / `proposal_sent` kinds, migration `20261224010000_add_document_email_outbox_kinds`), atomic with the status transition in the request transaction. Send refuses 409 with no linked customer email and 503 when email delivery is not configured, before any mutation — no in-app-only fallback. Invoice totals render cent-exact; proposal totals whole dollars from the verified send-gate snapshot with D2 labels verbatim. No portal link or PDF attachment rides the email. Delivery events record `deliveryChannel: "email"` with the outbox id. See (modules/resend-delivery.md)(modules/resend-delivery.md). and [athena/roadmap/A12.1-transactional-event-reliability-plan.md](athena/roadmap/A12.1-transactional-event-reliability-plan.md).
 
-Proposal lifecycle responses use canonical `declined`. Proposal creation from a finalized Estimate persists the Estimate's already-calculated `totalPrice` as `Proposal.finalPrice` when no explicit proposal price is supplied. Draft estimates remain unpriced; explicit `priceLow`/`priceHigh` ranges are preserved without deriving a contradictory fixed price. `POST /api/v1/proposals/:id/reject` remains the compatibility route name, but a successful transition from `sent` or `viewed` persists `declined`, records `proposal.declined`, and moves the related Project to canonical `estimating`. Historical stored `rejected` values remain readable and normalize to `declined`; no organization or permission boundary changes.
+Proposal lifecycle responses use canonical `declined`. Proposal creation from a finalized Estimate persists the Estimate's already-calculated `totalPrice` as `Proposal.finalPrice` when no explicit proposal price is supplied. Draft estimates remain unpriced; explicit `priceLow`/`priceHigh` ranges are preserved without deriving a contradictory fixed price. `POST /api/v1/proposals/:id/reject` remains the compatibility route name, but a successful transition from `sent` or `viewed` persists `declined`, records `proposal.declined`, and moves a pre-award related Project to canonical `estimating` (an awarded/active/completed/archived project is never reset; Lane B, Dec 26 2026). Proposal and estimate money/percent fields are finite and column-bounded (proposal money Decimal(14,2) with `priceLow <= priceHigh` on merged values; estimate quantity/unitCost/percents per `docs/modules/estimating.md`); invalid values return 400 before any write. Historical stored `rejected` values remain readable and normalize to `declined`; no organization or permission boundary changes.
 
 Proposal view, accept, and decline mutations remain protected by the existing
 authenticated organization context and `documents.manage` permission. Their
@@ -1956,4 +1989,19 @@ while dark/opted out). No suggestion surface yet. See
 docs/athena/roadmap/athena-actuals-learning.md.
 
 Athena transport (2026-12-23, dark by default): `GET /athena/capabilities` includes `transport: {voiceEnabled, photoIntakeEnabled, conversationsEnabled}`. Durable conversation routes — `POST/GET /athena/conversations`, `GET /athena/conversations/:id`, `POST /athena/conversations/:id/turns`, `POST /athena/conversations/:id/archive`, `DELETE /athena/conversations/:id` — return 404 unless `ATHENA_CONVERSATIONS_ENABLED=true`; when enabled they are authenticated, org+user-scoped (forced RLS), turn appends dedupe on `clientTurnId`, archived appends are 409, and delete is hard delete (204). Turn attachments are stored-photo references (bucket + path) only; dictation provenance carries no audio. See docs/athena/roadmap/athena-voice-photo-conversation-transport-design.md.
-S102 payment terms (prep, local only, 2026-12-21): `GET|PUT|DELETE /api/v1/proposals/:id/payment-terms` (whole-package replace; cent-exact derived rows; `SCHEDULE_SUM_MISMATCH` / `SCHEDULE_REQUIRES_FINAL_PRICE` 400 codes), `GET /api/v1/projects/:id/billing-plan`, `POST /api/v1/billing-milestones/:id/bill|mark-due|waive`, and `GET|PUT /api/v1/settings/payment-terms-defaults`. Proposal create/update accept `paymentTerms`; proposal detail carries cent-exact `paymentTerms`; portal proposal/project payloads carry rounded whole-dollar display amounts alongside cent fields. No payment collection endpoint exists in S102.
+S102 payment terms (prep, local only, 2026-12-21): `GET|PUT|DELETE /api/v1/proposals/:id/payment-terms` (whole-package replace; cent-exact derived rows; `SCHEDULE_SUM_MISMATCH` / `SCHEDULE_REQUIRES_FINAL_PRICE` 400 codes), `GET /api/v1/projects/:id/billing-plan`, `POST /api/v1/billing-milestones/:id/bill|mark-due|waive`, and `GET|PUT /api/v1/settings/payment-terms-defaults`. Lane B gaps (2026-12-25, local/unpushed): `POST /api/v1/billing-milestones/:id/split` (`billing.write`; `{firstAmountCents, firstLabel?, secondLabel?}`; scheduled/due unbilled only, CO/credit rows refused, plan total unchanged), `DELETE /api/v1/settings/payment-terms-defaults` (`documents.manage`; idempotent, other settings preserved), and dark `GET /api/cron/payment-terms-fixed-date` (CRON_SECRET bearer; disabled unless `PAYMENT_TERMS_FIXED_DATE_CRON_ENABLED=true` with tenant specs in `PAYMENT_TERMS_FIXED_DATE_CRON_JOBS="orgId:userId,..."`, swept per tenant inside validated background database sessions; no vercel.json cron entry yet). Change-order create/line-items accept negative amounts as credit COs (D6). Proposal create/update accept `paymentTerms`; proposal detail carries cent-exact `paymentTerms`; portal proposal/project payloads carry rounded whole-dollar display amounts alongside cent fields. No payment collection endpoint exists in S102.
+
+<!-- ci-fix-dec27-draft-train -->
+## Pending draft changes affecting this document (2026-12-27)
+
+As of 2026-12-27, the following draft PRs were `status:do-not-merge` — not merged, deployed, or enabled — and would affect the subject of this document if they later pass review/CI and merge. Until then, implementation status on `main` is unchanged; each merging PR must update this document to record its shipped behavior.
+
+| Draft PR | Title |
+| --- | --- |
+| #1620 | feat(settings): live read-only Knowledge Engine counts panel |
+| #1634 | fix(sec,perf): owner/admin money gates, brand URL schemes, list caps (lane5 quality) |
+| #1638 | feat(518): catalog price-freshness surfacing + estimate-line recipe snapshots |
+| #1640 | fix(518): CSI 04 Masonry division + render reviewedOn/regionalBasis provenance |
+| #1641 | feat(documents): Copperline print/style/remaining + Brand Studio document settings (dark) |
+| #1648 | feat(abc-catalog): delta sync leg for #735 acceptance item 5 |
+| #1660 | feat(abc): fail-closed production environment gate, sandbox default (#719) |

@@ -34,6 +34,10 @@ The server-only deployment configuration snapshot classifies credential presence
 Provider selection and capability discovery share the same server-side decision. Configuration contains no credential value. Tenant requests do not select an adapter or supply deployment credentials.
 
 
+## Chat request-rate limit (dark)
+
+`POST /api/v1/athena/chat` is guarded by a per-user rate limiter keyed on the verified `orgId:userId` pair (credential-hash fallback only if no auth context is present; never IP-keyed, because the web proxy egresses from shared IPs). It is inert unless `ATHENA_CHAT_RATE_LIMIT_ENABLED` is exactly `"true"`; when enabled the default budget is 30 requests per 5 minutes per user, excess returns HTTP 429 before the controller runs. This bounds request rate against the provider-spend surface; the per-organization daily/monthly spend guards remain authoritative and unchanged. Counts are per-instance (memory store), the same accepted limitation as the auth/memberships limiters.
+
 ## Trust boundaries
 
 1. HTTP caller to backend:
@@ -77,7 +81,14 @@ Provider selection and capability discovery share the same server-side decision.
 - object scope: when a tool declares `resourceScope`, Athena resolves
   job/customer/estimate/costbook-item scope before execution;
 - approval gate: medium/high-risk actions fail closed unless a valid approval is
-  presented;
+  presented. Audit finding 14 (2026-12-27, dark): a tool's declared
+  `confirmationPolicy` (contextual/always) is now also consulted by the A4
+  permission gate, the A6 action engine, and the tool-registry dispatcher —
+  but only when `ATHENA_CONFIRMATION_POLICY_ENABLED=true`. The flag defaults
+  OFF, preserving the armed no-approval posture (founder decision,
+  2026-12-04) byte-for-byte; enabling it is a founder decision. In enabled
+  mode a missing/invalid declaration fails closed, and a contextual/always
+  tool executes only with a verified, bound approval;
 - audit trail: request, context, tool consideration, action attempt, approval
   request, completion, and failure can be recorded with actor and organization
   metadata. S043 adds fixed security events for authenticated requests,
@@ -587,3 +598,13 @@ Note (2026-12-24, web-research Slice S-A, dark): policy only — `app/modules/at
 Note (2026-12-24, material-intake route, dark, PR #1599): the extract endpoint accepts project/file ids or note text only — never a URL, storage path, or inline photo bytes. The storage path is read from the org-scoped ProjectFile row (`fileUrl` not selected; legacy fileUrl-only rows refused), must match the generated project-file pattern, and is downloaded by reference from the pinned private bucket with the service-role key in headers only; JPEG bytes and the extraction size budget are re-validated server-side. Auth + org membership + `billing.read` apply, the route mounts before `databaseSession` with short RLS sessions per DB touch, the daily spend cap fails closed, and live usage is ledgered. Photo/note content remains untrusted data; model-supplied prices are dropped and pricing is Costbook-only.
 
 Note (2026-12-24, web-research Slices S-A + S-B, dark): S-A policy (`app/modules/athena-kernel/webResearchPolicy.ts`) plus S-B research tool — Gemini grounding client, citation validation against grounding metadata, publisher-domain tier post-filter, PII-redacted server-built queries, injection/price rejection, org-scoped forced-RLS finding store (`athena_web_research_findings`), and D4 ledger attribution — behind `ATHENA_WEB_RESEARCH_ENABLED` (default OFF) and per-org `allowWebResearch` opt-in (default OFF). The tool is not registered or routed; S-C UX and S-D eval/staging evidence remain, and nothing is enabled in production. Known limitations gating enablement (recorded 2026-12-24): free-form question text is identifier-redacted but a prose customer name cannot be reliably removed (S-C must build queries from admitted technical subject data), and D4 admission lacks an atomic pre-dispatch reservation (concurrent calls can overshoot by the in-flight estimate; S-C reserves a counted attempt row before dispatch). See docs/athena/roadmap/athena-web-research-design.md.
+
+<!-- ci-fix-dec27-draft-train -->
+## Pending draft changes affecting this document (2026-12-27)
+
+As of 2026-12-27, the following draft PRs were `status:do-not-merge` — not merged, deployed, or enabled — and would affect the subject of this document if they later pass review/CI and merge. Until then, implementation status on `main` is unchanged; each merging PR must update this document to record its shipped behavior.
+
+| Draft PR | Title |
+| --- | --- |
+| #1629 | feat(athena): wire talk-through into workspace, dark, no discount bypass |
+| #1634 | fix(sec,perf): owner/admin money gates, brand URL schemes, list caps (lane5 quality) |

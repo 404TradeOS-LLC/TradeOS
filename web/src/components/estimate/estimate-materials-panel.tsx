@@ -19,8 +19,11 @@ export function EstimateMaterialsPanel({ estimateId, projectId }: { estimateId: 
 
   return (
     <section aria-label="Customer materials checklist" className="rounded-xl border border-border bg-card p-4 sm:p-5">
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div className="min-w-0 flex-1">
+      {/* Stacked on phones: a wrapping row let the min-w-0 text column shrink
+          to ~110px beside the PDF buttons at 390px instead of wrapping them
+          below. Side-by-side only from sm up, with a readable text floor. */}
+      <div className="flex flex-col gap-4 sm:flex-row sm:flex-wrap sm:items-start sm:justify-between">
+        <div className="min-w-0 sm:min-w-64 sm:flex-1">
           <h2 className="font-semibold text-foreground">Customer materials checklist</h2>
           <p className="mt-1 text-sm text-muted-foreground">
             Create a shopping list from saved material lines, with quantities and no internal prices.
@@ -38,11 +41,11 @@ export function EstimateMaterialsPanel({ estimateId, projectId }: { estimateId: 
           ) : null}
         </div>
         {available ? (
-          <div className="flex flex-wrap gap-2">
-            <a className={buttonVariants({ variant: "outline" })} href={`${downloadPath}?disposition=inline`} target="_blank" rel="noopener noreferrer">
+          <div className="flex w-full gap-2 sm:w-auto sm:flex-wrap">
+            <a className={`${buttonVariants({ variant: "outline" })} min-h-11 flex-1 sm:flex-none`} href={`${downloadPath}?disposition=inline`} target="_blank" rel="noopener noreferrer">
               Preview PDF
             </a>
-            <a className={buttonVariants({ variant: "default" })} href={downloadPath}>
+            <a className={`${buttonVariants({ variant: "default" })} min-h-11 flex-1 sm:flex-none`} href={downloadPath}>
               Download PDF
             </a>
           </div>

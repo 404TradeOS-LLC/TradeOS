@@ -57,6 +57,10 @@ The deployment configuration resolver in `app/modules/athena-kernel/configuratio
 
 The runtime adapter factory and draft capability use one provider decision. Google reads `ATHENA_GEMINI_MODEL` and defaults to `gemini-3.5-flash-lite` when unset or blank. Google without a configured key resolves to the disabled adapter. Fake mode remains deployment-selected.
 
+## Chat rate limit (dark, 2026-12-27)
+
+`POST /api/v1/athena/chat` carries a per-user (`orgId:userId`) rate limiter, inert unless `ATHENA_CHAT_RATE_LIMIT_ENABLED` is exactly `"true"` (default 30 requests / 5 minutes when enabled). It bounds request rate against the Gemini spend surface; the daily spend cap is unchanged and spend reservation remains a follow-up after the #1631 enable stack. Not enabled in any environment.
+
 ## Binding Decisions
 
 1. Athena is one assistant that dynamically adopts different capabilities.
@@ -644,3 +648,14 @@ Note (2026-12-24, web-research Slice S-A, dark): policy only — `app/modules/at
 Note (2026-12-24, material-intake route/UI slice, dark, PR #1599): `POST /api/v1/athena/material-intake/extract` + the project-intake `MaterialIntakePanel` wire the Q2 live extractor end to end. Two-flag posture: `ATHENA_PHOTO_INTAKE_ENABLED` gates the surface (404 + hidden panel while off), `ATHENA_MATERIAL_INTAKE_LIVE_EXTRACTION_ENABLED` gates the live Gemini call; surface-on/live-off returns the labelled fixture sample. Stored project photos resolve by project/file ids only (#870; legacy `fileUrl`-only rows refused), spend cap is fail-closed via `getDailySpendStatus`, live usage persists to the generation-run ledger, and the draft is review-only with no estimate write. Capabilities report `transport.materialIntakeLiveExtractionEnabled`. No flag enabled in any environment; staging proof with Billy watching is next. Design: docs/athena/roadmap/athena-material-intake-live-extraction-design.md §9.
 
 Note (2026-12-24, web-research Slices S-A + S-B, dark): S-A policy (`app/modules/athena-kernel/webResearchPolicy.ts`) plus S-B research tool — Gemini grounding client, citation validation against grounding metadata, publisher-domain tier post-filter, PII-redacted server-built queries, injection/price rejection, org-scoped forced-RLS finding store (`athena_web_research_findings`), and D4 ledger attribution — behind `ATHENA_WEB_RESEARCH_ENABLED` (default OFF) and per-org `allowWebResearch` opt-in (default OFF). The tool is not registered or routed; S-C UX and S-D eval/staging evidence remain, and nothing is enabled in production. See docs/athena/roadmap/athena-web-research-design.md.
+
+<!-- ci-fix-dec27-draft-train -->
+## Pending draft changes affecting this document (2026-12-27)
+
+As of 2026-12-27, the following draft PRs were `status:do-not-merge` — not merged, deployed, or enabled — and would affect the subject of this document if they later pass review/CI and merge. Until then, implementation status on `main` is unchanged; each merging PR must update this document to record its shipped behavior.
+
+| Draft PR | Title |
+| --- | --- |
+| #1629 | feat(athena): wire talk-through into workspace, dark, no discount bypass |
+| #1634 | fix(sec,perf): owner/admin money gates, brand URL schemes, list caps (lane5 quality) |
+Note (2026-12-27, audit finding 14, dark): tool `confirmationPolicy` declarations (contextual/always on the mutating tools) were registry-validated but consulted by no text-channel gate, and every registered tool is risk `low`, so approval could never trigger. The declaration is now wired through `athena-permissions/policy.ts`, `athena-action-engine/engine.ts`, and `athena-tool-registry/{policy,dispatcher}.ts` behind `ATHENA_CONFIRMATION_POLICY_ENABLED` (default OFF). Off/absent preserves the armed no-approval behavior exactly (founder decision 2026-12-04); only explicit enablement makes contextual/always tools require a verified bound approval, failing closed on a missing/invalid declaration. Tool risk/confirmation declarations were not reclassified (voice channel already consults them). Nothing is enabled in any environment.

@@ -96,6 +96,8 @@ Migration `20261109172000_add_invoice_create_request_key` adds nullable columns 
 
 ## Organization work-queue read
 
+Request validation on this module is strict (Dec 27 audit, lane 06 F8): invoice create/update and recorded-payment bodies reject unknown keys, string/coerced amounts, fractional cents, and negatives with 400. Invoice line items accept an optional cent-exact `lineTotal` verified against `quantity x unitPrice` within rounding — the manual progress scaler's residual total is persisted instead of stripped, so lines foot the amount. The service layer likewise refuses negative quantity/unit-price/line-total from internal callers; credit belongs on a credit note, never a negative invoice line.
+
 `GET /api/v1/invoices` (`InvoicesService.listOrganizationQueue`) returns every invoice in the caller's organization, newest-activity-first, for dashboard/reporting/future-Athena-tool consumers that need a company-wide view rather than a single project's invoices.
 
 - **Scope:** organization-wide (scoped through the invoice's project, since `Invoice` has no direct `orgId` column); every authenticated organization member with `billing.read` may call it. Organization scope is derived from the authenticated request context, never a caller-supplied id, and is enforced both in the query and by forced RLS on the `invoices`/`projects` tables.
@@ -194,7 +196,21 @@ Invoice DTOs and queue items derive `overdue` from a non-terminal sent/viewed/pa
 
 The authenticated Invoice workspace presents server-derived `amount`, `paidAmount`, `balanceDue`, and recorded-payment count first, then billing/customer/job context, work performed, activity, and document access. It does not maintain a second client-side balance calculation.
 
-For an eligible sent/overdue Invoice with a positive balance, `RecordPaymentForm` is the primary billing action when the current role has the same `billing.write` grant pinned by the existing frontend/backend role regression test. The form is explicitly framed as recording money already received; it does not imply TradeOS processed a customer payment. The supported manual mark-paid path and Invoice void action remain available under progressive disclosure.
+For an eligible sent/viewed/overdue/`partially_paid` Invoice with a
+positive balance, `RecordPaymentForm` is the primary billing action
+when the current role has the same `billing.write` grant pinned by the
+existing frontend/backend role regression test. `partially_paid` is
+the raw status a portal part-payment persists (S103, dark); including
+it in the payment-entry and mark-paid gates keeps the remainder
+recordable and closable instead of stranded (Dec 27 audit). The form
+is explicitly framed as recording money already received; it does not
+imply TradeOS processed a customer payment. The staff detail lists
+each recorded payment (amount/method/date, cent-exact), not only the
+count. Send, mark-paid-without-payment, and void are rendered only
+for `billing.write` roles, each behind an explicit confirm step
+naming the amount/recipient/consequence, and backend refusals render
+inline instead of throwing; void is withheld with an explanation
+once a payment is recorded (the backend refuses it).
 
 The Invoice PDF and staff portal preview are direct existing destinations. Customer-view telemetry exists as the portal mark-viewed contract above: the detail page shows the viewed time once the customer has opened the invoice, and that it has not been viewed yet before then.
 
@@ -355,3 +371,16 @@ org-wide (deposit first) for invoices-queue/Today visibility, and invoice
 queue items carry milestone kind/label so a billed deposit stays called
 out. Listing/billing never auto-sends or collects. No collection/self-pay
 in S102 (S103, hard-gated).
+
+Lane B gaps (2026-12-25, local/unpushed, no migration): milestone split
+(`POST /billing-milestones/:id/split`, cent-exact, total preserved,
+CO/credit/invoiced rows refused), clear org defaults
+(`DELETE /settings/payment-terms-defaults`, idempotent), dark fixed-date
+cron sweep (`GET /api/cron/payment-terms-fixed-date`, flag
+`PAYMENT_TERMS_FIXED_DATE_CRON_ENABLED` default off, no vercel.json entry
+until staging proof), and credit change orders end to end (negative
+create amount / negative line-item unitCost; approval appends the
+negative adjustment milestone, plan total nets it, estimate-derived
+invoicing still excludes non-positive CO charges so a credit is never
+billed as a charge; a project with no billing plan records the credit CO
+with no milestone to net against).

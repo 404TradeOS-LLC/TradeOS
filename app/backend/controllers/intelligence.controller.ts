@@ -1,6 +1,6 @@
 import { Request, Response } from "express";
 import { z } from "zod";
-import { requireAuthContext, requireOrgAdmin, requireOrgId, requirePermissions } from "../requestContext";
+import { requireAuthContext, requireOrgAdmin, requireOrgId, requirePermissions, requireRoles } from "../requestContext";
 import {
   ActivityTimelineService,
   AttachmentService,
@@ -375,7 +375,7 @@ export const intelligenceController = {
   },
 
   async upsertFeatureFlag(req: Request, res: Response) {
-    requireOrgAdmin(req);
+    requireRoles(req, ["owner", "admin"]);
     const body = createFeatureFlagSchema.parse(req.body);
     res.status(201).json(await featureFlagsService.upsert({ orgId: requireOrgId(req), ...body }));
   },

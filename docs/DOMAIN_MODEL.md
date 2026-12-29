@@ -259,6 +259,21 @@ A signable commercial agreement stored in `Contract`.
 - belongs to one project and one proposal
 - stores the agreed `contractAmount` and an immutable `snapshotJson` of the accepted proposal when created
 - owns contract event history
+- read shape depends on the route (draft PR #1666, 2026-12-27): the
+  project-detail endpoint returns contract rows without fetching
+  `termsText`, `snapshotJson`, or the signature fields, restoring those
+  keys as `null` (web type `ProjectDetailContract`, `termsText` always
+  null there); contract detail/list and portal endpoints return the full
+  stored record (`Contract`, `termsText: string`). The same narrowing
+  applies to proposal rows on project detail (signature fields and
+  `idempotencyHash` restored as `null`)
+- tenant indexes declared in the Prisma schema to match existing
+  migrations (draft PR #1666, no new migration): `idx_suppliers_org` on
+  Supplier, `idx_subcontractors_org` on Subcontractor, and
+  `idx_customers_org` / `idx_customers_org_deleted` on Customer, created
+  by `20260623180000_enable_org_rls` and
+  `20260624090000_add_customer_deleted_at`; declaring them stops a future
+  migrate diff from proposing to drop the tenant indexes
 - customer portal signing may transition only its pending state through the dedicated portal RLS policy; the signed event records the customer and portal session attribution
 
 ## Invoice
@@ -995,3 +1010,15 @@ unverified reference data — never a priced line or customer-facing claim
 without contractor confirmation. The tool is unregistered/unrouted and both
 the global flag and per-org opt-in default OFF; nothing is enabled.
 S102 entities (PR #1604): `ProposalPaymentTerms` (1:1 proposal, server-derived `totalCents`) and `ProposalPaymentScheduleRow` (deposit/milestone/final; percent-bp/fixed-cents/remainder basis; due trigger/date; derived `amountCents`) hold authored terms. `BillingPlan` (unique per accepted proposal) and `BillingMilestone` (frozen cents, derived+cached status, invoice/change-order links) are the accepted ledger; `Invoice.billingMilestoneId` links the billing invoice 1:1. All carry `orgId` for forced RLS. Legacy percent schedules convert on read; no backfill of accepted work.
+
+<!-- ci-fix-dec27-draft-train -->
+## Pending draft changes affecting this document (2026-12-27)
+
+As of 2026-12-27, the following draft PRs were `status:do-not-merge` — not merged, deployed, or enabled — and would affect the subject of this document if they later pass review/CI and merge. Until then, implementation status on `main` is unchanged; each merging PR must update this document to record its shipped behavior.
+
+| Draft PR | Title |
+| --- | --- |
+| #1634 | fix(sec,perf): owner/admin money gates, brand URL schemes, list caps (lane5 quality) |
+| #1638 | feat(518): catalog price-freshness surfacing + estimate-line recipe snapshots |
+| #1661 | feat(field): dark offline note outbox + clientMutationId dedupe, migration staged |
+| #1662 | feat(s103): dispute card/banner, Stripe link-out, portal-silent, gated re-request (dark, sandbox only) |
