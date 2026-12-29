@@ -246,7 +246,7 @@ export function AbcSupplierPanel({
 
   return (
     <div className="grid gap-4">
-{supplierWorkflowIdentity && ["owner", "admin"].includes(currentRole) ? (
+{["owner", "admin"].includes(currentRole) ? (
   <Card className="rounded-[24px] border-border/70">
     <CardHeader>
       <CardTitle>Connect / Reauthorize ABC</CardTitle>
@@ -277,7 +277,7 @@ export function AbcSupplierPanel({
   </Card>
 ) : null}
 
-{supplierWorkflowIdentity && ["owner", "admin"].includes(currentRole) ? (
+{["owner", "admin"].includes(currentRole) ? (
   <Card className="rounded-[24px] border-border/70">
     <CardHeader>
       <CardTitle>ABC Supply accounts and branches</CardTitle>
@@ -405,7 +405,6 @@ export function AbcSupplierPanel({
   </Card>
 ) : null}
 
-{supplierWorkflowIdentity ? (
   <Card className="rounded-[24px] border-border/70">
     <CardHeader>
       <CardTitle>ABC Supply connection test</CardTitle>
@@ -444,9 +443,7 @@ export function AbcSupplierPanel({
       ) : null}
     </CardContent>
   </Card>
-) : null}
 
-{supplierWorkflowIdentity ? (
   <Card className="rounded-[24px] border-border/70">
     <CardHeader>
       <CardTitle>Supplier workflow IDs</CardTitle>
@@ -483,7 +480,6 @@ export function AbcSupplierPanel({
       </a>
     </CardContent>
   </Card>
-) : null}
 
       {copyStatus ? <p role="status" className="text-sm text-muted-foreground">{copyStatus}</p> : null}
     </div>
