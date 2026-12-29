@@ -51,7 +51,7 @@ import { intelligenceRouter } from "./routes/intelligence.routes";
 import { companyRouter, customerImportRouter, customersRouter as crmCustomersRouter, invoicePaymentsRouter, notesRouter } from "./routes/crm.routes";
 import { jobsRouter, scheduleRouter } from "./routes/jobs.routes";
 import { todayRouter } from "./routes/today.routes";
-import { expensesRouter } from "./routes/expenses.routes";
+import { expensesRouter, projectJobExpensesRouter } from "./routes/expenses.routes";
 import { paymentsRouter } from "./routes/payments.routes";
 import { athenaCapabilitiesRouter, athenaChatRouter, athenaMaterialIntakeRouter, athenaRouter } from "./routes/athena.routes";
 import { athenaObservabilityRouter } from "./routes/athenaObservability.routes";
@@ -201,6 +201,7 @@ export function createServer() {
   app.use("/api/v1/customers", crmCustomersRouter);
   app.use("/api/v1/projects", projectCustomerScopeRouter);
   app.use("/api/v1/projects", projectTakeoffRouter);
+  app.use("/api/v1/projects", projectJobExpensesRouter);
   app.use("/api/v1/projects", projectsRouter);
   app.use("/api/v1/jobs", jobsRouter);
   app.use("/api/v1/jobs/:jobId/expenses", expensesRouter);

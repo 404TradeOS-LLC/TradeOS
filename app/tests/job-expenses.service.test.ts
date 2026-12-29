@@ -578,3 +578,96 @@ describe("verifyReceiptObjectExists", () => {
     await expect(verifyReceiptObjectExists(PATH)).resolves.toBe("unavailable");
   });
 });
+
+describe("JobExpensesService.listByProject (Expenses-tab batch read)", () => {
+  const PROJECT = "project-1";
+  const JOB_B = "10000000-0000-0000-0000-000000000002";
+  const batchDb = {
+    project: { findFirst: jest.fn() },
+    job: { findFirst: jest.fn(), findMany: jest.fn() },
+    jobExpense: { findMany: jest.fn() },
+    estimate: { findFirst: jest.fn() },
+  };
+  const batchService = new JobExpensesService(batchDb as any, async () => "exists");
+
+  beforeEach(() => {
+    jest.resetAllMocks();
+    batchDb.project.findFirst.mockResolvedValue({ id: PROJECT });
+    batchDb.job.findMany.mockResolvedValue([{ id: JOB }, { id: JOB_B }]);
+    batchDb.estimate.findFirst.mockResolvedValue({ id: "estimate-9", totalPrice: 100, version: 1 });
+  });
+
+  it("returns every job's list + summary in bounded queries, voided listed but not summarized", async () => {
+    batchDb.jobExpense.findMany.mockResolvedValue([
+      expenseRow({ id: "a-contractor", jobId: JOB, amountCents: 2500, category: "labor", paymentResponsibility: "contractor" }),
+      expenseRow({ id: "a-customer", jobId: JOB, amountCents: 4000, category: "material", paymentResponsibility: "customer" }),
+      expenseRow({ id: "a-voided", jobId: JOB, amountCents: 9999, category: "material", voidedAt: DAY }),
+      expenseRow({ id: "b-contractor", jobId: JOB_B, amountCents: 1000, category: "material", paymentResponsibility: "contractor" }),
+    ]);
+    const entries = await batchService.listByProject(PROJECT, ORG);
+
+    expect(entries.map((entry) => entry.jobId)).toEqual([JOB, JOB_B]);
+    expect(entries[0].expenses.map((expense) => expense.id)).toEqual(["a-contractor", "a-customer", "a-voided"]);
+    expect(entries[0].summary).toMatchObject({
+      jobId: JOB, projectId: PROJECT, expenseCount: 2, actualCents: 2500,
+      customerPaidCents: 4000, byCategoryCents: { labor: 2500 },
+      estimatedCents: 10000, estimateId: "estimate-9", varianceCents: 7500,
+    });
+    expect(entries[1].summary).toMatchObject({ jobId: JOB_B, expenseCount: 1, actualCents: 1000, varianceCents: 9000 });
+
+    // Bounded regardless of job count: one query per table, org-scoped.
+    expect(batchDb.project.findFirst).toHaveBeenCalledTimes(1);
+    expect(batchDb.project.findFirst).toHaveBeenCalledWith({ where: { id: PROJECT, orgId: ORG }, select: { id: true } });
+    expect(batchDb.job.findMany).toHaveBeenCalledTimes(1);
+    expect(batchDb.job.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { projectId: PROJECT, orgId: ORG } }));
+    expect(batchDb.jobExpense.findMany).toHaveBeenCalledTimes(1);
+    expect(batchDb.jobExpense.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { orgId: ORG, jobId: { in: [JOB, JOB_B] } },
+    }));
+    expect(batchDb.estimate.findFirst).toHaveBeenCalledTimes(1);
+  });
+
+  it("batch summary matches the per-job summary for the same rows", async () => {
+    const rows = [
+      expenseRow({ id: "x", jobId: JOB, amountCents: 1234, category: "labor", paymentResponsibility: "contractor" }),
+      expenseRow({ id: "y", jobId: JOB, amountCents: 500, category: "material", paymentResponsibility: "customer" }),
+    ];
+    batchDb.job.findMany.mockResolvedValue([{ id: JOB }]);
+    batchDb.jobExpense.findMany.mockResolvedValue(rows);
+    const [entry] = await batchService.listByProject(PROJECT, ORG);
+
+    batchDb.job.findFirst.mockResolvedValue({ id: JOB, projectId: PROJECT });
+    batchDb.jobExpense.findMany.mockResolvedValue(rows.filter((row) => !row.voidedAt));
+    const perJob = await batchService.getJobCostSummary(JOB, ORG);
+    expect(entry.summary).toEqual(perJob);
+  });
+
+  it("includes jobs with no expenses as empty list + zeroed summary", async () => {
+    batchDb.jobExpense.findMany.mockResolvedValue([]);
+    batchDb.estimate.findFirst.mockResolvedValue(null);
+    const entries = await batchService.listByProject(PROJECT, ORG);
+    expect(entries).toHaveLength(2);
+    for (const entry of entries) {
+      expect(entry.expenses).toEqual([]);
+      expect(entry.summary).toMatchObject({
+        expenseCount: 0, actualCents: 0, customerPaidCents: 0,
+        byCategoryCents: {}, estimatedCents: null, varianceCents: null,
+      });
+    }
+  });
+
+  it("returns [] for a project with no jobs without reading expenses or estimates", async () => {
+    batchDb.job.findMany.mockResolvedValue([]);
+    await expect(batchService.listByProject(PROJECT, ORG)).resolves.toEqual([]);
+    expect(batchDb.jobExpense.findMany).not.toHaveBeenCalled();
+    expect(batchDb.estimate.findFirst).not.toHaveBeenCalled();
+  });
+
+  it("fails closed with 404 for a cross-org or missing project and reads nothing else", async () => {
+    batchDb.project.findFirst.mockResolvedValue(null);
+    await expect(batchService.listByProject(PROJECT, "other-org")).rejects.toMatchObject({ statusCode: 404 });
+    expect(batchDb.job.findMany).not.toHaveBeenCalled();
+    expect(batchDb.jobExpense.findMany).not.toHaveBeenCalled();
+    expect(batchDb.estimate.findFirst).not.toHaveBeenCalled();
+  });
+});

@@ -5,7 +5,7 @@ import { ProjectSidebar } from "@/components/projects/project-sidebar";
 import { ProjectWorkspace } from "@/components/projects/project-workspace";
 import { ProjectWorkspaceTabs, resolveProjectWorkspaceTab } from "@/components/projects/project-workspace-tabs";
 import { ProjectTakeoffPanel } from "@/components/projects/project-takeoff-panel";
-import { getProjectTaskAssignees, getProject, getProjectBillingPlans, getProjectCloseout, getJobCostSummary, listJobExpenses, listPunchItems, listWarranties, ApiClientError } from "@/lib/api";
+import { getProjectTaskAssignees, getProject, getProjectBillingPlans, getProjectCloseout, listProjectJobExpenses, listPunchItems, listWarranties, ApiClientError } from "@/lib/api";
 import { getCachedOrganizationSettings } from "@/lib/cached-org-reads";
 import { buildStatusCheckUrl, isValidIdempotencyKey, PROPOSAL_STATUS_CHECK_LIST_ERROR } from "@/lib/proposal-status-check";
 import { buttonVariants } from "@/components/ui/button";
@@ -19,6 +19,27 @@ import Link from "next/link";
 import { hasPermission } from "@/domain";
 
 const JOB_MANAGER_ROLES = new Set(["owner", "admin", "dispatcher"]);
+
+async function loadProjectJobExpensesData(
+  token: string,
+  projectId: string,
+  jobs: Array<{ id: string }>,
+): Promise<ProjectJobExpensesData[]> {
+  try {
+    const entries = await listProjectJobExpenses(token, projectId);
+    const byJobId = new Map(entries.map((entry) => [entry.jobId, entry]));
+    return jobs.map((job) => {
+      const entry = byJobId.get(job.id);
+      return entry
+        ? { jobId: job.id, expenses: entry.expenses, summary: entry.summary, loadError: null }
+        : { jobId: job.id, expenses: [], summary: null, loadError: "Job costs couldn't load." };
+    });
+  } catch {
+    return jobs.map((job) => ({
+      jobId: job.id, expenses: [], summary: null, loadError: "Job costs couldn't load.",
+    }));
+  }
+}
 
 async function loadProjectCloseoutData(token: string, projectId: string): Promise<ProjectCloseoutData> {
   // Each request's availability is tracked separately: only a closeout 404
@@ -139,26 +160,15 @@ export default async function ProjectDetailPage({
     activeTab === "closeout"
       ? await loadProjectCloseoutData(token ?? "", id)
       : null;
-  // Expense data is loaded only for the Expenses tab, per job, and each
-  // job degrades independently (same contract as the Field page): a
-  // failed read flags the section unavailable instead of inventing a
-  // zero total, and the add form still saves. Tenant isolation is the
-  // API's job-scoped guard, unchanged from the Field mount.
+  // Expense data is loaded only for the Expenses tab, in one batch
+  // read for every job on the project (previously 2 requests per job,
+  // unbounded as jobs accumulate). A failed read flags every section
+  // unavailable instead of inventing a zero total, and the add form
+  // still saves. Tenant isolation is the API's org-scoped project
+  // guard; the per-job endpoints remain for the Field mount.
   const jobExpensesData: ProjectJobExpensesData[] | null =
     activeTab === "expenses"
-      ? await Promise.all(
-          project.jobs.map(async (job): Promise<ProjectJobExpensesData> => {
-            try {
-              const [expenses, summary] = await Promise.all([
-                listJobExpenses(token ?? "", job.id),
-                getJobCostSummary(token ?? "", job.id),
-              ]);
-              return { jobId: job.id, expenses, summary, loadError: null };
-            } catch {
-              return { jobId: job.id, expenses: [], summary: null, loadError: "Job costs couldn't load." };
-            }
-          }),
-        )
+      ? await loadProjectJobExpensesData(token ?? "", id, project.jobs)
       : null;
   // Expense-only default date, computed only for the Expenses tab so it
   // can never break unrelated tabs; the helper falls back to UTC for an
