@@ -1,7 +1,7 @@
 ---
 status: current
 owner: platform
-last_verified: 2026-09-15
+last_verified: 2026-12-25
 source_of_truth: true
 related_code:
   - AGENTS.md
@@ -58,6 +58,10 @@ related_code:
 ---
 
 # Repository Governance
+
+## Dec 25 note — serving pause changes no gate (2026-12-25)
+
+The 2026-12-24 Vercel serving pause (402 `DEPLOYMENT_DISABLED` until 2027-01-23 unless Billy chooses an upgrade) does not loosen any rule in this document: merge bar, standing founder authorization scope, and hard gates (passwords, money, invoices/payments, production deletion beyond clearly synthetic records, pushing straight to main, Crowell Condo Two stop, production-environment approval as Billy's click) are unchanged. Local-only work while serving is paused still lands through the same PR/evidence path once serving returns; a local commit is not merged, promoted, or verified live. See CURRENT_STATE.md "Dec 25 state".
 
 ## Autonomous workstream continuity — PR #979 (proposed)
 

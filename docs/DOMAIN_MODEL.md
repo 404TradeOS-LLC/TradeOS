@@ -1,7 +1,7 @@
 ---
 status: current
 owner: platform
-last_verified: 2026-10-02
+last_verified: 2026-12-25
 source_of_truth: true
 related_code:
   - app/prisma/schema.prisma
@@ -1051,3 +1051,13 @@ Role coherence (audit findings 7/8/19, Dec 27, 2026, held draft): dispatcher is 
 Note (2026-12-27, draft PR #1681): a Customer's scalar `notes` text and its comment thread are distinct truths — the detail read returns the thread as `customerNotes` and never overwrites `notes`. The legacy staff `/portal/*` preview routes are deleted; customer access is the magic-link portal only.
 
 Note (2026-12-28, Athena honesty lane, held draft): Costbook rows carry additive `priceAsOf` (oldest priced-component date for org rows, corpus sourceDate for reference rows) and Athena Costbook tools label D1/D2 freshness (material 90 days, labor 12 months, undated/non-documented reference pricing unverified). Pre-LSA-#26-128 Indiana plumbing passages (675 IAC 16-1.4 effective before 2026-11-27) are stale-labelled "unverified — reference data, confirm before quoting" until recollection. Athena generation ledger gains a `reserved` status for reserve-before-call/settle-after daily spend accounting (cap unchanged). Nothing merged, deployed, or enabled.
+without contractor confirmation. The tool is unregistered/unrouted and both
+the global flag and per-org opt-in default OFF; nothing is enabled.
+
+## S102 deposit and payment-schedule terms (2026-12-24)
+
+S102 entities (PR #1604, merged `2e0b3f22`): `ProposalPaymentTerms` (1:1 proposal, server-derived `totalCents`) and `ProposalPaymentScheduleRow` (deposit/milestone/final; percent-bp/fixed-cents/remainder basis; due trigger/date; derived `amountCents`) hold authored terms. `BillingPlan` (unique per accepted proposal) and `BillingMilestone` (frozen cents, derived+cached status, invoice/change-order links) are the accepted ledger; `Invoice.billingMilestoneId` links the billing invoice 1:1. All carry `orgId` for forced RLS. Legacy percent schedules convert on read; no backfill of accepted work.
+
+## Formula registry (2026-12-24, approved, not wired)
+
+The formula registry (`app/modules/formula-registry/`, PR #1603 merged `eb0ad211`) is a deterministic in-code registry of 31 construction calculations, not a database entity: definitions carry typed inputs with units and domain guards, an output unit, provenance, the D2 label, and a safety banner. Billy approved all 31 definitions as written on 2026-12-24; every definition's status is `approved_pending_wiring` and `evaluateFormula` refuses every formula, returning no value. Approval is not enablement: an approved evaluation path (Athena tool contract) and staging proof are owed before any formula is exposed to Athena, a customer surface, or an estimate. See `app/modules/formula-registry/README.md`.
