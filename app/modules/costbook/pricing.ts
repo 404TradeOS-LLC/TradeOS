@@ -3,7 +3,11 @@ import { prisma } from "../../db/client";
 import { applyOverhead, marginFromMarkup, markupFromMargin, round2, sellPrice } from "../estimate-engine/formulas";
 import { pageCatalogRows, type CatalogPage, type CatalogQuery } from "../shared/catalog-query";
 import { resolvePrice, type PriceConfidence, type ResolvedPrice } from "./priceResolver";
-import { COSTBOOK_PILOT_CANONICAL_ITEMS, normalizeCostbookUnit } from "./canonicalProductMatcher";
+import {
+  COSTBOOK_PILOT_CANONICAL_ITEMS,
+  costbookUnitDatabaseValues,
+  normalizeCostbookUnit,
+} from "./canonicalProductMatcher";
 import {
   canonicalIdentityConflictsWithProductText,
   resolveTradeOsCanonicalMaterialKey,
@@ -548,15 +552,3 @@ function observationConfidence(value: string | null): PriceConfidence {
   return "LOW";
 }
 
-
-function costbookUnitDatabaseValues(value: string): string[] {
-  const normalized = normalizeCostbookUnit(value);
-  const aliases: Record<string, string[]> = {
-    EACH: ["EACH", "EA"],
-    GALLON: ["GALLON", "GAL"],
-    LINEAR_FT: ["LINEAR_FT", "LF"],
-    SQ_FT: ["SQ_FT", "SF"],
-    BOARD_FT: ["BOARD_FT", "BF"],
-  };
-  return [...new Set([normalized, value.trim(), value.trim().toUpperCase(), ...(aliases[normalized] ?? [])])];
-}

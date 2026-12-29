@@ -51,7 +51,12 @@ describe("Costbook BLS labor benchmarks", () => {
       benefitsPerHour: 15.84,
       geographicScope: "national",
     });
-    expect(deriveEcecBurdenedLaborCost(29.75)).toEqual({
+    expect(
+      deriveEcecBurdenedLaborCost(29.75, {
+        baseReferencePeriod: "2026-06",
+        now: new Date("2026-12-27T00:00:00.000Z"),
+      })
+    ).toEqual({
       baseWage: 29.75,
       benefitLoad: 15.84,
       burdenedCost: 45.59,
@@ -62,6 +67,7 @@ describe("Costbook BLS labor benchmarks", () => {
       verifiedVsInferred: "inferred",
       confidence: "MEDIUM",
       inferenceNotes: expect.stringContaining("not a Terre Haute-specific benefit load"),
+      freshness: expect.objectContaining({ stale: false, staleLabel: null }),
     });
   });
 });

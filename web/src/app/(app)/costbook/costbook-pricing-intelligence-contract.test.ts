@@ -112,17 +112,16 @@ test("Material editor cannot switch or close while a mutation is pending", async
 });
 
 
-test("resolved-price client contract carries source confidence freshness and explanation", async () => {
+test("dead resolved-price web client stays deleted (no caller ever used it)", async () => {
   const source = await readSource("../../../lib/costbook-api.ts");
 
-  assert.match(source, /export interface CostbookResolvedPrice/);
-  assert.match(source, /selectedPrice: number/);
-  assert.match(source, /confidence: CostbookPriceConfidence/);
-  assert.match(source, /freshness: CostbookPriceFreshness/);
-  assert.match(source, /verifiedVsInferred: "observed" \| "inferred"/);
-  assert.match(source, /oneLineProvenance: string/);
-  assert.match(source, /reasonSelected: string/);
-  assert.match(source, /\/api\/v1\/costbook\/pricing\/resolve/);
+  // The backend GET /api/v1/costbook/pricing/resolve route remains a
+  // server API; the unused web client wrapper and its exclusive types
+  // were removed so a future caller wires a real surface deliberately
+  // instead of resurrecting an unexercised contract.
+  assert.doesNotMatch(source, /resolveCostbookPrice/);
+  assert.doesNotMatch(source, /CostbookResolvedPrice/);
+  assert.doesNotMatch(source, /\/api\/v1\/costbook\/pricing\/resolve/);
 });
 
 

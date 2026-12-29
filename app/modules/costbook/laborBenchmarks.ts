@@ -17,6 +17,66 @@ export interface OewsLaborBenchmark {
 
 export interface ResolvedOewsBenchmark extends OewsLaborBenchmark {
   fallbackFrom: "0045460" | null;
+  /** AIE-003 D1 labor freshness, evaluated at resolution time. */
+  freshness: LaborBenchmarkFreshness;
+}
+
+/**
+ * AIE-003 D1 (founder decision 2026-12-02): labor rates are current
+ * for 12 months, approximated as 365 days — the same deterministic
+ * threshold the Athena claim gate uses (LABOR_RATE_STALENESS_DAYS in
+ * athena-kernel/claims.ts; duplicated here because Costbook must not
+ * depend on the Athena kernel). Enforced in code below, not just
+ * documented: every resolved/derived benchmark carries its freshness
+ * and, past the window, the D2 stale label.
+ */
+export const LABOR_RATE_STALENESS_DAYS = 365;
+
+export const STALE_LABOR_RATE_LABEL =
+  "Stale labor rate — unverified reference data, confirm before quoting";
+
+export interface LaborBenchmarkFreshness {
+  referencePeriod: string;
+  /** First day of the reference period (conservative as-of date). */
+  asOfDate: string;
+  ageDays: number;
+  stale: boolean;
+  /** D2 label when stale; null while inside the 12-month window. */
+  staleLabel: string | null;
+}
+
+/**
+ * D1 freshness for a labor reference period ("YYYY-MM" or an ISO
+ * date). A month period ages from its first day, so a benchmark is
+ * never presented current past 12 months from any day it could
+ * describe. An unparseable period fails closed as stale.
+ */
+export function laborBenchmarkFreshness(
+  referencePeriod: string,
+  now: Date = new Date()
+): LaborBenchmarkFreshness {
+  const monthMatch = /^(\d{4})-(\d{2})$/.exec(referencePeriod.trim());
+  const asOf = monthMatch
+    ? new Date(Date.UTC(Number(monthMatch[1]), Number(monthMatch[2]) - 1, 1))
+    : new Date(referencePeriod);
+  if (Number.isNaN(asOf.getTime())) {
+    return {
+      referencePeriod,
+      asOfDate: referencePeriod,
+      ageDays: Number.POSITIVE_INFINITY,
+      stale: true,
+      staleLabel: STALE_LABOR_RATE_LABEL,
+    };
+  }
+  const ageDays = Math.floor((now.getTime() - asOf.getTime()) / 86_400_000);
+  const stale = ageDays > LABOR_RATE_STALENESS_DAYS;
+  return {
+    referencePeriod,
+    asOfDate: asOf.toISOString().slice(0, 10),
+    ageDays,
+    stale,
+    staleLabel: stale ? STALE_LABOR_RATE_LABEL : null,
+  };
 }
 
 export interface BurdenedLaborBenchmark {
@@ -30,6 +90,8 @@ export interface BurdenedLaborBenchmark {
   verifiedVsInferred: "inferred";
   confidence: "MEDIUM";
   inferenceNotes: string;
+  /** D1 freshness of the oldest input (base wage period vs ECEC period). */
+  freshness: LaborBenchmarkFreshness;
 }
 
 export const TERRE_HAUTE_OEWS_AREA_CODE = "0045460";
@@ -76,7 +138,8 @@ export const BLS_ECEC_PRIVATE_CONSTRUCTION_JUNE_2026 = {
  */
 export function resolveOewsBenchmark(
   rows: readonly OewsLaborBenchmark[],
-  socCode: string
+  socCode: string,
+  now: Date = new Date()
 ): ResolvedOewsBenchmark | null {
   const candidates = rows.filter((row) => row.socCode === socCode);
   const selected =
@@ -92,6 +155,10 @@ export function resolveOewsBenchmark(
       selected.geographyType === "msa" && selected.geographyCode === TERRE_HAUTE_OEWS_AREA_CODE
         ? null
         : TERRE_HAUTE_OEWS_AREA_CODE,
+    // D1: a benchmark past 12 months resolves only stale-labelled
+    // (D2), never silently current. Callers that need a current rate
+    // must check freshness.stale and treat it as a gap.
+    freshness: laborBenchmarkFreshness(selected.referencePeriod, now),
   };
 }
 
@@ -101,10 +168,24 @@ export function resolveOewsBenchmark(
  * provide a Terre Haute construction benefit load. ECEC already includes
  * legally-required benefits, so callers must not add payroll taxes again.
  */
-export function deriveEcecBurdenedLaborCost(baseWage: number): BurdenedLaborBenchmark {
+export function deriveEcecBurdenedLaborCost(
+  baseWage: number,
+  options: { baseReferencePeriod?: string; now?: Date } = {}
+): BurdenedLaborBenchmark {
   if (!Number.isFinite(baseWage) || baseWage < 0) {
     throw new Error("baseWage must be a finite non-negative number");
   }
+  const now = options.now ?? new Date();
+  // D1 ages on the oldest input: a fresh ECEC load cannot freshen a
+  // stale base wage, and an undated base wage fails closed as stale.
+  const baseFreshness = options.baseReferencePeriod
+    ? laborBenchmarkFreshness(options.baseReferencePeriod, now)
+    : laborBenchmarkFreshness("", now);
+  const ececFreshness = laborBenchmarkFreshness(
+    BLS_ECEC_PRIVATE_CONSTRUCTION_JUNE_2026.referencePeriod,
+    now
+  );
+  const freshness = baseFreshness.ageDays >= ececFreshness.ageDays ? baseFreshness : ececFreshness;
   const benefitLoad = BLS_ECEC_PRIVATE_CONSTRUCTION_JUNE_2026.benefitsPerHour;
   const burdenedCost = round2(baseWage + benefitLoad);
   return {
@@ -118,7 +199,9 @@ export function deriveEcecBurdenedLaborCost(baseWage: number): BurdenedLaborBenc
     verifiedVsInferred: "inferred",
     confidence: "MEDIUM",
     inferenceNotes:
-      "National BLS ECEC private-construction benefits applied to an OEWS wage benchmark; this is not a Terre Haute-specific benefit load and does not include contractor overhead, profit, or customer markup.",
+      "National BLS ECEC private-construction benefits applied to an OEWS wage benchmark; this is not a Terre Haute-specific benefit load and does not include contractor overhead, profit, or customer markup." +
+      (freshness.staleLabel ? ` ${freshness.staleLabel} (reference period ${freshness.referencePeriod || "undated"}).` : ""),
+    freshness,
   };
 }
 
