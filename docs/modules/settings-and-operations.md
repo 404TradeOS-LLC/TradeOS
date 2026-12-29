@@ -110,7 +110,7 @@ and retains the full payload fallback for older servers.
 
 ## ABC selected-account failed-line explanation (2026-10-13)
 
-The Settings **Test selected ABC price** result now shows a short, screened
+The Costbook **Test selected ABC price** result now shows a short, screened
 `ABC says:` explanation only when the matching provider line has a
 non-OK status and the API's existing privacy filter accepts it. Opaque
 messages containing customer/Ship-To identifiers, credentials, URLs,
@@ -126,7 +126,7 @@ request extra OAuth grants merely because a line is ineligible.
 
 ## ABC Supply sandbox OAuth reauthorization (2026-10-11)
 
-Settings → Costbook has a guarded **Connect / Reauthorize ABC** button
+Costbook → Supplier connection (moved from Settings, Lane F stack 2) has a guarded **Connect / Reauthorize ABC** button
 (visible to workspace `owner`/`admin` only; the backend enforces
 `costbook.manage` plus the owner/admin role). It calls
 `POST /api/v1/supplier-integrations/abc/oauth/authorize` through the
@@ -135,7 +135,7 @@ the ABC sandbox authorize URL. After the founder signs in at ABC and
 approves access, ABC redirects to the allowlisted TradeOS callback,
 which exchanges the code server-side and stores only the refresh token
 in the Vault-backed credential store. The browser lands back on
-Settings with a success/error flag; no ABC tokens are ever collected,
+Costbook with a success/error flag; no ABC tokens are ever collected,
 displayed, or shipped to the browser.
 
 Operator prerequisite: the callback URI
@@ -194,7 +194,7 @@ rather than a silent success or an unsupported supplier price proposal.
 Do not configure the ABC supplier in `SUPPLIER_PRICE_SYNC_JOBS` or enable
 unattended ABC price collection. The Vercel cron remains available for
 other supported supplier feeds, without bypassing existing approval gates.
-For ABC, use an explicit owner/admin action in Settings to list accounts,
+For ABC, use an explicit owner/admin action in Costbook to list accounts,
 select a Ship-To and branch, then request a read-only sandbox quote.
 No unit mapping or estimate price is certified by the demo.
 
@@ -222,12 +222,12 @@ Discovery has a 15-second deadline, bounded provider pagination, a normalized
 account/branch response, and safe 409 responses for insufficient account grant.
 No account selection, saved preference, pricing request, Material update or
 unattended customer-price synchronization is performed by this endpoint.
-The Settings Costbook panel now offers an owner/admin read-only **Find ABC accounts**
+The Costbook ABC panel now offers an owner/admin read-only **Find ABC accounts**
 action. It shows account/branch choices from this authenticated endpoint, including
 empty-results, reconnect and generic failure states. The chosen Ship-To and branch
 exist only as ephemeral component state, never saved in TradeOS settings or browser
 storage; they are **not** passed to the price probe or used for scheduled sync.
-Settings offers an explicit **Test selected ABC price** action for two
+Costbook offers an explicit **Test selected ABC price** action for two
 server-allowlisted sandbox diagnostic SKUs. The new read-only endpoint
 re-fetches the active authorized Ship-To and associated active branch on each
 request, and obtains a user-scoped ABC `pricing.read` quote only after that
@@ -248,7 +248,7 @@ remains subject to ABC Third-Party Aggregator approval (issue #719).
 
 ## ABC Supply sandbox connection test (2026-10-09)
 
-Settings → Costbook has a guarded **Test ABC connection** button for the
+Costbook → Supplier connection has a guarded **Test ABC connection** button for the
 single reviewed `ABC-654210` supplier SKU. It sends an authenticated,
 tenant-scoped request to `POST /api/v1/supplier-integrations/abc/price-probe`
 using the existing same-origin API proxy; it never collects, displays or
@@ -275,7 +275,7 @@ connection test. Initial Material baseline approval remains separate.
 
 ## Supplier evidence workflow identity helper (2026-10-09)
 
-In the authenticated **Settings → Costbook** workspace, an active owner/admin
+In the authenticated **Costbook** workspace, an active owner/admin
 can copy the production 47802 GitHub supplier-evidence seed's tenant
 `orgId` and their own TradeOS application `currentUserId`. The latter is
 returned by `OrganizationSettingsService.getSettings` from the authenticated
@@ -343,7 +343,7 @@ Supplier-SKU discovery/matching and provider-specific connectors beyond ABC Supp
 
 ### ABC Supply sandbox adapter (PR #684; legacy background wiring superseded)
 
-`app/modules/supplier-integration/abcSupply.ts` implements the `SupplierFeedFetcher` contract against the ABC Supply Connect Partner sandbox APIs. Sandbox-only: production hosts are absent from the module. Refresh-token user auth (`pricing.read` scope; pricing is unavailable via `client_credentials` for TPAs), access tokens cached with a 60s refresh margin (cache keyed by scope so pricing and account tokens never mix), up to 50 line items per pricing request with `purpose=estimating`, non-OK or $0.00 lines skipped. `app/modules/supplier-integration/abcAccount.ts` adds sandbox Account API discovery: `POST /api/account/v1/search/accounts` with the documented `accountType=Ship-to` filter (requires the `account.read` grant — requested at authorization; older pricing-only tokens get a sanitized 403 until re-authorized), returning Ship-To accounts with their branches and filtering out retired branchless accounts per ABC guidance. Discovery traverses all reported pages up to a hard limit of 100 pages (50 records each), rejecting invalid or inconsistent pagination, missing `shipTos` fields, and excessive result sizes instead of returning an incomplete or fabricated empty account list. Lines whose SKU maps to more than one Material are skipped rather than pricing the wrong material. Configuration is via `ABC_SUPPLY_SANDBOX_*` env vars. This provider adapter remains a lower-level mapping utility, but **scheduled ABC price fetching is disabled** for Third-Party Aggregators; no background quote is generated or proposed. The explicit user-clicked Settings sandbox quote performs read-only pricing, with no Material writes.
+`app/modules/supplier-integration/abcSupply.ts` implements the `SupplierFeedFetcher` contract against the ABC Supply Connect Partner sandbox APIs. Sandbox-only: production hosts are absent from the module. Refresh-token user auth (`pricing.read` scope; pricing is unavailable via `client_credentials` for TPAs), access tokens cached with a 60s refresh margin (cache keyed by scope so pricing and account tokens never mix), up to 50 line items per pricing request with `purpose=estimating`, non-OK or $0.00 lines skipped. `app/modules/supplier-integration/abcAccount.ts` adds sandbox Account API discovery: `POST /api/account/v1/search/accounts` with the documented `accountType=Ship-to` filter (requires the `account.read` grant — requested at authorization; older pricing-only tokens get a sanitized 403 until re-authorized), returning Ship-To accounts with their branches and filtering out retired branchless accounts per ABC guidance. Discovery traverses all reported pages up to a hard limit of 100 pages (50 records each), rejecting invalid or inconsistent pagination, missing `shipTos` fields, and excessive result sizes instead of returning an incomplete or fabricated empty account list. Lines whose SKU maps to more than one Material are skipped rather than pricing the wrong material. Configuration is via `ABC_SUPPLY_SANDBOX_*` env vars. This provider adapter remains a lower-level mapping utility, but **scheduled ABC price fetching is disabled** for Third-Party Aggregators; no background quote is generated or proposed. The explicit user-clicked Costbook sandbox quote performs read-only pricing, with no Material writes.
 
 ABC production environment gate (#719, dark): `resolveAbcEnvironment()` in `app/modules/supplier-integration/abcEnvironment.ts` is called at every ABC entry point — config loading, token minting (before the token cache), Price Items, Search Accounts, catalog browse/import, stored-catalog reads, OAuth authorize/state/callback/exchange, the pricing probe, and the supplier-feed ABC routes. Sandbox hosts are constants in that module; no production host is guessed. `ABC_SUPPLY_PRODUCTION_ENABLED` unset/empty/`false` keeps sandbox behavior unchanged; `true` (or any unrecognized value) fails closed with `AbcProductionNotApprovedError` until ABC grants Third-Party Aggregator production approval in writing and a reviewed PR adds production hosts/credentials. The flag must not be set before that approval.
 

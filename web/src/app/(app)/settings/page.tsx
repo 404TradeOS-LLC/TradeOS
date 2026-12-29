@@ -14,11 +14,7 @@ export const metadata: Metadata = {
   description: "Company, brand, pricing, team, Athena, account, and personal settings.",
 };
 
-export default async function SettingsPage({
-  searchParams,
-}: {
-  searchParams: Promise<{ abc_oauth?: string | string[] }>;
-}) {
+export default async function SettingsPage() {
   const token = await getSessionToken();
   const [persisted, athenaCapabilities, paymentTermsDefaultsResult] = token
     ? await Promise.all([
@@ -40,12 +36,6 @@ export default async function SettingsPage({
   // sign-in ID for them to share with a workspace owner.
   const session = await getSession();
   const authSubject = session?.sub ?? null;
-  // Server-read OAuth result flag: passed as a prop so the server render and
-  // the client hydration agree (reading window.location in the client would
-  // produce a hydration mismatch).
-  const rawAbcOAuth = (await searchParams).abc_oauth;
-  const initialAbcOAuthResult =
-    rawAbcOAuth === "success" || rawAbcOAuth === "error" ? rawAbcOAuth : null;
 
   return (
     <>
@@ -56,7 +46,6 @@ export default async function SettingsPage({
         initialDraft={mergeTradeOsSettingsDraft(persisted?.settings)}
         settingsWriteContractVersion={persisted?.writeContractVersion}
         persistedSettingKeys={Object.keys(persisted?.settings ?? {})}
-        initialAbcOAuthResult={initialAbcOAuthResult}
         initialWorkspaceData={{
           currentRole: persisted?.currentRole ?? "technician",
           canManageWorkspace: persisted?.canManageWorkspace ?? false,

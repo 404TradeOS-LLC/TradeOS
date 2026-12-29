@@ -93,7 +93,7 @@ test("Settings has no developer section claiming live health or hidden inventory
 });
 
 test("ABC error explanations are server-filtered, nullable and do not update prices", async () => {
-  const source = await readSource("./settings-console.tsx");
+  const source = await readSource("../costbook/abc-supplier-panel.tsx");
   assert.match(source, /providerStatusMessage: result\.providerStatusMessage \?\? null/);
   assert.match(source, /ABC response: \$\{abcProbe\.providerStatusMessage\}/);
   assert.match(source, /ABC did not provide a safe item-level explanation/);
@@ -101,7 +101,7 @@ test("ABC error explanations are server-filtered, nullable and do not update pri
 });
 
 test("ABC account selection stays read-only and only uses the authenticated same-origin API", async () => {
-  const source = await readSource("./settings-console.tsx");
+  const source = await readSource("../costbook/abc-supplier-panel.tsx");
   assert.match(source, /clientFetch<\{ accounts: AbcShipToAccountOption\[\] \}>/);
   assert.match(source, /"\/api\/v1\/supplier-integrations\/abc\/accounts"/);
   assert.match(source, /ABC Supply accounts and branches/);
@@ -116,7 +116,7 @@ test("ABC account selection stays read-only and only uses the authenticated same
 });
 
 test("selected ABC quote is explicit, account/branch bound, and no-write", async () => {
-  const source = await readSource("./settings-console.tsx");
+  const source = await readSource("../costbook/abc-supplier-panel.tsx");
   assert.match(source, /"\/api\/v1\/supplier-integrations\/abc\/selected-price-probe"/);
   assert.match(source, /shipToNumber: selectedAbcAccount\.number/);
   assert.match(source, /branchNumber: selectedAbcBranch/);
@@ -129,7 +129,7 @@ test("selected ABC quote is explicit, account/branch bound, and no-write", async
 });
 
 test("ABC selected quote aborts stale requests when account, branch, or SKU changes", async () => {
-  const source = await readSource("./settings-console.tsx");
+  const source = await readSource("../costbook/abc-supplier-panel.tsx");
   assert.match(source, /const abcQuoteVersion = useRef\(0\)/);
   assert.match(source, /abcQuoteAbortRef\.current\?\.abort\(\)/);
   assert.match(source, /if \(version !== abcQuoteVersion\.current\) return/);
@@ -138,7 +138,7 @@ test("ABC selected quote aborts stale requests when account, branch, or SKU chan
 });
 
 test("selected sandbox diagnostics show only server-screened failed-line explanations", async () => {
-  const source = await readSource("./settings-console.tsx");
+  const source = await readSource("../costbook/abc-supplier-panel.tsx");
   assert.match(source, /providerStatusMessage: string \| null/);
   assert.match(source, /providerStatusMessage: result\.providerStatusMessage/);
   assert.match(source, /ABC says:/);
@@ -331,11 +331,14 @@ test("Settings shows no sample-data sections or invented records", async () => {
   assert.doesNotMatch(schema, /sampleData: true/);
   assert.doesNotMatch(schema, /Maya Chen|Chris Romero|RC1 Pro|Storm restoration|Estimate Engine Worker|Nightly workspace snapshot/);
   assert.doesNotMatch(source, /"(templates|integrations|billing|backups|audit-log)"/);
-  // Live controls survive: ABC under Pricing; security is a link to the
+  // Live controls survive: ABC status link under Pricing (cluster lives
+  // in Costbook, Lane F stack 2); security is a link to the
   // real TOTP page, not policy theatre.
   assert.match(schema, /href: "\/settings\/security"/);
   assert.doesNotMatch(schema, /id: "api-policy"|id: "security-policies"/);
   assert.match(source, /selectedSection\.id === "costbook"/);
+  assert.match(source, /href="\/costbook#abc-supplier"/);
+  assert.doesNotMatch(source, /selected-price-probe|price-probe|Find ABC accounts/);
 });
 
 test("Push stays disabled and honest until a delivery path exists", async () => {

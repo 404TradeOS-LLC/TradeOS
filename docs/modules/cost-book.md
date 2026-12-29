@@ -1,4 +1,20 @@
 ---
+
+## Lane F hub grouping + ABC cluster move (2026-12-27, draft stack 2)
+
+The Costbook hub tiers its 20 routes by use: **Daily catalogs** (Cost
+Items first and default — estimates consume it — then Materials, Labor,
+Equipment, Assemblies), **Evidence & review** (Research Review and
+Supplier Evidence queues; Codes & Permits and References sources; Price
+History audit; ABC sandbox catalog labelled "no prices"), and **Catalog
+administration** (Hierarchy, Pricing Preview, Import — Import no longer
+duplicated in the header). Routes and backends are unchanged. The ABC
+Supply sandbox cluster (connect/reauthorize, account/branch discovery,
+selected-account quote, connection test, supplier workflow IDs) moved
+from Settings Pricing to Costbook `#abc-supplier`; Settings keeps a status
+link. ABC OAuth now returns to `/costbook`. Sandbox labelling is
+preserved everywhere: nothing saves, applies, or trusts an ABC price
+until #719 production approval.
 status: current
 owner: platform
 last_verified: 2026-10-02
