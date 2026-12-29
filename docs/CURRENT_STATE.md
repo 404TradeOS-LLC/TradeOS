@@ -1,7 +1,7 @@
 ---
 status: current
 owner: platform
-last_verified: 2026-11-17
+last_verified: 2026-12-25
 source_of_truth: true
 related_code:
   - app/modules/auth
@@ -478,6 +478,89 @@ the whole business. This is a dark draft only — not merged, not
 deployed, and no behavior changes in any running environment until it
 lands through the normal merge/deploy path. See `docs/athena/README.md`
 and `docs/modules/settings-and-operations.md`.
+## Render free staging fallback + proxy origin guard (2026-12-28)
+
+Branch `render-staging-dec28` (draft PR #1712, base `staging`) carries the
+Render free-tier staging fallback used while Vercel serving is paused: one
+web service (`render.yaml` + `scripts/combined-start.mjs`) runs the API
+internally on :4000 and Next on `$PORT`, staging Supabase only, production
+untouched. Behind Render's edge the web request URL is
+`https://localhost:<port>`, so the proxy mutation origin guard
+(`web/src/lib/proxy-origin.ts`) now trusts the configured public origin
+(`APP_BASE_URL` / `NEXT_PUBLIC_APP_URL`) and, only when `TRUST_PROXY` is
+enabled, the edge-forwarded host/proto; unknown or malformed origins still
+fail closed, and a present Origin stays authoritative over
+Sec-Fetch-Site/cookie proofs. The same trusted-origin rule covers the staff
+proxy, customer-portal proxy/redeem, Costbook composite import, and
+Team & Time route. This branch is staging fallback only — not merged to
+main, not production.
+## Dec 25 state — serving paused, work is local-only; Dec 24 merge train landed (2026-12-25)
+
+This section supersedes the branch-status claims in the dated sections
+below it. Several slices described below as "on branch", "in draft PR",
+or "not merged" merged to `main` on 2026-12-24; `main` is `2e0b3f224`
+(#1604). The dated sections remain as the record of how each slice was
+built, not as current merge status.
+
+**Serving is paused.** On 2026-12-24 production and staging began
+returning 402 `DEPLOYMENT_DISABLED`: a team-wide Vercel fair-use Fluid
+Active CPU pause (4h10m against the 4h Hobby cap, rolling 24h), not the
+daily deployment-creation cap — waiting for a window does not restore
+serving. The pause ends 2027-01-23 unless the plan changes. As of
+2026-12-25 the upgrade-versus-wait choice is Billy's and undecided
+(Holiday Bundle $10 first month, Pro $20/month, or wait until Jan 23
+building locally; nothing submitted). Billy's 2026-12-25 direction:
+continue working locally as fast as possible while serving is paused.
+Lanes stay deployment-free (local builds, packets, unpushed evidence)
+until serving returns. Last recorded serving state before the pause
+(2026-12-25 06:00 check): production API `37cc90c7` (#1606, 2 behind
+main), production web `eae5f79c` (#1599, 4 behind), both 402; staging
+alias/BETA_RC `cea1bb77`, staging head `f78fc3d8` containing main
+`2e0b3f22`; zero open PRs at 2026-12-25 04:45. These are dated
+snapshots — re-verify live state before acting on them.
+
+**Merged 2026-12-23–24 (dark where flagged; merge is not enablement):**
+Athena live photo/note extraction #1599 (`eae5f79c`), web-research
+S-A #1600 (`161b0f06`) and S-B #1606 (`37cc90c7`), actuals-learning
+capture #1605 (`e3f9e5fa`), S102 deposit/payment-schedule terms #1604
+(`2e0b3f22`), formula registry foundation #1603 (`eb0ad211`; all 31
+definitions approved by Billy 2026-12-24, status
+`approved_pending_wiring`, evaluation still refuses every formula),
+S094 rounds 2–3 #1601 (`dafb7aaf`) and #1602 (`cd9f4080`), S103 portal
+payments sandbox #1596 (`923d1be4`, livemode fence OFF, live money
+still hard-gated), TOTP #1584 (`66d326be3`, dark), Athena voice/photo
++ durable conversations #1581 (`eadf97f5`, dark), real document email
+send #1583 (`029ada493`; real-customer sends remain Billy per-item),
+documents delete #1580 (`576547b4d`), Today hero style options #1574
+(`d092e8a1`; Billy picked his style 2026-12-24, closing pixel
+acceptance — the choice is per-device `localStorage`, other devices
+still default Plain text), Settings sample-data cleanup #1607/#1608
+(`c66d9b8a`/`396852a0`; production deployment never verified because
+serving paused), Jones Costbook prices #1582 (`952f3044`; 264 fresh,
+2,924 stale-labelled, 6 holdbacks excluded), #919 receipt #1595
+(`40fd3aba`; #919 DONE 2026-12-24, fresh reset+invite confirmed by
+Billy), and the canonical-host guard #1598 (`eced3bf2`; correcting
+Preview `APP_BASE_URL` and verifying production's masked value remain
+owed). Both stacked production migrations completed 2026-12-24–25
+after Billy's approval; schema is at main and no migration clicks are
+left. Athena knowledge was published to production 2026-12-24 under
+one batched approval (run 51535484879, 38/38 manifests, 9,222
+passages) before serving paused later that day; signed-in
+References/Athena same-citation browser proof is still owed.
+
+**Not DONE / still gated:** S094 is merged but not DONE — retained
+evidence at `944cf334` failed rendered Today (~5.46s vs 2.5s budget),
+round 2 narrowed it (Today 2637/2511ms), and the round-3 rerun is
+held on the serving pause; budgets were not loosened (Billy chose
+optimize over re-anchoring). S048 is still not DONE (founder-owned
+PENDING rows; S050 unpromotable). Beta posture unchanged: founder
+dogfooding only until Billy reopens outside beta. ABC production
+#719 is parked by Billy's 2026-12-23 decision ("Skip ABC production
+for now"); #711 closed 2026-12-23. Zero-deploy prep is staged locally
+unpushed and lands as the first train when serving returns (#1479
+label-clip fix, #1486 PILOT.md, #518 prep, #735 delta importer, #927
+P1 journal-RLS, #910 audit, write-gap narrowing) — see
+SESSION_HANDOFF.md for the owed list.
 
 ## Athena Q4 actuals learning — first slice on branch, dark, not enabled (2026-12-24)
 
@@ -2584,7 +2667,7 @@ Contractor-typed job notes can be transferred only after explicitly selecting **
 
 **Global navigation in this change:** when the existing Athena capability gate is enabled, the authenticated TradeOS header now renders a one-tap **Ask Athena** link on mobile and desktop. It retains current page/project context through the shared `buildUniversalCreateHref("athena", pathname)` resolver and a 44-pixel minimum hit target. When the capability is disabled or unresolved, the shortcut is absent. This is implemented source only; no matching deployed preview or authenticated phone acceptance has been verified.
 
-**Not yet done:** durable multi-turn contractor conversation context, one-question clarification carry-forward, iPhone voice/photo attachment transport, AI-generated estimate items, authenticated nonproduction acceptance, or production deployment. The [390px mobile design `1245:2446`](https://www.figma.com/design/xImUa9CYUjx3Cb3zTrkfnY?node-id=1245-2446) and [1440px desktop design `1245:2492`](https://www.figma.com/design/xImUa9CYUjx3Cb3zTrkfnY?node-id=1245-2492) were **approved as canonical by Billy on December 23, 2026** (previously editable drafts, not approved replacements). Approval is design-canonical status only. The December 23, 2026 finish lane closed the composition gap to those frames: plain text hero (image card removed), mobile Athena-first, desktop hero/nav then Athena-left with Operational indicators/Needs You/Today's Work rail, canonical Athena operations-partner header with Start here from real loaded attention and starter chips, indicators as one panel, plain quick-create links. Evidence: synthetic-fixture screenshots at 390/1440 compared against the frames, Today component suite 29/29, web suite and lint green locally. Authenticated staging pixel acceptance remains owed; Day timeline/Continue working stay below the canonical fold as live surfaces the frames do not depict, and exact-head CI/review gates remain mandatory before promotion or merge.
+**Not yet done:** durable multi-turn contractor conversation context, one-question clarification carry-forward, iPhone voice/photo attachment transport, AI-generated estimate items, authenticated nonproduction acceptance, or production deployment. The [390px mobile design `1245:2446`](https://www.figma.com/design/xImUa9CYUjx3Cb3zTrkfnY?node-id=1245-2446) and [1440px desktop design `1245:2492`](https://www.figma.com/design/xImUa9CYUjx3Cb3zTrkfnY?node-id=1245-2492) were **approved as canonical by Billy on December 23, 2026** (previously editable drafts, not approved replacements). Approval is design-canonical status only. Figma frame names now match that approval (rename-only edit 2026-12-25, verified by live `get_metadata` re-read): `1245:2446` is `[CANONICAL] Athena-first Today / Mobile / 390 · as-built (approved 2026-12-23)` and `1245:2492` is `[CANONICAL] Athena-first Today / Desktop / 1440 · as-built (approved 2026-12-23)`; the superseded 1360 left-rail estimate frame `432:25161` was renamed `[SUPERSEDED — REFERENCE ONLY] New Estimate — Scope (1360 left-rail; canonical shell 378:440–443, approved 2026-12-25)` in the same session. The draft review frames `1263:2449`/`1263:2480` and draft components `1263:2445`/`1245:2530` were not renamed and remain unapproved drafts. The December 23, 2026 finish lane closed the composition gap to those frames: plain text hero (image card removed), mobile Athena-first, desktop hero/nav then Athena-left with Operational indicators/Needs You/Today's Work rail, canonical Athena operations-partner header with Start here from real loaded attention and starter chips, indicators as one panel, plain quick-create links. Evidence: synthetic-fixture screenshots at 390/1440 compared against the frames, Today component suite 29/29, web suite and lint green locally. Authenticated staging pixel acceptance remains owed; Day timeline/Continue working stay below the canonical fold as live surfaces the frames do not depict, and exact-head CI/review gates remain mandatory before promotion or merge.
 
 ### Athena draft-refusal regression fix (2026-11-25, PR pending)
 
@@ -3789,3 +3872,5 @@ Cumulative billing cap (audit finding 10, Dec 27 2026, held draft PR): progress 
 Note (2026-12-28, Athena honesty lane, held draft): Costbook lookup/recommend-price/analyze-margin now carry per-price D1/D2 freshness (`priceFreshness`: current/stale/unverified, price date, age, labels — material 90 days, labor 12 months; undated or non-documented reference pricing is "unverified — reference data, confirm before quoting"). Indiana plumbing passages from the pre-LSA-#26-128 corpus (675 IAC 16-1.4, effective before 2026-11-27) are stale-labelled with that D2 label and expire 2026-11-27 until recollection; source dates are never refreshed to clear it. The daily Gemini cap ($1/day default, unchanged) is now reserve-before-call/settle-after (migration `20261228120000_add_athena_spend_reservation`): an atomic $0.01 reservation row counts against the cap while in flight, settlement replaces it with actuals, non-chargeable failures release it, abandoned reservations expire after 15 minutes. Armed tool behavior, permissions, and confirmation policy are unchanged; nothing is enabled, merged, or deployed by this note.
 
 Note (2026-12-29, integration C-M4): the #1631 enable stack lands on main as one integration merge — leads/portal Request changes/Q2/Q3/Q4/formula/transport/TOTP/S101 tour, five additive migrations (manifest 126→131), every flag OFF and leads dark; staging migration proof follows merge and production approval remains Billy's Review deployments click. Nothing enabled or sent.
+
+Note (2026-12-29, final integration batches): C-M4 enable stack #1631 (squash ce99f7d90, staging migrations applied, production click Billy's), Batch8 #1670/#1694/#1687/#1633 (squash 7e415b11c), and Batch9 remainder (#1723 preview guard, #1714/#1721 Dependabot, #1717/#1725/#1726 CodeRabbit risk docs, #1724 Render sync, #1657 docs last) land on main with Render staging checkpoints each. #1719 prisma 8 held: CLI removes `prisma generate` (app jobs fail) and pulls high-severity tar advisories. #1621 S097 remains gated; #1711 Heroku closed superseded by Render; #1712 closed as superseded by the render-staging-dec28 checkpoint branch + #1724 sync (staging branch not promoted). Flags OFF, nothing sent, production untouched except Billy's migration click.

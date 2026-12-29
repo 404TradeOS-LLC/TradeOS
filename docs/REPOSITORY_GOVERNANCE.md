@@ -1,7 +1,7 @@
 ---
 status: current
 owner: platform
-last_verified: 2026-09-15
+last_verified: 2026-12-25
 source_of_truth: true
 related_code:
   - AGENTS.md
@@ -58,6 +58,10 @@ related_code:
 ---
 
 # Repository Governance
+
+## Dec 25 note — serving pause changes no gate (2026-12-25)
+
+The 2026-12-24 Vercel serving pause (402 `DEPLOYMENT_DISABLED` until 2027-01-23 unless Billy chooses an upgrade) does not loosen any rule in this document: merge bar, standing founder authorization scope, and hard gates (passwords, money, invoices/payments, production deletion beyond clearly synthetic records, pushing straight to main, Crowell Condo Two stop, production-environment approval as Billy's click) are unchanged. Local-only work while serving is paused still lands through the same PR/evidence path once serving returns; a local commit is not merged, promoted, or verified live. See CURRENT_STATE.md "Dec 25 state".
 
 ## Autonomous workstream continuity — PR #979 (proposed)
 
@@ -1168,7 +1172,13 @@ Operators must use a verified destination quota for ABC catalog imports. Lowerin
 `vercel-preview-guard.yml` cancels superseded and draft-PR preview
 builds that are still building/queued (never READY/finished, never
 main/staging/production), bounding deployment waste under the rolling
-guard. Live end-to-end proof is owed after merge.
+guard. Live end-to-end proof is owed after merge. The job is skipped
+for `dependabot[bot]` actors: Dependabot-triggered runs receive
+Dependabot secrets, not Actions secrets, so `VERCEL_TOKEN` is empty, and
+Dependabot branches are not preview-allowlisted, so there is nothing to
+cancel (the deterministic guard failure on PR #1714). Do not add
+`VERCEL_TOKEN` to Dependabot secrets; every other actor keeps the guard
+unchanged.
 ## S048 rc-smoke repair (2026-12-23)
 
 The S047 rc-smoke suite was repaired to the shipped flow and synthetic

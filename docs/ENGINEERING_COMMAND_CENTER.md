@@ -2,6 +2,7 @@
 status: current
 owner: platform
 last_verified: 2026-12-26
+last_verified: 2026-12-25
 source_of_truth: true
 related_code:
   - AGENTS.md
@@ -55,6 +56,9 @@ related_code:
 ## Sprint state reconciliation — 2026-12-26
 
 S094 remains sole `READY` (implementation + repair rounds merged through #1602 `cd9f4080a`; retained evidence re-run gated on Vercel serving return, budgets unchanged). Stale `PLANNED` statuses corrected: S102 (#1604 merged) and S103 (#1596 sandbox merged, livemode fence OFF) are `IN_REVIEW` pending retained evidence; S101 stays `PLANNED` (local prep only). Main `2e0b3f224`, staging `f78fc3d87` contains main, zero open PRs, serving 402 paused. Detail: `docs/SPRINT_BACKLOG.md` S094/S101–S103 records and `docs/SESSION_HANDOFF.md` 2026-12-26 entry. This governance commit is local/unpushed and lands in the first docs train on serving return (merge to main would trigger a production build while paused).
+## Dec 25 operating state — serving paused, local-only (2026-12-25)
+
+`main` is `2e0b3f224`. Production/staging serving is paused since 2026-12-24 (Vercel fair-use Fluid Active CPU, 402 `DEPLOYMENT_DISABLED`, ends 2027-01-23 unless the plan changes; upgrade choice is Billy's, pending). Billy directed continuing locally as fast as possible: lanes build/test locally and stage evidence unpushed, with no deploy promises until serving returns and the serving SHA is re-verified. Status and owed list: CURRENT_STATE.md "Dec 25 state" and SESSION_HANDOFF.md. Beta posture: founder dogfooding only.
 
 ## Joist steal-list queued S101–S103 — 2026-12-21
 
@@ -795,7 +799,13 @@ S055 (sole READY after S058/S064 DONE, governance PR #1540 `f455c516`) implement
 `vercel-preview-guard.yml` cancels superseded and draft-PR preview
 builds that are still building/queued (never READY/finished, never
 main/staging/production), bounding deployment waste under the rolling
-guard. Live end-to-end proof is owed after merge.
+guard. Live end-to-end proof is owed after merge. The job is skipped
+for `dependabot[bot]` actors: Dependabot-triggered runs receive
+Dependabot secrets, not Actions secrets, so `VERCEL_TOKEN` is empty, and
+Dependabot branches are not preview-allowlisted, so there is nothing to
+cancel (the deterministic guard failure on PR #1714). Do not add
+`VERCEL_TOKEN` to Dependabot secrets; every other actor keeps the guard
+unchanged.
 ## S048 rc-smoke repair (2026-12-23)
 
 The S047 rc-smoke suite was repaired to the shipped flow and synthetic

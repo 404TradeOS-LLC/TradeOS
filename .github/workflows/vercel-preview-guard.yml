@@ -35,6 +35,12 @@ concurrency:
 jobs:
   guard:
     name: Cancel superseded / draft previews
+    # Dependabot-triggered runs receive Dependabot secrets, not Actions
+    # secrets, so VERCEL_TOKEN is empty and the guard hard-fails (PR #1714).
+    # Dependabot branches are not preview-allowlisted, so there is nothing
+    # to cancel. Skip the job for Dependabot; do not add VERCEL_TOKEN to
+    # Dependabot secrets. All other actors keep the guard unchanged.
+    if: github.actor != 'dependabot[bot]'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

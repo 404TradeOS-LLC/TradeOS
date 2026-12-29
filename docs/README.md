@@ -654,7 +654,13 @@ The manual-only [logo backfill staging evidence workflow](../.github/workflows/l
 `vercel-preview-guard.yml` cancels superseded and draft-PR preview
 builds that are still building/queued (never READY/finished, never
 main/staging/production), bounding deployment waste under the rolling
-guard. Live end-to-end proof is owed after merge.
+guard. Live end-to-end proof is owed after merge. The job is skipped
+for `dependabot[bot]` actors: Dependabot-triggered runs receive
+Dependabot secrets, not Actions secrets, so `VERCEL_TOKEN` is empty, and
+Dependabot branches are not preview-allowlisted, so there is nothing to
+cancel (the deterministic guard failure on PR #1714). Do not add
+`VERCEL_TOKEN` to Dependabot secrets; every other actor keeps the guard
+unchanged.
 ## S048 rc-smoke repair (2026-12-23)
 
 The S047 rc-smoke suite was repaired to the shipped flow and synthetic
