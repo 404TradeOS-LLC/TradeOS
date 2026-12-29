@@ -21,40 +21,102 @@ import {
 export interface CustomerListOptions {
   query?: string;
   limit?: number;
+  offset?: number;
+}
+
+export interface CustomerListPage<T> {
+  items: T[];
+  total: number;
+  limit: number;
+  offset: number;
+  hasMore: boolean;
+  nextOffset: number | null;
 }
 
 const CUSTOMER_LIST_DEFAULT_LIMIT = 100;
 const CUSTOMER_LIST_MAX_LIMIT = 250;
 
-export class CrmService {
-  async listCustomers(orgId: string, options: CustomerListOptions = {}) {
-    const query = options.query?.trim();
-    const requestedLimit = options.limit;
-    const limit =
-      requestedLimit === undefined
-        ? CUSTOMER_LIST_DEFAULT_LIMIT
-        : Math.min(
-            Math.max(Math.floor(Number.isFinite(requestedLimit) ? requestedLimit : CUSTOMER_LIST_DEFAULT_LIMIT), 1),
-            CUSTOMER_LIST_MAX_LIMIT
-          );
+function clampCustomerListLimit(requestedLimit: number | undefined): number {
+  if (requestedLimit === undefined) return CUSTOMER_LIST_DEFAULT_LIMIT;
+  return Math.min(
+    Math.max(Math.floor(Number.isFinite(requestedLimit) ? requestedLimit : CUSTOMER_LIST_DEFAULT_LIMIT), 1),
+    CUSTOMER_LIST_MAX_LIMIT
+  );
+}
 
+function clampCustomerListOffset(requestedOffset: number | undefined): number {
+  if (requestedOffset === undefined || !Number.isFinite(requestedOffset)) return 0;
+  return Math.max(Math.floor(requestedOffset), 0);
+}
+
+function customerListWhere(orgId: string, query: string | undefined): Prisma.CustomerWhereInput {
+  return {
+    orgId,
+    deletedAt: null,
+    ...(query
+      ? {
+          OR: [
+            { name: { contains: query, mode: "insensitive" as const } },
+            { email: { contains: query, mode: "insensitive" as const } },
+            { phone: { contains: query, mode: "insensitive" as const } },
+          ],
+        }
+      : {}),
+  };
+}
+
+// Name alone is not unique, so id is the tiebreaker that keeps offset
+// pages stable (no row repeated or skipped between pages).
+const CUSTOMER_LIST_ORDER_BY: Prisma.CustomerOrderByWithRelationInput[] = [{ name: "asc" }, { id: "asc" }];
+
+export class CrmService {
+  /**
+   * Complete customer list for the organization (optionally filtered by
+   * `query`). With no explicit `limit`/`offset` this returns every matching
+   * row — it must never silently truncate at a default cap (Tier 1 item 5:
+   * the old default `take: 100` hid every customer past the first 100 from
+   * the directory, its client-side search, and the project customer
+   * pickers). Callers that want a bounded page pass an explicit `limit`
+   * (and `offset` to page further); callers that need to know whether more
+   * rows exist use `listCustomersPage`, which reports the total.
+   */
+  async listCustomers(orgId: string, options: CustomerListOptions = {}) {
+    const where = customerListWhere(orgId, options.query?.trim() || undefined);
+    if (options.limit === undefined && options.offset === undefined) {
+      return prisma.customer.findMany({ where, orderBy: CUSTOMER_LIST_ORDER_BY });
+    }
     return prisma.customer.findMany({
-      where: {
-        orgId,
-        deletedAt: null,
-        ...(query
-          ? {
-              OR: [
-                { name: { contains: query, mode: "insensitive" } },
-                { email: { contains: query, mode: "insensitive" } },
-                { phone: { contains: query, mode: "insensitive" } },
-              ],
-            }
-          : {}),
-      },
-      orderBy: { name: "asc" },
-      take: limit,
+      where,
+      orderBy: CUSTOMER_LIST_ORDER_BY,
+      take: clampCustomerListLimit(options.limit),
+      skip: clampCustomerListOffset(options.offset),
     });
+  }
+
+  /**
+   * One bounded page plus the full matching `total`, so a truncated page is
+   * always visible as such and the caller can recover the rest with
+   * `offset: nextOffset` (search included: `query` applies to the total and
+   * to every page, so a match past the first page is reachable).
+   */
+  async listCustomersPage(orgId: string, options: CustomerListOptions = {}) {
+    const where = customerListWhere(orgId, options.query?.trim() || undefined);
+    const limit = clampCustomerListLimit(options.limit);
+    const offset = clampCustomerListOffset(options.offset);
+    const [items, total] = await Promise.all([
+      prisma.customer.findMany({ where, orderBy: CUSTOMER_LIST_ORDER_BY, take: limit, skip: offset }),
+      prisma.customer.count({ where }),
+    ]);
+    const hasMore = offset + items.length < total;
+    const page: CustomerListPage<(typeof items)[number]> = {
+      items,
+      total,
+      limit,
+      offset,
+      hasMore,
+      nextOffset: hasMore ? offset + items.length : null,
+    };
+    return page;
   }
 
   async createCustomer(orgId: string, input: CreateCustomerInput) {

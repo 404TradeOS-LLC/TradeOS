@@ -344,6 +344,22 @@ sequencing with Lane A / route cleanup. This is draft-only: not merged, not
 deployed, and not live in any environment — serving is paused, and it needs
 Billy's pixel call plus merge-train sequencing before it can land.
 
+## Customer list silent 100-row cap — fixed on branch `fix/tier1-crm-cap-dec29`, draft held PR, not merged (2026-12-29)
+
+Tier 1 item 5: `CrmService.listCustomers` defaulted to `take: 100`, so the
+Customers directory, its client-side search, and the project customer
+pickers silently lost every customer past the first 100 (staging held 639).
+Now: no explicit bound returns every matching row; `listCustomersPage`
+returns `{ items, total, limit, offset, hasMore, nextOffset }`;
+`GET /api/v1/customers` accepts `offset` and reports `X-Total-Count` /
+`X-Limit` / `X-Offset` / `X-Has-More` over the unchanged bare-array body;
+the web `listCustomers` client pages through offsets until the total is
+collected when the caller passes no explicit bound (explicit bounded
+searches, e.g. duplicate-check, keep full-page-means-incomplete
+semantics). Name-then-id ordering keeps offset pages stable. Draft held
+(`status:do-not-merge`), not merged, not deployed; staging proof owed
+after merge + promotion.
+
 ## Estimates list parity + nav dedupe — implemented on branch stacked on #1686, not merged (2026-12-27)
 
 Branch `audit/estimates-list-nav-dec27` (lane 14/17, draft,
