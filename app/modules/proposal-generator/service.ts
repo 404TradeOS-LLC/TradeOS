@@ -479,8 +479,12 @@ function snapshotPriceNote(snapshot: SendSnapshot | undefined): string | null {
     (tag, index, all): tag is string => Boolean(tag) && all.indexOf(tag) === index,
   );
   if (tags.length === 0) return null;
+  // D2 once (Dec 27 D3): raw internal claim tags never print on paper;
+  // a D2-owing tag renders as the verbatim D2 label only.
   const d2Label = tags.map((tag) => copperlineD2Label(tag)).find(Boolean);
-  return d2Label ? `${tags.join(" · ")} — ${d2Label}` : tags.join(" · ");
+  if (d2Label) return d2Label;
+  const cleaned = tags.map((tag) => stripCopperlineClaimMarkers(tag).text).filter(Boolean);
+  return cleaned.length ? cleaned.join(" · ") : null;
 }
 
 /** Cover (default ON, Billy Dec 26) then page break; header listener draws page 2 header. */

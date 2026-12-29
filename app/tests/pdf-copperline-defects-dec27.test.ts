@@ -91,8 +91,10 @@ describe("D2/D3 proposal: no terms section, no placeholder sections, footing sub
     );
     expect(text).toContain("$450.25");
     expect(text).toContain("$400.15");
-    expect(text).toContain("$850.40");
-    expect(text).not.toContain("$900.40");
+    // Whole-dollar summary (Billy Dec 21): footing subtotal $850, not stale $900.
+    expect(text).toContain("$850");
+    expect(text).not.toContain("$850.40");
+    expect(text).not.toContain("$900");
   });
 
   it("renders no terms section and no placeholder sections when content is unsupplied", async () => {
