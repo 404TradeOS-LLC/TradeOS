@@ -77,9 +77,15 @@ export const estimateUpdateLineItemSchema = z.object({
   taxable: z.boolean().optional(),
 }).strict().refine((value) => Object.keys(value).length > 0, { message: "At least one line item field is required" });
 
+const manualMoneyField = z.coerce.number().finite().min(0).max(999_999_999_999.99);
+
 export const estimateUpdateSchema = z.object({
   overheadPct: z.number().finite().min(0).max(999.99).optional(),
   taxPct: z.number().finite().min(0).max(100).optional(),
+  // Manual discount/stated-total money (Lane A): finite and inside the
+  // Decimal(14,2) column bound; service re-checks + owns over-discount refusal.
+  discountAmount: manualMoneyField.nullable().optional(),
+  manualStatedTotal: manualMoneyField.nullable().optional(),
   exclusionsReviewed: z.boolean().optional(),
   priceSourcesReviewed: z.boolean().optional(),
 }).strict().refine((value) => Object.keys(value).length > 0, { message: "At least one estimate setting is required" });

@@ -135,7 +135,7 @@ describe("Athena chat route split (Fluid PR-4)", () => {
     expect(response.body).toEqual({
       kernelEnabled: true,
       draftConfiguration: { version: 1, state: "effective", provider: "fake" },
-      transport: { conversationsEnabled: false, materialIntakeLiveExtractionEnabled: false, photoIntakeEnabled: false, voiceEnabled: false },
+      transport: { conversationsEnabled: false, manualDiscountEnabled: false, materialIntakeLiveExtractionEnabled: false, photoIntakeEnabled: false, talkthroughEstimateEnabled: false, voiceEnabled: false },
     });
     expect(handleRequest).not.toHaveBeenCalled();
     expect(databaseSessionSpy).not.toHaveBeenCalled();

@@ -52,14 +52,26 @@ export class CostDatabaseService {
 
   async listSubcategoryCostItems(subcategoryId: string, orgId: string): Promise<CostItemDTO[]> {
     await this.assertSubcategoryBelongsToOrganization(orgId, subcategoryId);
-    const rows = await prisma.costItem.findMany({ where: { subcategoryId, orgId }, orderBy: { code: "asc" } });
+    const rows = await prisma.costItem.findMany({
+      where: { subcategoryId, orgId },
+      orderBy: { code: "asc" },
+      include: { material: { select: { lastPriceUpdate: true } } },
+    });
     return rows.map(toDTO);
   }
 
   // ---- Cost item CRUD ----
 
   async getById(id: string, orgId?: string): Promise<CostItemDTO> {
-    const row = await prisma.costItem.findFirst({ where: { id, orgId } });
+    const row = await prisma.costItem.findFirst({
+      where: { id, orgId },
+      include: {
+        material: { select: { lastPriceUpdate: true } },
+        laborRate: { select: { updatedAt: true } },
+        equipment: { select: { updatedAt: true } },
+        subcontractor: { select: { updatedAt: true } },
+      },
+    });
     if (!row) throw new ApiError(404, `CostItem ${id} not found`);
     return toDTO(row);
   }
@@ -104,10 +116,12 @@ export class CostDatabaseService {
         equipmentId: true,
         subcontractorId: true,
         isActive: true,
-        // D1/D2 freshness evidence for the assembly catalog (#518):
-        // dated supplier price + labor-rate update, nothing priced here.
+        // Athena D1/D2 honesty: priced-component dates so lookup can
+        // label stale/undated prices instead of presenting them bare.
         material: { select: { lastPriceUpdate: true } },
         laborRate: { select: { updatedAt: true } },
+        equipment: { select: { updatedAt: true } },
+        subcontractor: { select: { updatedAt: true } },
       },
     });
     return rows.map(toDTO);
@@ -301,6 +315,12 @@ export class CostDatabaseService {
     }
 
     return {
+      // Same snapshot as the cost above: price date only when the sole
+      // priced component is a dated material (see toDTO).
+      priceAsOf:
+        item.materialId && !item.laborRateId && !item.equipmentId && !item.subcontractorId
+          ? (item.material?.lastPriceUpdate?.toISOString().slice(0, 10) ?? null)
+          : null,
       laborCostPerUnit: round2(laborCostPerUnit),
       materialCostPerUnit: round2(materialCostPerUnit),
       equipmentCostPerUnit: round2(equipmentCostPerUnit),
@@ -384,7 +404,18 @@ function toDTO(row: {
   isActive: boolean;
   material?: { lastPriceUpdate: Date | null } | null;
   laborRate?: { updatedAt: Date } | null;
+  equipment?: { updatedAt: Date } | null;
+  subcontractor?: { updatedAt: Date } | null;
 }): CostItemDTO {
+  // Only Material.lastPriceUpdate is a price date. Labor/equipment/
+  // subcontractor updatedAt moves on any row edit (name-only PATCH
+  // included), so deriving freshness from it would label stale rates
+  // fresh. A row priced by anything beyond a dated material is
+  // therefore undated here and labels unverified downstream.
+  const priceAsOf =
+    row.materialId && !row.laborRateId && !row.equipmentId && !row.subcontractorId
+      ? (row.material?.lastPriceUpdate?.toISOString().slice(0, 10) ?? null)
+      : null;
   return {
     id: row.id,
     orgId: row.orgId,
@@ -409,6 +440,7 @@ function toDTO(row: {
           }),
         }
       : {}),
+    priceAsOf,
   };
 }
 

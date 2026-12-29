@@ -17,7 +17,9 @@ import {
 } from "./manual-invoice-lines";
 import { parseInvoiceDueDate } from "./invoice-due-date";
 
-export type CreateInvoiceResult = { invoiceId: string } | { error: string; unconfirmed?: boolean };
+export type CreateInvoiceResult =
+  | { invoiceId: string }
+  | { error: string; unconfirmed?: boolean; billingCapExceeded?: boolean };
 
 export async function createInvoiceAction(formData: FormData): Promise<CreateInvoiceResult> {
   const token = await getSessionToken();
@@ -34,6 +36,10 @@ export async function createInvoiceAction(formData: FormData): Promise<CreateInv
   if ("error" in parsedDueDate) return { error: parsedDueDate.error };
   const dueDate = parsedDueDate.date ?? "";
   const notes = String(formData.get("notes") ?? "").trim();
+  // Cumulative billing-cap override (audit finding 10): present only after
+  // the cap refusal revealed the reason field. The backend records who
+  // (the session actor), this why, and the server-derived overage.
+  const billingCapOverrideReason = String(formData.get("billingCapOverrideReason") ?? "").trim();
 
   if (type === "progress" && !percentComplete) return { error: "Enter a percent complete for a progress invoice." };
 
@@ -65,10 +71,23 @@ export async function createInvoiceAction(formData: FormData): Promise<CreateInv
         dueDate: dueDate || undefined,
         notes: notes || undefined,
         lineItems,
+        billingCapOverride: billingCapOverrideReason
+          ? { reason: billingCapOverrideReason }
+          : undefined,
       }),
     });
   } catch (err) {
     if (err instanceof ApiClientError && [400, 401, 403, 404, 422].includes(err.status)) return { error: err.message };
+    // A billing-cap refusal is a definitive no-save (nothing was created),
+    // not an unconfirmed save: the form must accept a corrected submission
+    // with an override reason instead of retaining the refused attempt.
+    if (
+      err instanceof ApiClientError &&
+      err.status === 409 &&
+      (err.details as { code?: string } | undefined)?.code === "billing_cap_exceeded"
+    ) {
+      return { error: err.message, billingCapExceeded: true };
+    }
     if (err instanceof ApiClientError && err.status === 409) return { error: err.message, unconfirmed: true };
     logActionError(err, { action: "createInvoiceAction", projectId });
     return { error: "Could not confirm whether the draft was saved.", unconfirmed: true };
@@ -189,18 +208,25 @@ export async function recordInvoicePaymentAction(_prev: FormActionState, formDat
     return { error: message };
   };
 
+  const createRequestKey = String(formData.get("createRequestKey") ?? "");
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(createRequestKey)) {
+    return { error: "Refresh this form before recording a payment." };
+  }
+
   if (!Number.isFinite(amount) || amount <= 0) return recordFailure("Enter a payment amount greater than zero.");
   if (!paymentDate) return recordFailure("Choose the payment date.");
   if (!method) return recordFailure("Choose a payment method.");
 
   // DES-7 (d) round-3: the attempt start binds reconciliation to THIS
-  // attempt. The recorded payment carries no idempotency key, so without
-  // this bound an earlier identical payment inside the window would
+  // attempt. The form's idempotency key makes a resubmit replay instead
+  // of duplicating, but this reconciliation read still needs the bound:
+  // without it an earlier identical payment inside the window would
   // falsely confirm a new attempt that failed before committing.
   const attemptStartedAt = new Date();
   try {
     await apiFetch(`/api/v1/invoices/${id}/payments`, {
       method: "POST",
+      headers: { "Idempotency-Key": createRequestKey },
       token: token ?? undefined,
       body: JSON.stringify({
         amount,

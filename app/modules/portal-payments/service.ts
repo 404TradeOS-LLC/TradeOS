@@ -7,6 +7,7 @@
 // secret in a non-production environment (portalPayments.ts). No live
 // keys, no live customer money; live activation is Billy's explicit
 // word + design §13 ten-box checklist (incl. LLC/EIN).
+import { createHash } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import type { AuthContext } from "../../backend/auth/context";
 import { ApiError } from "../../backend/middleware/errorHandler";
@@ -362,65 +363,141 @@ export class PortalPaymentsService {
    * reconciles the original operation instead of refunding twice.
    * Terminal failure arrives via refund.failed/updated and releases
    * the reservation.
+   *
+   * A caller-supplied request key (audit Dec 27, lane 03 finding 4)
+   * additionally binds the HTTP operation itself: a keyed retry after
+   * the provider call committed replays the original refund row
+   * instead of reserving a second refund, and the same key with
+   * different details is a 409. Unkeyed legacy calls keep the
+   * uncertain-reservation reconcile behavior above.
    */
-  async refund(auth: AuthContext, paymentId: string, input: { amountCents?: number; reason: string }) {
+  async refund(
+    auth: AuthContext,
+    paymentId: string,
+    input: { amountCents?: number; reason: string },
+    requestKey?: string,
+  ) {
     const config = this.config();
     const staffTx = <T>(operation: () => Promise<T>) => runWithDatabaseSession(basePrisma, auth, operation);
+    const createRequestKey = requestKey?.toLowerCase();
+    const createRequestHash = createRequestKey ? refundRequestHash(input) : null;
 
-    const reserved = await staffTx(async () => {
-      const payment = await prisma.payment.findFirst({
-        where: { id: paymentId, orgId: auth.orgId },
-        include: { attempt: true },
-      });
-      if (!payment?.attempt || !payment.providerChargeId) {
-        throw new ApiError(404, "Portal payment not found");
-      }
-      const account = await prisma.orgPaymentAccount.findUnique({ where: { orgId: auth.orgId } });
-      if (!account) throw new ApiError(409, "No connected payment account");
-      // No refund while a dispute is open on this payment: Stripe holds
-      // the disputed funds; refunding beside it double-returns money.
-      const openDispute = await prisma.paymentDispute.findFirst({
-        where: { paymentId, status: { in: ["warning_needs_response", "warning_under_review", "needs_response", "under_review"] } },
-        select: { id: true },
-      });
-      if (openDispute || payment.attempt.failureCode === "dispute_open") {
-        throw new ApiError(409, "A dispute is open on this payment; resolve it in Stripe before refunding");
-      }
-
-      // Uncertain earlier operation: same identity, reconcile first.
-      const uncertain = await prisma.paymentRefund.findFirst({
-        where: { paymentId, status: "pending", providerRefundId: null },
-        orderBy: { createdAt: "asc" },
-      });
-      if (uncertain) {
-        if (input.amountCents !== undefined && input.amountCents !== Number(uncertain.amountCents)) {
-          throw new ApiError(409, "An earlier refund is still being reconciled; retry it before starting another");
+    const reserve = () =>
+      staffTx(async () => {
+        const payment = await prisma.payment.findFirst({
+          where: { id: paymentId, orgId: auth.orgId },
+          include: { attempt: true },
+        });
+        if (!payment?.attempt || !payment.providerChargeId) {
+          throw new ApiError(404, "Portal payment not found");
         }
-        return { refund: uncertain, payment, account };
-      }
+        const account = await prisma.orgPaymentAccount.findUnique({ where: { orgId: auth.orgId } });
+        if (!account) throw new ApiError(409, "No connected payment account");
 
-      const prior = await prisma.paymentRefund.findMany({
-        where: { paymentId, status: { in: ["pending", "succeeded"] } },
-        select: { amountCents: true },
+        // Keyed replay: this exact operation already reserved a refund.
+        // With a provider id the operation is settled/pending at Stripe,
+        // so return the row without another provider call; without one
+        // the earlier call is uncertain and falls through to reconcile
+        // under the same refund id (same Stripe idempotency key).
+        if (createRequestKey) {
+          const existing = await prisma.paymentRefund.findFirst({
+            where: { orgId: auth.orgId, paymentId, createRequestKey },
+          });
+          if (existing) {
+            if (existing.createRequestHash !== createRequestHash) {
+              throw new ApiError(
+                409,
+                "This refund request key was already used with different details. Check the payment refunds before starting another refund.",
+              );
+            }
+            return { refund: existing, payment, account, replayed: true as const };
+          }
+        }
+
+        // No refund while a dispute is open on this payment: Stripe holds
+        // the disputed funds; refunding beside it double-returns money.
+        const openDispute = await prisma.paymentDispute.findFirst({
+          where: { paymentId, status: { in: ["warning_needs_response", "warning_under_review", "needs_response", "under_review"] } },
+          select: { id: true },
+        });
+        if (openDispute || payment.attempt.failureCode === "dispute_open") {
+          throw new ApiError(409, "A dispute is open on this payment; resolve it in Stripe before refunding");
+        }
+
+        // Uncertain earlier operation: same identity, reconcile first.
+        const uncertain = await prisma.paymentRefund.findFirst({
+          where: { paymentId, status: "pending", providerRefundId: null },
+          orderBy: { createdAt: "asc" },
+        });
+        if (uncertain) {
+          if (input.amountCents !== undefined && input.amountCents !== Number(uncertain.amountCents)) {
+            throw new ApiError(409, "An earlier refund is still being reconciled; retry it before starting another");
+          }
+          if (createRequestKey && uncertain.createRequestKey && uncertain.createRequestKey !== createRequestKey) {
+            throw new ApiError(409, "An earlier refund is still being reconciled; retry it before starting another");
+          }
+          // Stamp an unkeyed uncertain reservation with this caller's key
+          // so their later retry replays this row instead of reserving a
+          // second refund once the provider call lands.
+          const refund =
+            createRequestKey && !uncertain.createRequestKey
+              ? await prisma.paymentRefund.update({
+                  where: { id: uncertain.id },
+                  data: { createRequestKey, createRequestHash },
+                })
+              : uncertain;
+          return { refund, payment, account, replayed: Boolean(createRequestKey) };
+        }
+
+        const prior = await prisma.paymentRefund.findMany({
+          where: { paymentId, status: { in: ["pending", "succeeded"] } },
+          select: { amountCents: true },
+        });
+        const decision = decideRefund(
+          dollarsToCents(String(payment.amount)),
+          prior.reduce((sum, r) => sum + Number(r.amountCents), 0),
+          input.amountCents,
+        );
+        if (!decision.ok) throw new ApiError(422, `Refund refused: ${decision.reason}`);
+        const refund = await prisma.paymentRefund.create({
+          data: {
+            orgId: auth.orgId,
+            paymentId,
+            attemptId: payment.attempt.id,
+            amountCents: BigInt(decision.amountCents),
+            reason: input.reason,
+            initiatedBy: auth.userId,
+            ...(createRequestKey ? { createRequestKey, createRequestHash } : {}),
+          },
+        });
+        return { refund, payment, account, replayed: false as const };
       });
-      const decision = decideRefund(
-        dollarsToCents(String(payment.amount)),
-        prior.reduce((sum, r) => sum + Number(r.amountCents), 0),
-        input.amountCents,
-      );
-      if (!decision.ok) throw new ApiError(422, `Refund refused: ${decision.reason}`);
-      const refund = await prisma.paymentRefund.create({
-        data: {
-          orgId: auth.orgId,
-          paymentId,
-          attemptId: payment.attempt.id,
-          amountCents: BigInt(decision.amountCents),
-          reason: input.reason,
-          initiatedBy: auth.userId,
-        },
-      });
-      return { refund, payment, account };
-    });
+
+    // Concurrent keyed submits can both miss the replay lookup; the
+    // (org, payment, key) unique index rejects the loser, whose fresh
+    // reservation then finds the winner's row and replays it.
+    let reserved: Awaited<ReturnType<typeof reserve>> | undefined;
+    for (let attempt = 0; attempt < 3 && !reserved; attempt += 1) {
+      try {
+        reserved = await reserve();
+      } catch (error) {
+        const isKeyRace =
+          createRequestKey &&
+          error instanceof Prisma.PrismaClientKnownRequestError &&
+          error.code === "P2002";
+        if (!isKeyRace || attempt === 2) throw error;
+      }
+    }
+    if (!reserved) throw new ApiError(409, "An earlier refund is still being reconciled; retry it before starting another");
+
+    if (reserved.replayed && reserved.refund.providerRefundId) {
+      return {
+        refundId: reserved.refund.id,
+        amountCents: Number(reserved.refund.amountCents),
+        status: reserved.refund.status,
+        replayed: true,
+      };
+    }
 
     const created = await this.stripe<{ id: string; status?: string }>("/refunds", {
       method: "POST",
@@ -443,7 +520,12 @@ export class PortalPaymentsService {
         await this.recomputeAfterRefund(reserved.payment.invoiceId, reserved.payment.attempt!.id);
       }
     });
-    return { refundId: reserved.refund.id, amountCents: Number(reserved.refund.amountCents), status };
+    return {
+      refundId: reserved.refund.id,
+      amountCents: Number(reserved.refund.amountCents),
+      status,
+      replayed: reserved.replayed,
+    };
   }
 
   /**
@@ -981,4 +1063,10 @@ export class PortalPaymentsService {
       return { duplicate: false };
     });
   }
+}
+
+function refundRequestHash(input: { amountCents?: number; reason: string }): string {
+  return createHash("sha256")
+    .update(JSON.stringify({ amountCents: input.amountCents ?? null, reason: input.reason.trim() }))
+    .digest("hex");
 }

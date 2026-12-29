@@ -9,6 +9,8 @@ const addServiceAddressMock = jest.fn();
 const updateServiceAddressMock = jest.fn();
 const removeServiceAddressMock = jest.fn();
 const recordMock = jest.fn();
+const createPaymentMock = jest.fn();
+const createPaymentWithIdempotencyMock = jest.fn();
 
 jest.mock("../modules/crm/service", () => ({
   CrmService: jest.fn().mockImplementation(() => ({
@@ -31,7 +33,8 @@ jest.mock("../modules/crm/service", () => ({
     getCompanyProfile: jest.fn(),
     upsertCompanyProfile: jest.fn(),
     listPayments: jest.fn(),
-    createPayment: jest.fn(),
+    createPayment: createPaymentMock,
+    createPaymentWithIdempotency: createPaymentWithIdempotencyMock,
   })),
 }));
 
@@ -41,20 +44,22 @@ jest.mock("../modules/intelligence/service", () => ({
   })),
 }));
 
-import { crmCustomersController } from "../backend/controllers/crm.controller";
+import { crmCustomersController, paymentsController } from "../backend/controllers/crm.controller";
 
 function buildResponse() {
   return {
     status: jest.fn().mockReturnThis(),
     json: jest.fn().mockReturnThis(),
     send: jest.fn().mockReturnThis(),
+    setHeader: jest.fn().mockReturnThis(),
   } as unknown as Response;
 }
 
-function buildRequest(body: unknown, role = "dispatcher", query: Record<string, unknown> = {}) {
+function buildRequest(body: unknown, role = "dispatcher", query: Record<string, unknown> = {}, headers: Record<string, unknown> = {}) {
   return {
     body,
     query,
+    headers,
     params: { id: "customer-1", addressId: "address-1" },
     orgId: "org-1",
     auth: { userId: "user-1", orgId: "org-1", role, canonicalRole: role },
@@ -160,5 +165,50 @@ describe("crmCustomersController", () => {
       crmCustomersController.addServiceAddress(buildRequest({ addressLine1: "", city: "Terre Haute" }, "admin"), buildResponse())
     ).rejects.toBeDefined();
     expect(addServiceAddressMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("paymentsController.create idempotency", () => {
+  const body = { amount: 200, paymentDate: "2026-07-01T00:00:00.000Z", method: "cash" };
+  const key = "9a8b7c6d-5e4f-4321-8abc-0123456789ab";
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  it("keeps unkeyed legacy creates on the original path", async () => {
+    createPaymentMock.mockResolvedValue({ id: "payment-1" });
+    const res = buildResponse();
+    await paymentsController.create(buildRequest(body, "owner"), res);
+    expect(createPaymentMock).toHaveBeenCalledWith("org-1", "customer-1", body, "user-1", "owner");
+    expect(createPaymentWithIdempotencyMock).not.toHaveBeenCalled();
+    expect(res.status).toHaveBeenCalledWith(201);
+  });
+
+  it("returns 201 for a fresh keyed payment and 200 with the replay header for a retry", async () => {
+    createPaymentWithIdempotencyMock
+      .mockResolvedValueOnce({ payment: { id: "payment-1" }, replayed: false })
+      .mockResolvedValueOnce({ payment: { id: "payment-1" }, replayed: true });
+    const req = () => buildRequest(body, "owner", {}, { "idempotency-key": key });
+
+    const first = buildResponse();
+    await paymentsController.create(req(), first);
+    expect(createPaymentWithIdempotencyMock).toHaveBeenCalledWith("org-1", "customer-1", body, key, "user-1", "owner");
+    expect(first.setHeader).toHaveBeenCalledWith("Idempotency-Replayed", "false");
+    expect(first.status).toHaveBeenCalledWith(201);
+
+    const replay = buildResponse();
+    await paymentsController.create(req(), replay);
+    expect(replay.setHeader).toHaveBeenCalledWith("Idempotency-Replayed", "true");
+    expect(replay.status).toHaveBeenCalledWith(200);
+    expect(replay.json).toHaveBeenCalledWith({ id: "payment-1" });
+  });
+
+  it("rejects a malformed idempotency key before calling the service", async () => {
+    await expect(
+      paymentsController.create(buildRequest(body, "owner", {}, { "idempotency-key": "not-a-guid" }), buildResponse())
+    ).rejects.toBeDefined();
+    expect(createPaymentWithIdempotencyMock).not.toHaveBeenCalled();
+    expect(createPaymentMock).not.toHaveBeenCalled();
   });
 });

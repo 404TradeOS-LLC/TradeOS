@@ -3061,20 +3061,24 @@ describe("live organization row-level security", () => {
         actorRole: "admin",
         estimateId: estimateA,
         proposalId: proposal.id,
+        // Earlier tests already invoiced this shared project past the
+        // $200 + approved-CO cumulative cap; the override is recorded.
+        billingCapOverride: { reason: "RLS fixture project already invoiced" },
       })
     );
     expect(invoice.amount).toBe(200);
+    expect(invoice.billingCapOverride?.reason).toBe("RLS fixture project already invoiced");
     const sameOrgInvoice = await inSession(adminUser, orgA, "admin", async () =>
       currentTransaction().invoice.findUnique({ where: { id: invoice.id } })
     );
     expect(sameOrgInvoice?.id).toBe(invoice.id);
-    expect(invoice.deliveries.map((delivery) => delivery.eventType)).toEqual(["invoice.created"]);
+    expect(invoice.deliveries.map((delivery) => delivery.eventType).sort()).toEqual(["invoice.billing_cap_override", "invoice.created"]);
 
     const sentInvoice = await inSession(adminUser, orgA, "admin", async () => new InvoicesService().send(invoice.id, orgA, adminUser, "admin"));
     expect(sentInvoice.status).toBe("sent");
     const paidInvoice = await inSession(adminUser, orgA, "admin", async () => new InvoicesService().markPaid(invoice.id, orgA, adminUser, "admin"));
     expect(paidInvoice.status).toBe("paid");
-    expect(paidInvoice.deliveries.map((delivery) => delivery.eventType)).toEqual(["invoice.paid", "invoice.sent", "invoice.created"]);
+    expect(paidInvoice.deliveries.map((delivery) => delivery.eventType).sort()).toEqual(["invoice.billing_cap_override", "invoice.created", "invoice.paid", "invoice.sent"]);
 
     const invoiceCrossOrgLookup = await inSession(otherUser, orgB, "owner", async () =>
       currentTransaction().invoice.findUnique({ where: { id: invoice.id } })
@@ -3087,7 +3091,7 @@ describe("live organization row-level security", () => {
         orderBy: { occurredAt: "desc" },
       })
     );
-    expect(visibleInvoiceDeliveries.map((delivery) => delivery.eventType)).toEqual(["invoice.paid", "invoice.sent", "invoice.created"]);
+    expect(visibleInvoiceDeliveries.map((delivery) => delivery.eventType).sort()).toEqual(["invoice.billing_cap_override", "invoice.created", "invoice.paid", "invoice.sent"]);
 
     const hiddenInvoiceDeliveries = await inSession(otherUser, orgB, "owner", async () =>
       currentTransaction().invoiceDelivery.findMany({ where: { invoiceId: invoice.id } })

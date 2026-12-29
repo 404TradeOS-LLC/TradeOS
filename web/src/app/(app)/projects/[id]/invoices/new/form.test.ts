@@ -156,3 +156,14 @@ test("NewInvoiceForm keeps the rejected submission out of uncertain-save recover
   assert.match(source, /const unconfirmed = state && "error" in state && state\.unconfirmed;/);
   assert.match(source, /<h2 id="invoice-error-summary-heading" className="font-semibold">\s*\{unconfirmed \? "Invoice save not confirmed" : "Check the invoice details"\}\s*<\/h2>/);
 });
+
+// Cumulative billing cap (audit finding 10): the override-reason field is
+// revealed only after a cap refusal — no standing clutter — and posts as
+// billingCapOverrideReason so the backend can record who/why/amount.
+test("NewInvoiceForm reveals the billing-cap override reason only after a cap refusal", () => {
+  const source = readNewInvoiceFormSource();
+  assert.match(source, /state\.billingCapExceeded/);
+  assert.match(source, /\{billingCapExceeded && \(/);
+  assert.match(source, /name="billingCapOverrideReason"/);
+  assert.match(source, /Billing-cap override reason/);
+});

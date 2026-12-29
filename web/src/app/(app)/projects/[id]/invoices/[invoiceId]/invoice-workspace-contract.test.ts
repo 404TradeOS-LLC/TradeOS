@@ -23,7 +23,7 @@ test("invoice workspace keeps Record Payment as the primary open-balance action"
   const form = await readSource("./record-payment-form.tsx");
 
   assert.match(source, /<CardTitle className="text-base">Next action<\/CardTitle>/);
-  assert.match(source, /<RecordPaymentForm projectId=\{projectId\} invoiceId=\{invoice\.id\} balanceDue=\{invoice\.balanceDue\} \/>/);
+  assert.match(source, /<RecordPaymentForm projectId=\{projectId\} invoiceId=\{invoice\.id\} balanceDue=\{invoice\.balanceDue\} createRequestKey=\{randomUUID\(\)\} \/>/);
   assert.match(form, />Record Payment<\/h3>/);
   assert.match(form, /money you have already received/);
   assert.match(form, /pending \? "Recording…" : "Record Payment"/);

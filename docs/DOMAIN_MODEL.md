@@ -224,6 +224,7 @@ A priced commercial draft stored in `Estimate`.
 - Estimate Engine currently enforces draft-only mutations and `draft -> ready` finalization; customer-facing later transitions are separate workflow scope
 - carries two nullable Review readiness attestations, `exclusionsReviewedAt` and `priceSourcesReviewedAt` (DES-10-F2): timestamps recording when the estimator confirmed the exclusions and the line price sources were reviewed. Both must be set before `draft -> ready` is allowed; there is no line-count gate — decision 22-B (Billy's word 2026-11-23) allows finalizing a $0 estimate. A duplicated draft starts with null attestations and must be re-reviewed
 - carries `pricingBasis` (`catalog` default | `stated-total` | `mixed`) and nullable `statedTotal` (stated-total path, fix-list item 17 part 2): how the estimate was priced and the contractor-stated total anchor. A stated-total estimate's lines are owner-stated labor lines with null catalog refs and `sourceKey` `athena:stated-total:v1:<estimateId>:<clauseIndex>`; `finalize` refuses when the lines no longer sum to the stored stated total
+- carries `discountAmount` (`Decimal(14,2)`, default 0) and nullable `manualStatedTotal` (manual discount / stated total, Lane A Dec 26 2026, dark behind `ESTIMATE_MANUAL_DISCOUNT_ENABLED`): contractor-entered fixed dollars off the pre-tax sell price, customer-labelled "Discount", with the stated pre-tax total anchor for internal variance display. Distinct from the Athena stated-total path above, whose variance gate is unchanged; manual discount is refused on stated-total estimates
 
 ## ProjectTakeoff, ProjectTakeoffRevision, ProjectTakeoffApplication (S065)
 
@@ -304,7 +305,8 @@ A recorded payment event stored in `Payment`.
 
 - belongs to one invoice and organization
 - tracks amount, payment date, method, reference, notes, and status
-- only `recorded` payments count toward reconciliation and queue balance derivation; concurrent payment reconciliation serializes on the Invoice row and preserves the Payment/status/audit transaction boundary; payment recording on a terminal (paid/voided) invoice and any recorded payment exceeding the remaining balance are refused, so recorded payments never exceed the invoice amount
+- only `recorded` payments count toward reconciliation and queue balance derivation; concurrent payment reconciliation serializes on the Invoice row and preserves the Payment/status/audit transaction boundary; payment recording on a terminal (paid/voided) invoice and any recorded payment exceeding the remaining balance are refused, so net recorded payments never exceed the invoice amount
+- manual payments and `PaymentRefund` rows carry an optional create-request idempotency key + request hash (migration `20261227233000_add_payment_refund_idempotency_keys`; unique per organization+invoice / organization+payment, null for legacy unkeyed and portal rows); a keyed replay returns the committed row, key reuse with different details conflicts, and the manual-payment cap/paid flip are net of succeeded refunds
 
 ## Organization subscription billing
 
@@ -348,6 +350,19 @@ and this table is the billing record of truth.
   amount is computed, so concurrent creates cannot bill the same remainder
 - forced row-level security with the same project-joined policies as
   `invoice_line_items`
+
+## Cumulative billing cap
+
+Cumulative non-voided invoicing on a project (drafts count; void releases)
+may not exceed basis + approved change orders, cent-exact, where basis is
+the signed contract amount, else the accepted proposal final price, else
+the estimate stated total/total (`app/domain/billingCap.ts`, audit finding
+10). Billing past the cap requires an explicit override recorded on the
+invoice (`billing_cap_override_*`: actor, reason, basis kind, cap /
+prior-billed / overage cents, timestamp; migration
+`20261227233000_add_invoice_billing_cap_override`) plus an
+`invoice.billing_cap_override` event. Enforced at create, draft edit, and
+send; manual invoices with no basis are uncapped.
 
 ## Closeout and warranty workspace (S069)
 
@@ -1027,3 +1042,5 @@ As of 2026-12-27, the following draft PRs were `status:do-not-merge` — not mer
 Role coherence (audit findings 7/8/19, Dec 27, 2026, held draft): dispatcher is scheduler-only — `company.manage`/`settings.manage` are owner/admin only, so `requireOrgAdmin()` no longer admits dispatcher/estimator to billing checkout/portal, Athena organization policy, feature flags, settings update, Brand Studio writes, or company-profile update; `dispatch.manage` scheduling is retained. Admin passes every CRM role gate (equipment, service agreements, import, company read, notes, payments). `requireRoles()` normalizes estimator→dispatcher; viewer is never normalized to technician on write gates (read-only, proven by closeout/project-task tests). Expenses: reads `billing.read`, create/update/receipt owner/admin/dispatcher/technician (estimator denied, matching jobs-RLS visibility), void owner/admin only. Technicians capture photos (image only) and site visits only on actively assigned jobs (no scheduling/rescheduling, no deletes), backed by policy-only migration `20261227120000_role_coherence_technician_capture` (manifest 117). DB residue: `current_app_can_administer()` still admits dispatcher for tables that use it directly; the API gate above is the enforced boundary until a follow-up RLS narrowing.
 | #1702 | feat(field): dark offline foundation — SW app-shell + dedupe scope hardening (stacked on #1661, held) |
 Note (2026-12-27, draft PR #1681): a Customer's scalar `notes` text and its comment thread are distinct truths — the detail read returns the thread as `customerNotes` and never overwrites `notes`. The legacy staff `/portal/*` preview routes are deleted; customer access is the magic-link portal only.
+
+Note (2026-12-28, Athena honesty lane, held draft): Costbook rows carry additive `priceAsOf` (oldest priced-component date for org rows, corpus sourceDate for reference rows) and Athena Costbook tools label D1/D2 freshness (material 90 days, labor 12 months, undated/non-documented reference pricing unverified). Pre-LSA-#26-128 Indiana plumbing passages (675 IAC 16-1.4 effective before 2026-11-27) are stale-labelled "unverified — reference data, confirm before quoting" until recollection. Athena generation ledger gains a `reserved` status for reserve-before-call/settle-after daily spend accounting (cap unchanged). Nothing merged, deployed, or enabled.

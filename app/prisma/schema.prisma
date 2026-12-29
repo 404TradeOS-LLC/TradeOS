@@ -1235,6 +1235,16 @@ model Estimate {
   // (they sum to themselves), so it is stored, not derived.
   pricingBasis           String   @default("catalog") @map("pricing_basis")
   statedTotal            Decimal? @map("stated_total") @db.Decimal(14, 2)
+  // Manual contractor-entered discount / stated total (Lane A, Dec 26
+  // 2026): fixed dollars off the pre-tax sell price, customer-labelled
+  // "Discount"; manualStatedTotal is the contractor's desired pre-tax
+  // total anchor the discount was derived from (variance shown
+  // internally after later line edits). Distinct from the Athena
+  // stated-total path above — its variance!=0 refusal is untouched.
+  // Entry is dark behind ESTIMATE_MANUAL_DISCOUNT_ENABLED (default
+  // OFF); a stored discount always applies in recalculation.
+  discountAmount         Decimal  @default(0) @map("discount_amount") @db.Decimal(14, 2)
+  manualStatedTotal      Decimal? @map("manual_stated_total") @db.Decimal(14, 2)
   // S081 applied-policy snapshot: recorded only on explicit author apply
   // of the active org pricing policy to a draft; manual pricing leaves
   // these NULL. Values are copied so later policy changes never rewrite
@@ -2226,6 +2236,17 @@ model Invoice {
   // Customer-facing note printed on the invoice PDF (e.g. owner-supplies
   // terms). Nullable: legacy rows and note-less invoices stay NULL.
   notes           String?
+  // Cumulative billing-cap override record (audit finding 10): set only
+  // when this invoice was authorized past estimate/contract + approved
+  // change orders. Who (actor), why (reason), and the server-derived
+  // amounts in integer cents. All NULL = billed within the cap.
+  billingCapOverrideReason          String?   @map("billing_cap_override_reason")
+  billingCapOverrideActorUserId     String?   @map("billing_cap_override_actor_user_id")
+  billingCapOverrideBasisKind       String?   @map("billing_cap_override_basis_kind")
+  billingCapOverrideCapCents        BigInt?   @map("billing_cap_override_cap_cents")
+  billingCapOverridePriorBilledCents BigInt?  @map("billing_cap_override_prior_billed_cents")
+  billingCapOverrideOverageCents    BigInt?   @map("billing_cap_override_overage_cents")
+  billingCapOverrideAt              DateTime? @map("billing_cap_override_at")
   sentAt          DateTime? @map("sent_at")
   viewedAt        DateTime? @map("viewed_at")
   paidAt          DateTime? @map("paid_at")
@@ -2265,6 +2286,11 @@ model Payment {
   // payments). Unique constraints make exactly-once recording structural.
   attemptId        String?   @unique @map("attempt_id")
   providerChargeId String?   @unique @map("provider_charge_id")
+  // Manual-payment idempotency (audit Dec 27 finding 9): first-party forms
+  // mint one key per open form; a replay returns this row instead of
+  // double-recording. Null for legacy unkeyed + portal rows.
+  createRequestKey  String? @map("create_request_key")
+  createRequestHash String? @map("create_request_hash")
   createdAt        DateTime  @default(now()) @map("created_at")
   updatedAt        DateTime  @default(now()) @updatedAt @map("updated_at")
 
@@ -2274,6 +2300,7 @@ model Payment {
   refunds      PaymentRefund[]
   disputes     PaymentDispute[]
 
+  @@unique([orgId, invoiceId, createRequestKey], map: "payments_org_invoice_create_request_key")
   @@index([orgId, invoiceId])
   @@map("payments")
 }
@@ -2344,6 +2371,10 @@ model PaymentRefund {
   status           String   @default("pending")
   providerRefundId String?  @unique @map("provider_refund_id")
   initiatedBy      String   @map("initiated_by")
+  // Refund-request idempotency: a keyed retry replays/reconciles this row
+  // instead of reserving a second refund. Null for legacy unkeyed refunds.
+  createRequestKey  String? @map("create_request_key")
+  createRequestHash String? @map("create_request_hash")
   createdAt        DateTime @default(now()) @map("created_at")
   updatedAt        DateTime @default(now()) @updatedAt @map("updated_at")
 
@@ -2351,6 +2382,7 @@ model PaymentRefund {
   payment      Payment              @relation(fields: [paymentId], references: [id], onDelete: Cascade)
   attempt      PortalPaymentAttempt @relation(fields: [attemptId], references: [id], onDelete: Cascade)
 
+  @@unique([orgId, paymentId, createRequestKey], map: "payment_refunds_org_payment_create_request_key")
   @@index([orgId, paymentId])
   @@map("payment_refunds")
 }

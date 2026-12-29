@@ -392,6 +392,27 @@ Display-only — no price, date, resolver, or estimate behavior changes,
 and supplier/date facts are still never upgraded into a confidence or
 verified-price claim. Pixel proof and any merge wait for serving
 restore and the merge train.
+## Payment + refund idempotency — implemented on branch, draft held (2026-12-27)
+
+Branch `audit/payment-refund-idempotency-dec27` (whole-app audit Dec 27
+finding 9; lanes 03/04/06) adds invoice/proposal-pattern request keys to
+manual payment recording and S103 refunds: additive migration
+`20261227233000_add_payment_refund_idempotency_keys` (manifest 117;
+nullable `create_request_key`/`create_request_hash` on `payments` and
+`payment_refunds`, unique per org+invoice / org+payment, pair checks, no
+RLS change). The record-payment form mints one key per open form; a keyed
+replay returns the committed payment (200 + `Idempotency-Replayed: true`)
+even after the invoice flipped to `paid`, and the same key with different
+details is `409`. Unkeyed legacy creates keep the original behavior. The
+manual-payment balance cap and paid flip are now NET of succeeded refunds
+(a refund-reopened balance can be repaid; pending refunds do not reopen
+it). Keyed refund retries replay/reconcile the original refund row
+instead of reserving a second refund; S103 livemode fence unchanged.
+Draft held `status:do-not-merge`; migration staged only — not applied to
+staging or production, no merge/deploy while serving is paused.
+## Manual discount / stated total — Lane A (2026-12-26, local/unpushed, dark)
+
+Contractor-entered discount or stated pre-tax total in the estimate builder Price stage (Crowell pattern: 27h × $30 = $810 → Discount −$10.00 → $800.00), distinct from the Athena stated-total parser whose variance≠0 refusal (§12) is untouched. Fixed dollars off the pre-tax sell price in `recalculate()`; proposal/portal (whole-dollar)/PDF summary/send snapshot/invoice `Discount` line all foot. Guards refuse over-discount, negative, NaN/Infinity, and past-`Decimal(14,2)` values in controller + service. Additive migration `20261226210000_add_estimate_manual_discount`; entry dark behind `ESTIMATE_MANUAL_DISCOUNT_ENABLED` (default OFF), stored discount always foots, clearing always works. Built local/unpushed on `local/lane-a-stated-total-dec26`; not merged, not deployed, production entry still blocked by the serving pause.
 
 ## Athena Q4 actuals learning — first slice on branch, dark, not enabled (2026-12-24)
 
@@ -3690,3 +3711,6 @@ Cleanup lane 2 (pages audit Dec 27, 2026 §8): draft PR #1682 (`cleanup/invoices
 
 The Costbook supplier-evidence page (`web/src/app/(app)/costbook/supplier-evidence/page.tsx`) now applies the AIE-003 D1/D2 downgrade to priced observations: a row whose observed date is past the 90-day material window, or has no usable observed date, carries the stale badge (`CATALOG_STALE_PRICE_LABEL` with "N days since observed" or "no usable observed date"), reusing the `catalogPriceAge` helper from the stacked catalog stale-label change (#1678). Unpriced rows and current observations get no badge and no trust upgrade. Display only — no price is changed, promoted, or invented, and no pricing-resolution behavior changes. Contract coverage in `costbook-pricing-intelligence-contract.test.ts`. PR #1684 is draft + `status:do-not-merge`, stacked on #1678's branch; not merged, not deployed, no staging proof yet.
 Athena Settings stale visibility (2026-12-27, draft stacked on #1620, `status:do-not-merge`, not merged/deployed/enabled): the Settings Knowledge Engine panel would show stale and unverified counts, warn when the next recheck deadline is within 14 days (naming the cohort that flips to `Stale — last verified YYYY-MM-DD` just after that instant — e.g. a regulation cohort checked 2026-12-03 flips just after 2027-01-02T00:00Z), and break freshness down by authority kind. Counts are measured live from the same aggregate stats path as #1620; nothing is published, recollected, sent, or re-dated by this change, and stale material remains searchable/citable with its label.
+Cumulative billing cap (audit finding 10, Dec 27 2026, held draft PR): progress + full invoices against one estimate/contract could bill 150–200% of the agreed price. Cumulative non-voided invoicing is now hard-capped at signed contract / accepted proposal / estimate stated-total-or-total plus approved change orders, cent-exact, enforced at create, draft edit, and send; billing past the cap requires an explicit override reason recorded on the invoice (who/why/server-derived overage, migration `20261227233000_add_invoice_billing_cap_override`) and as an `invoice.billing_cap_override` event. Manual invoices with no basis are uncapped. Not merged/deployed; staging proof (progress-then-full refusal, override record, send refusal) owed in the restore train.
+
+Note (2026-12-28, Athena honesty lane, held draft): Costbook lookup/recommend-price/analyze-margin now carry per-price D1/D2 freshness (`priceFreshness`: current/stale/unverified, price date, age, labels — material 90 days, labor 12 months; undated or non-documented reference pricing is "unverified — reference data, confirm before quoting"). Indiana plumbing passages from the pre-LSA-#26-128 corpus (675 IAC 16-1.4, effective before 2026-11-27) are stale-labelled with that D2 label and expire 2026-11-27 until recollection; source dates are never refreshed to clear it. The daily Gemini cap ($1/day default, unchanged) is now reserve-before-call/settle-after (migration `20261228120000_add_athena_spend_reservation`): an atomic $0.01 reservation row counts against the cap while in flight, settlement replaces it with actuals, non-chargeable failures release it, abandoned reservations expire after 15 minutes. Armed tool behavior, permissions, and confirmation policy are unchanged; nothing is enabled, merged, or deployed by this note.

@@ -894,13 +894,18 @@ export class ProposalsService {
         : snapshot.priceLow != null || snapshot.priceHigh != null
           ? `${formatWholeDollars(snapshot.priceLow ?? snapshot.priceHigh ?? snapshot.total)}–${formatWholeDollars(snapshot.priceHigh ?? snapshot.priceLow ?? snapshot.total)}`
           : formatWholeDollars(snapshot.total);
-    const capped = capDocumentEmailLines(
-      snapshot.lines.map((line) => ({
+    const capped = capDocumentEmailLines([
+      ...snapshot.lines.map((line) => ({
         description: line.description,
         amountLabel: formatWholeDollars(line.lineCost),
         label: line.label,
       })),
-    );
+      // Manual discount (Lane A): whole-dollar portal/email rounding
+      // preserved; the frozen snapshot amount, never a live read.
+      ...((snapshot.discountAmount ?? 0) > 0
+        ? [{ description: "Discount", amountLabel: `-${formatWholeDollars(snapshot.discountAmount ?? 0)}`, label: null }]
+        : []),
+    ]);
     return enqueueDocumentEmail({
       kind: "proposal_sent",
       orgId: input.orgId,
@@ -1081,6 +1086,8 @@ export class ProposalsService {
             pricingBasis: estimate.pricingBasis,
             statedTotal: estimate.statedTotal != null ? Number(estimate.statedTotal) : null,
             totalPrice: estimate.totalPrice != null ? Number(estimate.totalPrice) : null,
+            discountAmount: estimate.discountAmount != null ? Number(estimate.discountAmount) : null,
+            taxAmount: estimate.taxAmount != null ? Number(estimate.taxAmount) : null,
             exclusionsReviewedAt: estimate.exclusionsReviewedAt,
             priceSourcesReviewedAt: estimate.priceSourcesReviewedAt,
             createdAt: estimate.createdAt,

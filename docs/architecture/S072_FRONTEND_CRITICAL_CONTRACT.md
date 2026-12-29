@@ -110,6 +110,7 @@ code path that names the column.
 | `billing_plans.total_cents` | ROUTE billing-plan read, proposal acceptance freeze | `payment-terms/service.ts` creates/reads the frozen plan `totalCents` at acceptance (S102) | `20261224120000_add_payment_terms_billing_milestones` |
 | `billing_milestones.amount_cents` | ROUTE billing-plan read, milestone bill/due queue | `payment-terms/service.ts` writes/reads milestone `amountCents`; billing creates the exact-amount draft invoice (S102) | `20261224120000_add_payment_terms_billing_milestones` |
 | `invoices.billing_milestone_id` | ROUTE invoice queue, milestone billing | `invoices/service.ts` queue DTO names `billingMilestoneId`; milestone billing links the draft invoice 1:1 (S102) | `20261224120000_add_payment_terms_billing_milestones` |
+| `invoices.billing_cap_override_reason` | ROUTE invoice reads, cumulative billing cap | `invoices/service.ts` DTO selects the override record; cap enforcement writes it on authorized over-cap billing (audit finding 10) | `20261227233000_add_invoice_billing_cap_override` |
 
 ## Caveat: expense pairs are route-justified, not matrix-justified
 
