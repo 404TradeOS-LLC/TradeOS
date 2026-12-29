@@ -126,6 +126,12 @@ export function zonedInputToIso(value: string, timezone: string): string | null 
   // the candidate instants that round-trips to the requested wall clock
   // gives the first occurrence for ambiguous times.
   const candidates = new Set<number>();
+  // Seed from offsets on both sides of any nearby transition: iteration
+  // from the wall time alone can converge on the later occurrence of a
+  // repeated hour (e.g. Europe/London fall-back) and never see the first.
+  for (const deltaHours of [-48, -24, -12, -6, -3, 0, 3, 6, 12, 24, 48]) {
+    candidates.add(wallAsUtc - zoneOffsetMs(wallAsUtc + deltaHours * 3600000, zone));
+  }
   let guess = wallAsUtc - zoneOffsetMs(wallAsUtc, zone);
   candidates.add(guess);
   for (let i = 0; i < 3; i += 1) {

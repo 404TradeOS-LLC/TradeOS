@@ -254,7 +254,7 @@ export default async function DispatchPage({ searchParams }: { searchParams: Pro
           canCaptureSiteVisits={canCaptureSiteVisits}
         />
         {scheduleMode === "crew" && canManageCrewGroups ? (
-          <CrewGroupsPanel initialGroups={crewGroups} loadError={crewGroupsError} jobs={scheduledJobs} siteVisits={crewSiteVisits} />
+          <CrewGroupsPanel initialGroups={crewGroups} loadError={crewGroupsError} jobs={[...scheduledJobs, ...unscheduledJobs.filter((job) => !scheduledJobs.some((s) => s.id === job.id))]} siteVisits={crewSiteVisits} />
         ) : null}
         </>
       ) : (

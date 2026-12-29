@@ -88,7 +88,9 @@ function InvoiceRow({
   const row = presentInvoiceRow(item);
   const due = formatCalendarDate(item.dueDate);
   const detailHref = `/projects/${item.projectId}/invoices/${item.id}`;
-  const showPaymentsLink = item.paidAmount > 0 || row.displayStatus === "paid";
+  // Always offer history: after a full refund net paidAmount returns to 0
+  // and status leaves "paid", but the payment records still exist.
+  const showPaymentsLink = true;
 
   return (
     <article className="grid gap-3 border-b border-border/60 px-4 py-4 last:border-b-0 md:grid-cols-[minmax(0,1fr)_auto] md:items-center">
