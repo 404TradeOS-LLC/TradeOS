@@ -322,6 +322,21 @@ timeline lane, hero action, or Athena chip. S094 budgets are not
 re-anchored and the loader fan-out is unchanged; the #1613 bootstrap
 aggregate is deliberately not wired here (dedup — it stays its own
 draft). Not merged, not deployed; serving remains paused.
+## Cleanup lane 5 Costbook Pricing evidence merge — draft on #1675, not merged (2026-12-27)
+
+Branch `prep/cleanup-costbook-evidence-dec27` stacked on
+`prep/fixall-f-costbook-dec27`: the five peer evidence surfaces merge
+behind one `/costbook/evidence` entry — research candidates and supplier
+observations as one review list with a source filter (rows deep-link to
+their governed detail surfaces; no new mutation path), References +
+Codes & Permits as one Sources search with a type filter, and Price
+History as a manager-only tab there (gated before fetching). The hub
+links only Pricing evidence plus the ABC sandbox catalog; stale/D2
+labels are preserved and a missing supplier price stays a labelled gap,
+never $0. ABC remains sandbox-only with no prices until #719 production
+approval; existing evidence routes stay reachable by deep link. Draft,
+do-not-merge; serving remains paused, nothing merged or deployed.
+
 ## Lane F Costbook grouping + ABC move — draft stack 2, not merged (2026-12-27)
 
 Branch `prep/fixall-f-costbook-dec27` stacked on stack 1: hub tiers daily

@@ -15,6 +15,25 @@ from Settings Pricing to Costbook `#abc-supplier`; Settings keeps a status
 link. ABC OAuth now returns to `/costbook`. Sandbox labelling is
 preserved everywhere: nothing saves, applies, or trusts an ABC price
 until #719 production approval.
+
+## Cleanup lane 5: merged Pricing evidence queue (2026-12-27, draft on #1675)
+
+Beyond the hub tiers, the five peer evidence surfaces merge behind one
+`/costbook/evidence` entry (pages audit §8): research candidates and
+supplier observations are **one review list with a source filter**
+(decisions needed first; each row deep-links to its governed detail
+surface for approve/reject/promote or canonical-match confirm — no new
+mutation path), References + Codes & Permits are one **Sources** search
+with a type filter (advanced filters remain on their pages), and Price
+History is a **manager-only tab** there (gated before fetching; full
+pagination remains on `/costbook/price-history`). The hub links only
+Pricing evidence plus the ABC sandbox catalog. Stale/D2 labels are
+preserved: material evidence past the AIE-003 D1 90-day window and
+placeholder/unverified-legacy research read "unverified — reference
+data, confirm before quoting"; a missing supplier price is a labelled
+gap, never $0 or a substituted number. ABC stays sandbox-only with no
+prices until #719 production approval. Existing evidence routes remain
+reachable by deep link; their back links return to the merged queue.
 status: current
 owner: platform
 last_verified: 2026-10-02
