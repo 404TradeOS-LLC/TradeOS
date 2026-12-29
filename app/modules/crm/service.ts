@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { prisma } from "../../db/client";
 import { runInDatabaseTransaction } from "../../db/requestSession";
@@ -444,12 +445,64 @@ export class CrmService {
   }
 
   async createPayment(orgId: string, invoiceId: string, input: PaymentInput, actorUserId?: string, actorRole?: string) {
+    const { payment } = await this.createPaymentInternal(orgId, invoiceId, input, actorUserId, actorRole);
+    return payment;
+  }
+
+  /**
+   * Idempotent manual payment recording (audit Dec 27 finding 9), copying
+   * the invoice/proposal create pattern: the caller mints one GUID per
+   * open form, the hash binds the key to the exact payment details, and a
+   * replay returns the committed row instead of double-recording. The
+   * replay check runs under the invoice row lock, so concurrent submits
+   * serialize and the second one sees the first one's row; the
+   * (org, invoice, key) unique index is the structural backstop.
+   */
+  async createPaymentWithIdempotency(
+    orgId: string,
+    invoiceId: string,
+    input: PaymentInput,
+    key: string,
+    actorUserId?: string,
+    actorRole?: string
+  ) {
+    return this.createPaymentInternal(orgId, invoiceId, input, actorUserId, actorRole, key.toLowerCase());
+  }
+
+  private async createPaymentInternal(
+    orgId: string,
+    invoiceId: string,
+    input: PaymentInput,
+    actorUserId?: string,
+    actorRole?: string,
+    createRequestKey?: string
+  ) {
     assertPositiveFinitePaymentAmount(input.amount);
     assertInvoiceWriteAccess(actorRole);
+    const createRequestHash = createRequestKey ? paymentRequestHash(input) : null;
 
     return runInDatabaseTransaction(prisma, async (transaction) => {
       const invoice = await lockInvoiceForPaymentReconciliation(transaction, orgId, invoiceId);
       if (!invoice) throw new ApiError(404, `Invoice ${invoiceId} not found`);
+
+      // Replay before the status/cap gates: the original payment may have
+      // flipped the invoice to paid, and its retry must return that row,
+      // not a terminal-status refusal that invites recording it again.
+      if (createRequestKey) {
+        const existing = await transaction.payment.findFirst({
+          where: { orgId, invoiceId, createRequestKey },
+        });
+        if (existing) {
+          if (existing.createRequestHash !== createRequestHash) {
+            throw new ApiError(
+              409,
+              "This payment request key was already used with different details. Check the payment list on this invoice before recording another payment."
+            );
+          }
+          return { payment: existing, replayed: true as const };
+        }
+      }
+
       if (invoice.status === "draft") {
         throw new ApiError(409, `Invoice ${invoiceId} must be sent before a payment can be recorded`);
       }
@@ -462,19 +515,34 @@ export class CrmService {
 
       // Balance cap under the invoice row lock: concurrent final payments
       // serialize here, so the second one sees the first one's recorded
-      // total and is refused instead of overpaying the invoice.
+      // total and is refused instead of overpaying the invoice. The cap is
+      // NET of succeeded refunds (audit lane 06 F7): a refund reopens the
+      // balance, and the replacement payment must fit the reopened amount,
+      // matching presentation/portal balance math. Pending refunds do not
+      // reopen the balance until they succeed.
       const invoiceAmount = toDecimal(invoice.amount);
+      const netRecordedTotal = async () => {
+        const [recorded, refunded] = await Promise.all([
+          transaction.payment.aggregate({
+            where: { orgId, invoiceId, status: "recorded" },
+            _sum: { amount: true },
+          }),
+          transaction.paymentRefund.aggregate({
+            where: { orgId, status: "succeeded", payment: { invoiceId } },
+            _sum: { amountCents: true },
+          }),
+        ]);
+        return toDecimal(recorded._sum.amount).minus(
+          new Prisma.Decimal((refunded._sum.amountCents ?? 0n).toString()).div(100)
+        );
+      };
       if ((input.status ?? "recorded") === "recorded") {
-        const existing = await transaction.payment.aggregate({
-          where: { orgId, invoiceId, status: "recorded" },
-          _sum: { amount: true },
-        });
-        const existingTotal = toDecimal(existing._sum.amount);
-        if (existingTotal.plus(toDecimal(input.amount)).gt(invoiceAmount)) {
+        const existingNetTotal = await netRecordedTotal();
+        if (existingNetTotal.plus(toDecimal(input.amount)).gt(invoiceAmount)) {
           throw new ApiError(
             409,
             `Payment of ${toDecimal(input.amount).toFixed(2)} exceeds the remaining balance of ${invoiceAmount
-              .minus(existingTotal)
+              .minus(existingNetTotal)
               .toFixed(2)} on invoice ${invoiceId}`
           );
         }
@@ -490,14 +558,11 @@ export class CrmService {
           status: input.status ?? "recorded",
           reference: emptyToNull(input.reference),
           notes: emptyToNull(input.notes),
+          ...(createRequestKey ? { createRequestKey, createRequestHash } : {}),
         },
       });
 
-      const aggregate = await transaction.payment.aggregate({
-        where: { orgId, invoiceId, status: "recorded" },
-        _sum: { amount: true },
-      });
-      const recordedPaymentTotal = toDecimal(aggregate._sum.amount);
+      const recordedPaymentTotal = await netRecordedTotal();
 
       if (
         ["sent", "viewed", "overdue", "partially_paid"].includes(invoice.status) &&
@@ -523,7 +588,7 @@ export class CrmService {
 
       // S102: partial/full payment moves the linked milestone's cached status.
       await new PaymentTermsService().recomputeForInvoice(invoiceId, orgId);
-      return payment;
+      return { payment, replayed: false as const };
     });
   }
 
@@ -587,6 +652,21 @@ async function lockInvoiceForPaymentReconciliation(
     for update of i
   `);
   return rows[0];
+}
+
+function paymentRequestHash(input: PaymentInput): string {
+  return createHash("sha256")
+    .update(
+      JSON.stringify({
+        amount: new Prisma.Decimal(String(input.amount)).toString(),
+        paymentDate: new Date(input.paymentDate).toISOString(),
+        method: input.method.trim(),
+        status: input.status ?? "recorded",
+        reference: emptyToNull(input.reference),
+        notes: emptyToNull(input.notes),
+      })
+    )
+    .digest("hex");
 }
 
 function assertPositiveFinitePaymentAmount(amount: number): void {

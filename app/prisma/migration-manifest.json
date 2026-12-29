@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "sprint": "S072",
   "generatedFrom": "app/prisma/migrations",
-  "count": 122,
+  "count": 123,
   "migrations": [
     "20260623143000_init_schema",
     "20260623180000_enable_org_rls",
@@ -125,6 +125,7 @@
     "20261225120000_current_app_can_write_residue_narrowing",
     "20261226120000_add_comment_client_mutation_id",
     "20261226190000_add_payment_disputes_s103",
-    "20261227120000_role_coherence_technician_capture"
+    "20261227120000_role_coherence_technician_capture",
+    "20261227233000_add_payment_refund_idempotency_keys"
   ]
 }

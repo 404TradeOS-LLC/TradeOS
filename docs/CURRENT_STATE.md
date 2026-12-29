@@ -376,6 +376,24 @@ Display-only — no price, date, resolver, or estimate behavior changes,
 and supplier/date facts are still never upgraded into a confidence or
 verified-price claim. Pixel proof and any merge wait for serving
 restore and the merge train.
+## Payment + refund idempotency — implemented on branch, draft held (2026-12-27)
+
+Branch `audit/payment-refund-idempotency-dec27` (whole-app audit Dec 27
+finding 9; lanes 03/04/06) adds invoice/proposal-pattern request keys to
+manual payment recording and S103 refunds: additive migration
+`20261227233000_add_payment_refund_idempotency_keys` (manifest 117;
+nullable `create_request_key`/`create_request_hash` on `payments` and
+`payment_refunds`, unique per org+invoice / org+payment, pair checks, no
+RLS change). The record-payment form mints one key per open form; a keyed
+replay returns the committed payment (200 + `Idempotency-Replayed: true`)
+even after the invoice flipped to `paid`, and the same key with different
+details is `409`. Unkeyed legacy creates keep the original behavior. The
+manual-payment balance cap and paid flip are now NET of succeeded refunds
+(a refund-reopened balance can be repaid; pending refunds do not reopen
+it). Keyed refund retries replay/reconcile the original refund row
+instead of reserving a second refund; S103 livemode fence unchanged.
+Draft held `status:do-not-merge`; migration staged only — not applied to
+staging or production, no merge/deploy while serving is paused.
 
 ## Athena Q4 actuals learning — first slice on branch, dark, not enabled (2026-12-24)
 

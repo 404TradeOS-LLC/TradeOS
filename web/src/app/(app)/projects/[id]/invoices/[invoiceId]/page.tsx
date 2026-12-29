@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import Link from "next/link";
 import {
   CircleDollarSign,
@@ -465,7 +466,7 @@ export default async function InvoiceDetailPage({ params }: { params: Promise<{ 
                 ) : null}
 
                 {canShowPaymentEntry ? (
-                  <RecordPaymentForm projectId={projectId} invoiceId={invoice.id} balanceDue={invoice.balanceDue} />
+                  <RecordPaymentForm projectId={projectId} invoiceId={invoice.id} balanceDue={invoice.balanceDue} createRequestKey={randomUUID()} />
                 ) : null}
 
                 {!canRecordPayment && isInvoicePayableStatus(invoice.status) ? (

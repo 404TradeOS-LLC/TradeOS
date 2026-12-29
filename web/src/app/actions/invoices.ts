@@ -189,18 +189,25 @@ export async function recordInvoicePaymentAction(_prev: FormActionState, formDat
     return { error: message };
   };
 
+  const createRequestKey = String(formData.get("createRequestKey") ?? "");
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(createRequestKey)) {
+    return { error: "Refresh this form before recording a payment." };
+  }
+
   if (!Number.isFinite(amount) || amount <= 0) return recordFailure("Enter a payment amount greater than zero.");
   if (!paymentDate) return recordFailure("Choose the payment date.");
   if (!method) return recordFailure("Choose a payment method.");
 
   // DES-7 (d) round-3: the attempt start binds reconciliation to THIS
-  // attempt. The recorded payment carries no idempotency key, so without
-  // this bound an earlier identical payment inside the window would
+  // attempt. The form's idempotency key makes a resubmit replay instead
+  // of duplicating, but this reconciliation read still needs the bound:
+  // without it an earlier identical payment inside the window would
   // falsely confirm a new attempt that failed before committing.
   const attemptStartedAt = new Date();
   try {
     await apiFetch(`/api/v1/invoices/${id}/payments`, {
       method: "POST",
+      headers: { "Idempotency-Key": createRequestKey },
       token: token ?? undefined,
       body: JSON.stringify({
         amount,

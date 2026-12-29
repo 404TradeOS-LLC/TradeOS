@@ -243,8 +243,26 @@ export const paymentsController = {
   },
   async create(req: Request, res: Response) {
     const auth = requirePermissions(req, ["billing.write"]);
-    res
-      .status(201)
-      .json(await service.createPayment(requireOrgId(req), req.params.id, paymentRecordSchema.parse(req.body), auth.userId, auth.role));
+    const input = paymentRecordSchema.parse(req.body);
+    const rawIdempotencyKey = req.headers["idempotency-key"];
+    // Keep older web bundles and external clients working during
+    // independent web/API deployments (proposal-create precedent).
+    // First-party forms always send a key; unkeyed legacy creates retain
+    // the original non-idempotent behavior.
+    if (rawIdempotencyKey === undefined) {
+      res.status(201).json(await service.createPayment(requireOrgId(req), req.params.id, input, auth.userId, auth.role));
+      return;
+    }
+    const idempotencyKey = z.guid().parse(rawIdempotencyKey).toLowerCase();
+    const { payment, replayed } = await service.createPaymentWithIdempotency(
+      requireOrgId(req),
+      req.params.id,
+      input,
+      idempotencyKey,
+      auth.userId,
+      auth.role
+    );
+    res.setHeader("Idempotency-Replayed", String(replayed));
+    res.status(replayed ? 200 : 201).json(payment);
   },
 };

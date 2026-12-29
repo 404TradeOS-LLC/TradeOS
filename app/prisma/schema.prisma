@@ -2265,6 +2265,11 @@ model Payment {
   // payments). Unique constraints make exactly-once recording structural.
   attemptId        String?   @unique @map("attempt_id")
   providerChargeId String?   @unique @map("provider_charge_id")
+  // Manual-payment idempotency (audit Dec 27 finding 9): first-party forms
+  // mint one key per open form; a replay returns this row instead of
+  // double-recording. Null for legacy unkeyed + portal rows.
+  createRequestKey  String? @map("create_request_key")
+  createRequestHash String? @map("create_request_hash")
   createdAt        DateTime  @default(now()) @map("created_at")
   updatedAt        DateTime  @default(now()) @updatedAt @map("updated_at")
 
@@ -2274,6 +2279,7 @@ model Payment {
   refunds      PaymentRefund[]
   disputes     PaymentDispute[]
 
+  @@unique([orgId, invoiceId, createRequestKey], map: "payments_org_invoice_create_request_key")
   @@index([orgId, invoiceId])
   @@map("payments")
 }
@@ -2344,6 +2350,10 @@ model PaymentRefund {
   status           String   @default("pending")
   providerRefundId String?  @unique @map("provider_refund_id")
   initiatedBy      String   @map("initiated_by")
+  // Refund-request idempotency: a keyed retry replays/reconciles this row
+  // instead of reserving a second refund. Null for legacy unkeyed refunds.
+  createRequestKey  String? @map("create_request_key")
+  createRequestHash String? @map("create_request_hash")
   createdAt        DateTime @default(now()) @map("created_at")
   updatedAt        DateTime @default(now()) @updatedAt @map("updated_at")
 
@@ -2351,6 +2361,7 @@ model PaymentRefund {
   payment      Payment              @relation(fields: [paymentId], references: [id], onDelete: Cascade)
   attempt      PortalPaymentAttempt @relation(fields: [attemptId], references: [id], onDelete: Cascade)
 
+  @@unique([orgId, paymentId, createRequestKey], map: "payment_refunds_org_payment_create_request_key")
   @@index([orgId, paymentId])
   @@map("payment_refunds")
 }
