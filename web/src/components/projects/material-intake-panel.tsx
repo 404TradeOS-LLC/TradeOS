@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ClipboardList, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -8,10 +8,17 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { clientFetch, ClientApiError } from "@/lib/clientApi";
 import {
+  bindIntakeResult,
   draftProvenanceBanner,
   formatMoney,
+  INTAKE_PHOTO_SIZE_HINT,
+  materialIntakeInputKey,
   resolveIntakePhotoSelection,
+  shouldAcceptIntakeResponse,
+  visibleIntakeResult,
+  type MaterialIntakeBoundResult,
   type MaterialIntakeDraft,
+  type MaterialIntakeInputIdentity,
   type MaterialIntakePhotoOption,
 } from "@/lib/material-intake";
 
@@ -28,6 +35,13 @@ import {
  *
  * Photos come in pre-filtered (stored JPEG only, no fileUrl — see
  * eligibleIntakePhotos); the request sends project/file ids only.
+ *
+ * Draft/error are bound to the submitted project+input identity
+ * (materialIntakeInputKey): if the photo list changes under the panel
+ * and the effective selection moves to another photo, the old result
+ * stops rendering, and an in-flight response for the old input is
+ * discarded on arrival — a draft can never appear under the wrong
+ * photo (#1599 follow-up).
  */
 
 interface CapabilitiesResponse {
@@ -52,8 +66,10 @@ export function MaterialIntakePanel({
   const [fileId, setFileId] = useState<string>(photos[0]?.id ?? "");
   const [noteText, setNoteText] = useState("");
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [draft, setDraft] = useState<MaterialIntakeDraft | null>(null);
+  const [errorResult, setErrorResult] =
+    useState<MaterialIntakeBoundResult<string> | null>(null);
+  const [draftResult, setDraftResult] =
+    useState<MaterialIntakeBoundResult<MaterialIntakeDraft> | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -73,31 +89,61 @@ export function MaterialIntakePanel({
     };
   }, []);
 
+  const selectedFileId = resolveIntakePhotoSelection(photos, fileId);
+  const currentInput: MaterialIntakeInputIdentity =
+    mode === "photo"
+      ? { source: "jobsite_photo", projectId, fileId: selectedFileId }
+      : { source: "handwritten_note", projectId, noteText };
+  const currentInputKey = materialIntakeInputKey(currentInput);
+  // Latest input identity for the in-flight check: props (photo list,
+  // project) can change while a request is pending even though the
+  // panel's own controls are disabled while busy.
+  const currentInputKeyRef = useRef(currentInputKey);
+  useEffect(() => {
+    currentInputKeyRef.current = currentInputKey;
+  }, [currentInputKey]);
+
   if (enabled !== true) return null;
 
-  const selectedFileId = resolveIntakePhotoSelection(photos, fileId);
+  const draft = visibleIntakeResult(draftResult, currentInputKey);
+  const error = visibleIntakeResult(errorResult, currentInputKey);
   const canSubmit =
     !busy && (mode === "photo" ? Boolean(selectedFileId) : noteText.trim().length > 0);
 
   async function submit() {
+    const submittedInput = currentInput;
+    const submittedInputKey = currentInputKey;
     setBusy(true);
-    setError(null);
+    setErrorResult(null);
     try {
       const body =
-        mode === "photo"
-          ? { source: "jobsite_photo", projectId, fileId: selectedFileId }
-          : { source: "handwritten_note", noteText: noteText.trim() };
+        submittedInput.source === "jobsite_photo"
+          ? {
+              source: "jobsite_photo",
+              projectId: submittedInput.projectId,
+              fileId: submittedInput.fileId,
+            }
+          : { source: "handwritten_note", noteText: submittedInput.noteText.trim() };
       const result = await clientFetch<{ draft: MaterialIntakeDraft }>(
         "/api/v1/athena/material-intake/extract",
         { method: "POST", body: JSON.stringify(body) },
       );
-      setDraft(result.draft);
+      if (!shouldAcceptIntakeResponse(submittedInputKey, currentInputKeyRef.current)) {
+        return; // Input changed in flight; never show this under the new photo/note.
+      }
+      setDraftResult(bindIntakeResult(submittedInputKey, result.draft));
     } catch (caught) {
-      setDraft(null);
-      setError(
-        caught instanceof ClientApiError
-          ? caught.message
-          : "Material intake could not run. Try again.",
+      if (!shouldAcceptIntakeResponse(submittedInputKey, currentInputKeyRef.current)) {
+        return;
+      }
+      setDraftResult(null);
+      setErrorResult(
+        bindIntakeResult(
+          submittedInputKey,
+          caught instanceof ClientApiError
+            ? caught.message
+            : "Material intake could not run. Try again.",
+        ),
       );
     } finally {
       setBusy(false);
@@ -129,7 +175,7 @@ export function MaterialIntakePanel({
             size="sm"
             aria-pressed={mode === "photo"}
             disabled={busy}
-            onClick={() => { setMode("photo"); setDraft(null); setError(null); }}
+            onClick={() => { setMode("photo"); setDraftResult(null); setErrorResult(null); }}
           >
             Project photo
           </Button>
@@ -139,7 +185,7 @@ export function MaterialIntakePanel({
             size="sm"
             aria-pressed={mode === "note"}
             disabled={busy}
-            onClick={() => { setMode("note"); setDraft(null); setError(null); }}
+            onClick={() => { setMode("note"); setDraftResult(null); setErrorResult(null); }}
           >
             Note text
           </Button>
@@ -159,7 +205,7 @@ export function MaterialIntakePanel({
                 className="h-10 rounded-md border border-border bg-background px-3 text-sm"
                 value={selectedFileId}
                 disabled={busy}
-                onChange={(event) => { setFileId(event.target.value); setDraft(null); setError(null); }}
+                onChange={(event) => { setFileId(event.target.value); setDraftResult(null); setErrorResult(null); }}
               >
                 {photos.map((photo) => (
                   <option key={photo.id} value={photo.id}>
@@ -167,6 +213,7 @@ export function MaterialIntakePanel({
                   </option>
                 ))}
               </select>
+              <p className="text-xs text-muted-foreground">{INTAKE_PHOTO_SIZE_HINT}</p>
             </div>
           )
         ) : (
@@ -179,7 +226,7 @@ export function MaterialIntakePanel({
               rows={4}
               placeholder={"e.g.\n40 corner CMU\n6 ton #53 limestone"}
               disabled={busy}
-              onChange={(event) => { setNoteText(event.target.value); setDraft(null); setError(null); }}
+              onChange={(event) => { setNoteText(event.target.value); setDraftResult(null); setErrorResult(null); }}
             />
           </div>
         )}

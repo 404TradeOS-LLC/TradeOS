@@ -11,10 +11,13 @@
 //   Only answer segments a Tier 1/2 grounding chunk supports may surface;
 //   unsupported model text is dropped, never shown.
 // - D3 30-day expiry stamped on every finding; reuse checks freshness.
-// - D4 25% of the $1/org/day cap, max 20/day/org, fail-closed. The gate
-//   pre-charges a bounded multi-query worst case because one grounding
-//   call can run several billed searches; the ledger then records the
-//   actual query count, so the next gate sees real spend.
+// - D4 25% of the $1/org/day cap, max 20/day/org, fail-closed. S-C closes
+//   the check-then-call race: a counted ledger row is reserved atomically
+//   (advisory-locked, budget re-checked inside the reservation) BEFORE
+//   dispatch at a bounded multi-query worst case, then finalized in place
+//   with the actual query count. A lost finalize leaves the reservation
+//   counted — accounting can overstate, never silently understate, the
+//   reserved bound. Concurrent calls therefore cannot overshoot D4.
 // - D5 no shared cross-org cache: findings are org-scoped rows (store).
 // - D6 all beta orgs at launch — but per-org opt-in still defaults OFF and
 //   the global kill switch still defaults OFF, so launch is a flag flip
@@ -35,9 +38,12 @@ import {
   WEB_RESEARCH_MAX_EXCERPT_CHARS,
   WEB_RESEARCH_UNVERIFIED_LABEL,
   classifyWebResearchDomain,
-  evaluateWebResearchGate,
+  type WebResearchBudgetRefusal,
   type WebResearchGateRefusal,
 } from "./webResearchPolicy";
+import { buildWebResearchQueryDetailed } from "./webResearchQuery";
+
+export { buildWebResearchQuery, redactWebResearchQueryText } from "./webResearchQuery";
 import {
   WebResearchGroundingError,
   type WebResearchGroundingClient,
@@ -51,6 +57,15 @@ import {
  * ledger records the actual count afterwards.
  */
 export const WEB_RESEARCH_MAX_GROUNDING_QUERIES_PER_CALL = 3;
+
+/** Token-cost allowance inside the reservation (output is capped at 1024
+ * tokens by the grounding client; input includes search-result context). */
+export const WEB_RESEARCH_RESERVED_TOKEN_ALLOWANCE_USD = 0.01;
+
+/** Amount atomically reserved (and counted) before dispatch. */
+export const WEB_RESEARCH_RESERVED_USD =
+  WEB_RESEARCH_ESTIMATED_QUERY_COST_USD * WEB_RESEARCH_MAX_GROUNDING_QUERIES_PER_CALL +
+  WEB_RESEARCH_RESERVED_TOKEN_ALLOWANCE_USD;
 
 export const WEB_RESEARCH_TOOL_ID = "tradeos.athena.tools.research.web";
 
@@ -112,11 +127,6 @@ export type WebResearchOutcome =
   | { status: "rejected"; reason: WebResearchRejectionReason }
   | { status: "unavailable"; reason: string };
 
-export interface WebResearchUsageToday {
-  orgSpentTodayUsd: number;
-  researchSpentTodayUsd: number;
-  researchCountToday: number;
-}
 
 /** Ledger row for one attempted grounding call (spend + count attribution). */
 export interface WebResearchLedgerEntry {
@@ -126,7 +136,7 @@ export interface WebResearchLedgerEntry {
   traceId: string;
   model: string;
   providerVersion?: string;
-  status: "succeeded" | "failed";
+  status: "succeeded" | "failed" | "denied";
   failureCode?: string;
   inputTokens?: number;
   outputTokens?: number;
@@ -135,16 +145,39 @@ export interface WebResearchLedgerEntry {
   latencyMs: number;
 }
 
+export interface WebResearchReservationInput {
+  orgId: string;
+  actorUserId: string;
+  requestId: string;
+  traceId: string;
+  /** Bounded worst case counted from the moment of reservation. */
+  reservedUsd: number;
+  dailyCapUsd: number;
+  now: Date;
+}
+
+export type WebResearchReservation =
+  | { allowed: true; reservationId: string }
+  | { allowed: false; reason: WebResearchBudgetRefusal };
+
 export interface WebResearchDependencies {
   grounding: WebResearchGroundingClient;
   /** organizationPolicy.allowWebResearch for the caller's org (default OFF). */
   readOrgOptIn: (orgId: string) => Promise<boolean>;
-  /** Org-wide + research-attributed usage today (ledger-counted). */
-  readUsageToday: (orgId: string, now: Date) => Promise<WebResearchUsageToday>;
+  /**
+   * Atomically reserve D4 budget: re-check count/sub-budget/daily cap and
+   * insert the counted ledger row in one locked step, before dispatch.
+   * A refusal must insert nothing; a throw must dispatch nothing.
+   */
+  reserveBudget: (input: WebResearchReservationInput) => Promise<WebResearchReservation>;
+  /**
+   * Finalize the reserved ledger row in place with actuals. A preflight
+   * (never-dispatched) attempt finalizes as "denied" at $0, releasing the
+   * reservation. Finalize is idempotent: a second call changes nothing.
+   */
+  finalizeLedger: (reservationId: string, entry: WebResearchLedgerEntry) => Promise<void>;
   /** Persist the finding org-scoped (forced RLS); returns its id. */
   storeFinding: (finding: WebResearchFinding, actorUserId: string) => Promise<string>;
-  /** Persist one generation-ledger row so D4 counts this attempt. */
-  recordLedger: (entry: WebResearchLedgerEntry) => Promise<void>;
   env?: NodeJS.ProcessEnv;
   now?: () => Date;
 }
@@ -163,44 +196,11 @@ export interface WebResearchInput {
   deadline: Date;
 }
 
-// --- Query construction: server-built, no PII outbound --------------------
-
-// Patterns that must never leave in an outbound query. Names cannot be
-// redacted reliably, so the tool input schema carries no customer fields at
-// all and the question-class gate refuses customer/pricing/scheduling
-// questions; these patterns are the second line for free-text slips.
-const PII_PATTERNS: readonly RegExp[] = [
-  /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, // email
-  /(?:\+?1[\s.-]?)?(?:\(\d{3}\)|\d{3})[\s.-]\d{3}[\s.-]\d{4}\b/g, // phone, separated
-  /\(\d{3}\)\s?\d{3}[-.\s]?\d{4}\b/g, // phone, parenthesized area code, no separator after it
-  /\b(?:\+?1)?\d{10}\b/g, // phone, contiguous ten digits (optional leading 1)
-  /\b\d{3}-\d{2}-\d{4}\b/g, // SSN-shaped
-  /\b(?:\d[ -]?){13,19}\b/g, // card-shaped digit runs
-  /\b\d{1,6}\s+[A-Za-z0-9.'-]+(?:\s+[A-Za-z0-9.'-]+){0,3}\s+(?:St|Street|Ave|Avenue|Rd|Road|Blvd|Boulevard|Ln|Lane|Dr|Drive|Ct|Court|Pl|Place|Hwy|Highway)\b\.?/gi, // street address
-  /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, // UUID
-  /https?:\/\/\S+/gi, // URLs (may carry tokens / customer links)
-];
-
-export function redactWebResearchQueryText(text: string): string {
-  let redacted = text;
-  for (const pattern of PII_PATTERNS) redacted = redacted.replace(pattern, " ");
-  return redacted.replace(/\s+/g, " ").trim();
-}
-
-const MAX_QUERY_CHARS = 300;
-
-export function buildWebResearchQuery(input: {
-  question: string;
-  jurisdiction?: string;
-  product?: string;
-}): string {
-  const parts = [
-    redactWebResearchQueryText(input.question),
-    input.product ? redactWebResearchQueryText(input.product) : "",
-    input.jurisdiction ? redactWebResearchQueryText(input.jurisdiction) : "",
-  ].filter((part) => part.length > 0);
-  return parts.join(" — ").slice(0, MAX_QUERY_CHARS).trim();
-}
+// --- Query construction: admitted technical subject only (S-C) -------------
+// See webResearchQuery.ts: the raw question is never forwarded. Names in
+// prose, addresses, and quoted spans admit nothing; only allowlisted
+// technical subject tokens, spec tokens, code citations, the admitted
+// product tokens, and state/county jurisdiction reach the outbound query.
 
 // Never researchable, whatever class the caller asserts: pricing (Costbook
 // owns prices), customer data, and scheduling (tools own it). Keyword gate
@@ -352,8 +352,9 @@ export async function runWebResearch(
   const env = deps.env ?? process.env;
   const now = deps.now ?? (() => new Date());
 
-  // Cheapest refusals first, before any read or spend: trigger discipline
-  // (D1) and question class. A corpus hit must produce zero research calls.
+  // Cheapest refusals first, before any read, reservation, or spend:
+  // trigger discipline (D1), question class, and PII-safe query admission.
+  // A corpus hit must produce zero research calls and zero ledger rows.
   if (input.corpusOutcome === "hit") return { status: "refused", reason: "corpus-hit" };
   if (input.corpusOutcome === "not_searched") return { status: "refused", reason: "corpus-not-searched" };
   if (!RESEARCHABLE_CLASSES.has(input.questionClass)) {
@@ -362,24 +363,38 @@ export async function runWebResearch(
   if (!isResearchableQuestion(input.question)) {
     return { status: "refused", reason: "question-not-researchable" };
   }
-  const query = buildWebResearchQuery(input);
-  if (!query) return { status: "refused", reason: "query-empty-after-redaction" };
+  const built = buildWebResearchQueryDetailed(input);
+  if (!built.sufficient || !built.query) {
+    return { status: "refused", reason: "query-empty-after-redaction" };
+  }
+  const query = built.query;
+  if (!isAthenaWebResearchEnabled(env)) return { status: "refused", reason: "global-flag-off" };
 
   const startedAt = now();
   const orgOptedIn = await deps.readOrgOptIn(input.orgId);
-  const usage = await deps.readUsageToday(input.orgId, startedAt);
-  const gate = evaluateWebResearchGate({
-    globalEnabled: isAthenaWebResearchEnabled(env),
-    orgOptedIn,
-    corpusMiss: true,
-    dailyCapUsd: parseDailySpendCapUsd(env),
-    orgSpentTodayUsd: usage.orgSpentTodayUsd,
-    researchSpentTodayUsd: usage.researchSpentTodayUsd,
-    researchCountToday: usage.researchCountToday,
-    estimatedQueryCostUsd:
-      WEB_RESEARCH_ESTIMATED_QUERY_COST_USD * WEB_RESEARCH_MAX_GROUNDING_QUERIES_PER_CALL,
-  });
-  if (!gate.allowed) return { status: "refused", reason: gate.reason };
+  if (!orgOptedIn) return { status: "refused", reason: "org-not-opted-in" };
+
+  // Atomic D4 reservation (S-C blocker (b)): budget is re-checked and the
+  // counted ledger row inserted in one locked step before dispatch, so
+  // concurrent automatic-on-miss calls cannot overshoot the sub-budget,
+  // the 20/day count, or the daily cap. A reservation failure dispatches
+  // nothing (fail closed).
+  let reservation: WebResearchReservation;
+  try {
+    reservation = await deps.reserveBudget({
+      orgId: input.orgId,
+      actorUserId: input.actorUserId,
+      requestId: input.requestId,
+      traceId: input.traceId,
+      reservedUsd: WEB_RESEARCH_RESERVED_USD,
+      dailyCapUsd: parseDailySpendCapUsd(env),
+      now: startedAt,
+    });
+  } catch {
+    return { status: "unavailable", reason: "web_research_budget_unavailable" };
+  }
+  if (!reservation.allowed) return { status: "refused", reason: reservation.reason };
+  const reservationId = reservation.reservationId;
 
   const ledgerBase = {
     orgId: input.orgId,
@@ -387,6 +402,16 @@ export async function runWebResearch(
     requestId: input.requestId,
     traceId: input.traceId,
   };
+  // Finalize failures are swallowed by design: the reservation row stays
+  // counted at the reserved bound, so D4 accounting never understates.
+  const finalize = async (entry: WebResearchLedgerEntry): Promise<void> => {
+    try {
+      await deps.finalizeLedger(reservationId, entry);
+    } catch {
+      // Reservation remains counted; see header.
+    }
+  };
+
   let result: WebResearchGroundingResult;
   try {
     result = await deps.grounding.research({ query, signal: input.signal, deadline: input.deadline });
@@ -395,14 +420,23 @@ export async function runWebResearch(
       error instanceof WebResearchGroundingError
         ? error
         : new WebResearchGroundingError({ code: "grounding_unavailable", message: "Web research is temporarily unavailable." });
-    // Preflight refusal (never dispatched) is not chargeable and must
-    // not consume D4 allowance.
     if (!groundingError.dispatched) {
+      // Preflight refusal (never dispatched) is not chargeable: release
+      // the reservation so it consumes no D4 allowance.
+      await finalize({
+        ...ledgerBase,
+        model: "gemini-grounding",
+        status: "denied",
+        failureCode: groundingError.code,
+        estimatedUsd: 0,
+        groundingQueryCount: 0,
+        latencyMs: Math.max(0, now().getTime() - startedAt.getTime()),
+      });
       return { status: "unavailable", reason: groundingError.code };
     }
     // Count the attempt even when billing is unknown (fail-closed D4):
     // at least one query's fee plus any chargeable token usage.
-    await deps.recordLedger({
+    await finalize({
       ...ledgerBase,
       model: "gemini-grounding",
       status: "failed",
@@ -424,7 +458,7 @@ export async function runWebResearch(
     (result.estimatedTokenUsd ?? 0) + WEB_RESEARCH_ESTIMATED_QUERY_COST_USD * groundingQueryCount;
   const validation = validateWebResearchGrounding(result, retrievedAt);
   if (!validation.ok) {
-    await deps.recordLedger({
+    await finalize({
       ...ledgerBase,
       model: result.model,
       providerVersion: result.providerVersion,
@@ -459,9 +493,8 @@ export async function runWebResearch(
     finding.id = await deps.storeFinding(finding, input.actorUserId);
   } catch {
     // The grounding call was billed whether or not persistence worked:
-    // ledger the chargeable attempt before reporting unavailable, so
-    // D4 never understates spend/count.
-    await deps.recordLedger({
+    // finalize the chargeable attempt before reporting unavailable.
+    await finalize({
       ...ledgerBase,
       model: result.model,
       providerVersion: result.providerVersion,
@@ -475,7 +508,7 @@ export async function runWebResearch(
     });
     return { status: "unavailable", reason: "web_research_store_failed" };
   }
-  await deps.recordLedger({
+  await finalize({
     ...ledgerBase,
     model: result.model,
     providerVersion: result.providerVersion,

@@ -415,3 +415,74 @@ describe("review fixes", () => {
     expect(state.facts).toHaveLength(2);
   });
 });
+
+describe("ask-first suggestion surfacing (Q4 UI slice)", () => {
+  async function seedConfirmed(svc: AthenaActualsLearningService, count: number) {
+    const ids = Array.from({ length: count }, (_, i) => seedJob("org-a", String(i + 1)));
+    for (const id of ids) await svc.confirmJobActuals(ownerA, id, "complete");
+    return ids;
+  }
+
+  it("cold start (<3 confirmed jobs) is total silence", async () => {
+    const { svc } = service();
+    await seedConfirmed(svc, 2);
+    const dto = await svc.getSuggestions(ownerA, { currentMarkupPct: 0 });
+    expect(dto.confirmedJobs).toBe(2);
+    expect(dto.markup).toBeNull();
+    expect(dto.varianceHeadsUps).toEqual([]);
+  });
+
+  it("dark and opted-out are silent even with enough history", async () => {
+    const { svc } = service();
+    await seedConfirmed(svc, 3);
+    const dark = service(fakeMemory(), {}).svc;
+    expect((await dark.getSuggestions(ownerA)).markup).toBeNull();
+    await svc.setEnabled(ownerA, false);
+    const optedOut = await svc.getSuggestions(ownerA);
+    expect(optedOut.markup).toBeNull();
+    expect(optedOut.varianceHeadsUps).toEqual([]);
+  });
+
+  it("at >=3 jobs: labelled markup habit + variance heads-up, never silent-apply", async () => {
+    const { svc } = service();
+    await seedConfirmed(svc, 3);
+    const dto = await svc.getSuggestions(ownerA, { currentMarkupPct: 0 });
+    expect(dto.label).toBe("Your history — confirm before quoting");
+    expect(dto.markup).toMatchObject({
+      suggestedPct: 18,
+      sampleJobs: 3,
+      label: "Your history — confirm before quoting",
+      requiresAccept: true,
+      silentApply: false,
+    });
+    const material = dto.varianceHeadsUps.find((h) => h.costType === "material");
+    expect(material).toMatchObject({
+      kind: "variance",
+      medianVariancePct: 15,
+      sampleJobs: 3,
+      label: "Your history — confirm before quoting",
+      requiresAccept: true,
+      silentApply: false,
+    });
+    // Current markup already at the habit: no nagging re-offer.
+    expect((await svc.getSuggestions(ownerA, { currentMarkupPct: 18 })).markup).toBeNull();
+  });
+
+  it("another org's history never surfaces; technician has no surface", async () => {
+    const { svc } = service();
+    await seedConfirmed(svc, 3);
+    const other = await svc.getSuggestions(ownerB, { currentMarkupPct: 0 });
+    expect(other.confirmedJobs).toBe(0);
+    expect(other.markup).toBeNull();
+    await expect(svc.getSuggestions(techA)).rejects.toMatchObject({ statusCode: 403 });
+  });
+
+  it("status carries confirmed/excluded job ids for the closeout prompt", async () => {
+    const { svc } = service();
+    const ids = await seedConfirmed(svc, 1);
+    await svc.confirmJobActuals(ownerA, "job-org-a-excluded", "exclude");
+    const status = await svc.getStatus(ownerA);
+    expect(status.confirmedJobIds).toEqual(ids);
+    expect(status.excludedJobIds).toEqual(["job-org-a-excluded"]);
+  });
+});

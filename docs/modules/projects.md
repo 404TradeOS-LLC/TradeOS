@@ -75,7 +75,9 @@ The default Project detail route has a bounded Project-backed Lead presentation 
 - **New Lead** — no Estimate/Site Visit and no downstream Proposal/Contract/Job.
 - **Ready to Estimate** — a captured Site Visit exists (a future schedule-only visit does not count), no Estimate exists, and no downstream Proposal/Contract/Job exists.
 
-These states do not create a separate Lead model or qualification field. Once an Estimate exists, normal Project workspace presentation resumes.
+These states do not create a separate Lead model. Lead qualification lives on the Project itself (local unpushed slice, 2026-12-26, branch `feat/leads-qualification-local`): additive nullable `budget_amount` / `timeline` / `source` / `qualified_at` columns (migration `20261226010000_add_project_lead_qualification`), an editable Opportunity card, a **Qualify Lead** action (`POST /api/v1/projects/:id/qualify`, `crm.write`, server-stamped `qualifiedAt`, idempotent, status untouched, `project.lead_qualified` activity), a Qualified step in Lead progress, Message (`sms:`) / Respond (`mailto:`) actions from saved contact facts, and an Athena rail of deterministic suggestions + recorded facts derived from saved data with no model call. The Estimate handoff checklist (scope, qualified, budget/timeline/source, captured visit, open questions) renders on the Lead overview and intake; estimate creation returns a `leadContext` carry-over (opportunity facts, scope, latest captured visit) and the estimate workspace renders it as estimator context — never auto-converted priced lines. Lead facts are internal: customer-portal project reads select an allowlist excluding them. Once an Estimate exists, normal Project workspace presentation resumes.
+
+**In-app project messaging (local unpushed prep, 2026-12-26, dark):** one append-only thread per Project in `project_messages` (migration `20261226020000_add_project_messages`, forced RLS) between staff (`GET|POST /api/v1/projects/:id/messages`, `crm.read`/`crm.write`) and the linked customer through the portal (`GET|POST /api/v1/customer-portal/projects/:id/messages`, own-Project only). Everything 404s / renders nothing while `PROJECT_MESSAGING_ENABLED` is not `true` on the tier. Staff send requires a linked customer (409 otherwise); bodies are 1–2000 chars; listing stamps the other side's messages read and reports the unread count; the newest 100 messages return with a `truncated` disclosure. Rows are append-only (no DELETE policy; a trigger allows only read-stamp updates) and activity events (`project.message_sent` / `project.message_received`) never carry the body. **No email/SMS dispatch exists yet** — the thread is visible only in the Lead/Project workspace and the customer's portal, and the UI says so. Enablement gates: a notification channel, CRM unread surfacing, staging RLS/browser proof, and Billy's word before any real-customer thread goes live. The `sms:` Message / `mailto:` Respond actions remain the live contact paths while messaging is dark.
 
 A future Site Visit can be scheduled and rescheduled from intake or the Project Site Visits tab in the organization timezone; scheduling alone does not advance the lead or fabricate intake analysis, and capture completes the scheduled record.
 
@@ -95,6 +97,7 @@ The project workspace has a Closeout tab (S069): the closeout record for the pro
 - `app/tests/project-tasks.service.test.ts`
 - `app/tests/projectIntake.controller.test.ts`
 - `app/tests/project-intake.service.test.ts`
+- `app/tests/project-messages.service.test.ts` (dark-flag, staff/portal scoping, read stamps, migration contract; live RLS case in `app/tests/rls.integration.ts`)
 
 ## Known limitations
 

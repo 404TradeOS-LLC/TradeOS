@@ -38,6 +38,12 @@ export const athenaActualsLearningController = {
     const body = confirmSchema.parse(req.body);
     res.json(await service.confirmJobActuals(actor(req), req.params.jobId, body.decision));
   },
+  async getSuggestions(req: Request, res: Response) {
+    const currentMarkupPct = Number(req.query.currentMarkupPct);
+    res.json(await service.getSuggestions(actor(req), {
+      currentMarkupPct: Number.isFinite(currentMarkupPct) ? currentMarkupPct : undefined,
+    }));
+  },
   async forgetPricingHistory(req: Request, res: Response) {
     res.json(await service.forgetPricingHistory(actor(req)));
   },

@@ -2,6 +2,7 @@ import { NextFunction, Request, Response, Router } from "express";
 import { z } from "zod";
 import { customerPortalController as ctrl } from "../controllers/customerPortal.controller";
 import { portalPaymentsController } from "../controllers/portalPayments.controller";
+import { portalProjectMessagesController } from "../controllers/projectMessages.controller";
 import { customerPortalDatabaseSession, requireCustomerPortalSession } from "../middleware/customerPortal";
 import { requireAuth } from "../middleware/auth";
 import { databaseSession } from "../middleware/databaseSession";
@@ -51,10 +52,15 @@ customerPortalRouter.get("/session", asyncHandler(ctrl.session));
 customerPortalRouter.get("/projects", asyncHandler(ctrl.listProjects));
 customerPortalRouter.get("/projects/:id", asyncHandler(ctrl.getProject));
 customerPortalRouter.get("/projects/:id/closeout/document", asyncHandler(ctrl.getCloseoutDocument));
+// In-app project messaging (dark behind PROJECT_MESSAGING_ENABLED; 404 off).
+customerPortalRouter.get("/projects/:id/messages", asyncHandler(portalProjectMessagesController.list));
+customerPortalRouter.post("/projects/:id/messages", asyncHandler(portalProjectMessagesController.send));
 customerPortalRouter.get("/proposals/:id", asyncHandler(ctrl.getProposal));
 customerPortalRouter.get("/proposals/:id/pdf", asyncHandler(ctrl.getProposalPdf));
 customerPortalRouter.post("/proposals/:id/accept", asyncHandler(ctrl.acceptProposal));
 customerPortalRouter.post("/proposals/:id/decline", asyncHandler(ctrl.declineProposal));
+// Dark prep: service returns 503 unless PORTAL_PROPOSAL_REQUEST_CHANGES_ENABLED=true.
+customerPortalRouter.post("/proposals/:id/request-changes", asyncHandler(ctrl.requestChangesProposal));
 customerPortalRouter.get("/invoices/:id", asyncHandler(ctrl.getInvoice));
 customerPortalRouter.get("/invoices/:id/pdf", asyncHandler(ctrl.getInvoicePdf));
 // S103 portal self-pay (sandbox fence inside the service; 503 when off).

@@ -39,10 +39,12 @@ settingsRouter.post("/pricing-policy/:id/rollback", asyncHandler(pricingPolicyCo
 // Athena actuals learning (Q4), dark behind
 // ATHENA_ACTUALS_LEARNING_ENABLED: status (counts + notice copy),
 // recorded acknowledgement, equal-weight opt-out toggle, closeout
-// confirmation, and "Forget my pricing history". Owner/admin only
-// (service-enforced, RLS-mirrored). No suggestion surface yet.
+// confirmation, "Forget my pricing history", and read-only ask-first
+// suggestions (silent while dark/opted out/cold-start). Owner/admin
+// only (service-enforced, RLS-mirrored).
 settingsRouter.get("/athena-learning", asyncHandler(athenaActualsLearningController.getStatus));
 settingsRouter.post("/athena-learning/acknowledge", asyncHandler(athenaActualsLearningController.acknowledgeNotice));
 settingsRouter.patch("/athena-learning", asyncHandler(athenaActualsLearningController.setEnabled));
 settingsRouter.post("/athena-learning/jobs/:jobId/confirm", asyncHandler(athenaActualsLearningController.confirmJobActuals));
+settingsRouter.get("/athena-learning/suggestions", asyncHandler(athenaActualsLearningController.getSuggestions));
 settingsRouter.post("/athena-learning/forget", asyncHandler(athenaActualsLearningController.forgetPricingHistory));

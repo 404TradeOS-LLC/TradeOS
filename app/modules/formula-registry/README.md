@@ -57,9 +57,42 @@ was a document-schema artifact, not a quality split. Held prep
 manifests from the document-search path stay held/reference-only and
 must not be imported.
 
-## Next slices (not in this PR)
+## Wiring prep (dark, local Dec 24 — not enabled anywhere)
 
-1. Approved evaluation path + Athena tool contract (ask-first, visible
-   inputs/result, banner + D2 on every result, review before quoting).
-2. Staging proof, then production enablement; per-formula version
-   withdrawal / registry flag-off as rollback.
+`evaluation.ts` is the approved evaluation path and
+`athena-tools/calculator/formula.tool.ts` the Athena tool contract,
+built dark following the web-research pattern. As of Dec 25 prep the
+tool **is registered** in the production registry but remains dark
+and unrouted (no planner intent selects it):
+`ATHENA_FORMULA_REGISTRY_ENABLED` defaults OFF, and while off the
+tool is undiscoverable (`requiredFeatureFlags`), dispatch-blocked,
+and `execute()` refuses all 31 with no value. Computation
+additionally requires ask-first confirmed inputs (unconfirmed
+returns `needs_input` with required inputs/units, computes
+nothing). Every outcome carries banner + D2, `requiresReview`,
+`customerFacing: false`, and the do-not-size rule.
+`evaluateFormula` still refuses unconditionally. Pinned by
+`app/tests/formula-wiring.test.ts`.
+
+Defaults **approved by Billy 2026-12-25** (nothing enabled): one
+global flag only (no per-org opt-in); ask-first hard gate kept;
+chat-summary result only (no calculator card, no estimate-draft
+handoff without review); money formulas get the same banner/review
+treatment as all 31.
+
+## Next slices
+
+1. Planner routing/intent + confirm-inputs affordance feeding
+   `inputsConfirmed` (chat summary carries visible inputs/result).
+2. Staging proof (signed-in, synthetic org, flag on staging only),
+   then production enablement by flag on Billy's word; per-formula
+   version withdrawal / flag-off as rollback. The proof harness is
+   prepped and dispatch-ready (Dec 25, not dispatched):
+   `app/scripts/beta-evidence/formula-evidence.mjs --dry-run` validates
+   31 synthetic fixtures (drift-pinned to these definitions by
+   `lib/formula-evidence-fixtures.test.mjs`) and prints 18 legs — one
+   computed leg per trade family plus ask-first, guard, wire/beam
+   sizing-refusal, and money-same-treatment. Live mode refuses a
+   production-looking origin and requires the staging flag, a
+   synthetic token, and Billy watching; it asserts banner/D2 on every
+   leg and the exact expected value/unit on computed legs.

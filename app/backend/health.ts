@@ -173,6 +173,20 @@ export const FRONTEND_CRITICAL_SCHEMA_REQUIREMENTS = [
   // override record columns; a database behind that migration reports
   // not_ready instead of 500ing invoice reads.
   ["invoices", "billing_cap_override_reason"],
+  // Lead qualification: bare Prisma Project reads (list/detail/portal
+  // allowlist aside) name every Project column, and the Lead overview
+  // renders these four; a database behind the migration reports
+  // not_ready instead of 500ing project reads.
+  ["projects", "budget_amount"],
+  ["projects", "timeline"],
+  ["projects", "source"],
+  ["projects", "qualified_at"],
+  // In-app project messaging (dark): the thread reads/writes name this
+  // table; a database behind the migration reports not_ready instead of
+  // 500ing the first enabled request.
+  ["project_messages", "body"],
+  ["project_messages", "staff_read_at"],
+  ["project_messages", "customer_read_at"],
 ] as const;
 
 type SchemaColumn = { table_name: string; column_name: string };

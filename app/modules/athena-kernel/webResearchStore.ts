@@ -1,32 +1,39 @@
-// Athena web-research Slice S-B — production dependencies for
-// webResearchService: org opt-in read, D4 usage read, org-scoped finding
-// store, and generation-ledger attribution. Dark: constructing these deps
-// enables nothing; the service still refuses unless the global flag and
-// per-org opt-in are on, the corpus missed, and the budget gate passes.
-// S-C wires this into the chat path (session actor already established by
-// the controller, Fluid PR-4); until then no route reaches it.
+// Athena web-research production dependencies for webResearchService:
+// org opt-in read, atomic D4 budget reservation + finalize (S-C), and the
+// org-scoped finding store. Dark: constructing these deps enables nothing;
+// the service still refuses unless the global flag and per-org opt-in are
+// on, the corpus missed, and the atomic reservation passes.
 //
 // Every database touch runs in a short RLS session from the caller's actor
 // (runInDatabaseTransaction) — the grounding wait itself never holds a
-// transaction or pool connection.
+// transaction or pool connection. Reservation/finalize go through the
+// SECURITY DEFINER functions in migration
+// 20261225120000_add_athena_web_research_budget_reservation, which fail
+// closed on session org/actor mismatch and serialize concurrent
+// reservations per org/day under an advisory lock.
 
 import { Prisma } from "@prisma/client";
 import type { AuthContext } from "../../backend/auth/context";
-import { basePrisma, prisma } from "../../db/client";
-import { runInDatabaseTransaction } from "../../db/requestSession";
-import { createAthenaGenerationRecord } from "../athena-generation/store";
+import { basePrisma } from "../../db/client";
+import { getCurrentDatabaseSessionActor, runInDatabaseTransaction } from "../../db/requestSession";
 import { getAthenaOrganizationPolicy } from "./organizationPolicy";
-import { getDailySpendStatus, getUtcDayWindow, parseDailySpendCapUsd } from "./spendCap";
 import { GoogleGeminiWebResearchGroundingClient } from "./webResearchGrounding";
-import {
-  WEB_RESEARCH_TOOL_ID,
-  type WebResearchDependencies,
-  type WebResearchFinding,
-  type WebResearchLedgerEntry,
-  type WebResearchUsageToday,
+import type { WebResearchBudgetRefusal } from "./webResearchPolicy";
+import type {
+  WebResearchDependencies,
+  WebResearchFinding,
+  WebResearchLedgerEntry,
+  WebResearchReservation,
+  WebResearchReservationInput,
 } from "./webResearchService";
 
-const GENERATION_RETENTION_DAYS = 90;
+const BUDGET_REFUSALS: ReadonlySet<string> = new Set([
+  "invalid-input",
+  "daily-cap-disabled",
+  "daily-count-cap-reached",
+  "sub-budget-exhausted",
+  "daily-cap-exhausted",
+]);
 
 export function createProductionWebResearchDependencies(
   auth: AuthContext,
@@ -42,33 +49,44 @@ export function createProductionWebResearchDependencies(
       const policy = await getAthenaOrganizationPolicy(auth);
       return policy.allowWebResearch === true;
     },
-    readUsageToday: async (orgId, now): Promise<WebResearchUsageToday> => {
-      if (orgId !== auth.orgId) {
-        // Impossible usage refuses at the budget gate (fail closed).
-        return { orgSpentTodayUsd: Number.POSITIVE_INFINITY, researchSpentTodayUsd: 0, researchCountToday: 0 };
+    reserveBudget: async (input: WebResearchReservationInput): Promise<WebResearchReservation> => {
+      if (input.orgId !== auth.orgId || input.actorUserId !== auth.userId) {
+        return { allowed: false, reason: "invalid-input" };
       }
-      const { start, end } = getUtcDayWindow(now);
-      const [daily, research] = await Promise.all([
-        getDailySpendStatus({ orgId, capUsd: parseDailySpendCapUsd(env), now }),
-        runInDatabaseTransaction(basePrisma, async () => {
-          const rows = await prisma.$queryRaw<
-            Array<{ research_count: bigint | number; research_spend_usd: Prisma.Decimal | number }>
-          >(
-            Prisma.sql`select research_count, research_spend_usd from public.athena_org_web_research_usage(${orgId}::uuid, ${start}, ${end})`,
-          );
-          const row = rows[0];
-          return {
-            researchCountToday: row ? Number(row.research_count) : 0,
-            researchSpentTodayUsd:
-              row == null
-                ? 0
-                : typeof row.research_spend_usd === "number"
-                  ? row.research_spend_usd
-                  : row.research_spend_usd.toNumber(),
-          };
-        }),
-      ]);
-      return { orgSpentTodayUsd: daily.spentUsd, ...research };
+      return runInDatabaseTransaction(basePrisma, async (transaction) => {
+        const rows = await transaction.$queryRaw<
+          Array<{ reservation_id: string | null; refusal_reason: string | null }>
+        >(
+          Prisma.sql`select reservation_id, refusal_reason from public.athena_reserve_web_research_budget(
+            ${input.orgId}::uuid, ${input.actorUserId}::uuid, ${input.requestId}, ${input.traceId},
+            ${new Prisma.Decimal(input.reservedUsd)}, ${new Prisma.Decimal(input.dailyCapUsd)})`,
+        );
+        const row = rows[0];
+        if (row?.reservation_id) return { allowed: true, reservationId: row.reservation_id };
+        const reason = row?.refusal_reason ?? "";
+        return {
+          allowed: false,
+          reason: (BUDGET_REFUSALS.has(reason) ? reason : "invalid-input") as WebResearchBudgetRefusal,
+        };
+      });
+    },
+    finalizeLedger: async (reservationId: string, entry: WebResearchLedgerEntry): Promise<void> => {
+      if (entry.orgId !== auth.orgId || entry.actorUserId !== auth.userId) {
+        throw new Error("Web research ledger scope does not match the authenticated actor.");
+      }
+      await runInDatabaseTransaction(basePrisma, async (transaction) => {
+        await transaction.$queryRaw(
+          // Explicit casts: Prisma binds JS null as unknown and JS numbers
+          // as bigint, which does not match the function's text/integer
+          // signature (42883) when failureCode/providerVersion are null.
+          Prisma.sql`select public.athena_finalize_web_research_budget(
+            ${reservationId}::uuid, ${entry.orgId}::uuid, ${entry.actorUserId}::uuid,
+            ${entry.status}::text, ${entry.failureCode ?? null}::text, ${entry.model}::text,
+            ${entry.providerVersion ?? null}::text, ${entry.inputTokens ?? null}::integer,
+            ${entry.outputTokens ?? null}::integer, ${new Prisma.Decimal(entry.estimatedUsd)}::numeric,
+            ${entry.groundingQueryCount}::integer, ${entry.latencyMs}::integer) as finalized`,
+        );
+      });
     },
     storeFinding: async (finding: WebResearchFinding, actorUserId: string): Promise<string> => {
       if (finding.orgId !== auth.orgId || actorUserId !== auth.userId) {
@@ -93,31 +111,31 @@ export function createProductionWebResearchDependencies(
         return row.id;
       });
     },
-    recordLedger: async (entry: WebResearchLedgerEntry): Promise<void> => {
-      if (entry.orgId !== auth.orgId || entry.actorUserId !== auth.userId) {
-        throw new Error("Web research ledger scope does not match the authenticated actor.");
-      }
-      await createAthenaGenerationRecord({
-        orgId: entry.orgId,
-        actorUserId: entry.actorUserId,
-        requestId: entry.requestId,
-        traceId: entry.traceId,
-        provider: "google",
-        model: entry.model,
-        providerVersion: entry.providerVersion,
-        status: entry.status,
-        failureCode: entry.failureCode,
-        inputTokens: entry.inputTokens,
-        outputTokens: entry.outputTokens,
-        estimatedUsd: entry.estimatedUsd,
-        latencyMs: entry.latencyMs,
-        toolNames: [WEB_RESEARCH_TOOL_ID],
-        // Attribution only — never the query, claim, or citations (raw
-        // content stays in the finding row, not the spend ledger).
-        provenance: { kind: "web_research", groundingQueryCount: entry.groundingQueryCount },
-        retentionExpiresAt: new Date(Date.now() + GENERATION_RETENTION_DAYS * 24 * 60 * 60 * 1000),
-        completedAt: new Date(),
-      });
-    },
   };
+}
+
+/**
+ * Resolve production deps for the tool registry (Slice S-C registration).
+ * The registry is built once without an actor, so deps resolve from the
+ * ambient session actor the chat controller established; a missing or
+ * mismatched actor fails closed (opt-in false, reservation invalid) and
+ * can never spend or store.
+ */
+export function createWebResearchDependenciesForScope(scope: {
+  orgId: string;
+  actorUserId: string;
+}): WebResearchDependencies {
+  const auth = getCurrentDatabaseSessionActor();
+  if (!auth || auth.orgId !== scope.orgId || auth.userId !== scope.actorUserId) {
+    return {
+      grounding: new GoogleGeminiWebResearchGroundingClient({} as NodeJS.ProcessEnv),
+      readOrgOptIn: async () => false,
+      reserveBudget: async () => ({ allowed: false, reason: "invalid-input" }),
+      finalizeLedger: async () => undefined,
+      storeFinding: async () => {
+        throw new Error("Web research finding scope does not match the authenticated actor.");
+      },
+    };
+  }
+  return createProductionWebResearchDependencies(auth);
 }

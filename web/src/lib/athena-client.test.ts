@@ -128,3 +128,25 @@ test("retry classification only retries ambiguous transport and retryable HTTP o
   // draft that already spent its full deadline.
   assert.equal(isAthenaRetryableClientError(new AthenaClientError("timed out", 504)), false);
 });
+
+test("sendAthenaMessage carries voice dictation, stored photo ids, and conversation id", async () => {
+  let postedBody: Record<string, unknown> | null = null;
+  stubFetch(
+    new Response(JSON.stringify(kernelResult()), { status: 200, headers: { "Content-Type": "application/json" } }),
+    (_input, init) => { postedBody = JSON.parse(String(init?.body)) as Record<string, unknown>; }
+  );
+  await sendAthenaMessage({
+    message: "price the deck",
+    channel: "voice",
+    dictation: { transcript: "price the deck", source: "web_speech", locale: "en-US", isFinal: true, platform: "web" },
+    storedPhoto: { projectId: "11111111-1111-4111-8111-111111111111", fileId: "22222222-2222-4222-8222-222222222222" },
+    conversationId: "33333333-3333-4333-8333-333333333333",
+  });
+  assert.equal((postedBody?.interaction as Record<string, unknown>)?.channel, "voice");
+  assert.equal((postedBody?.dictation as Record<string, unknown>)?.source, "web_speech");
+  assert.deepEqual(postedBody?.storedPhoto, {
+    projectId: "11111111-1111-4111-8111-111111111111",
+    fileId: "22222222-2222-4222-8222-222222222222",
+  });
+  assert.equal(postedBody?.conversationId, "33333333-3333-4333-8333-333333333333");
+});

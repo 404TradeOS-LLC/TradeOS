@@ -17,12 +17,29 @@ import { canTransitionProjectStatus, hasPermission, normalizeProjectStatus, proj
 
 const activityService = new ActivityTimelineService();
 
-function toProjectDTO<T extends { status: string }>(project: T): T & { status: ReturnType<typeof normalizeProjectStatus> } {
+function toProjectDTO<T extends { status: string; budgetAmount?: unknown; qualifiedAt?: Date | string | null }>(
+  project: T
+): Omit<T, "status" | "budgetAmount" | "qualifiedAt"> & {
+  status: ReturnType<typeof normalizeProjectStatus>;
+  budgetAmount: number | null;
+  qualifiedAt: string | null;
+} {
   return {
     ...project,
     status: normalizeProjectStatus(project.status),
+    // Decimal serializes as a string in JSON; consumers get a number (or
+    // null when no budget is recorded), never a string amount.
+    budgetAmount: toNullableNumber(project.budgetAmount),
+    qualifiedAt: project.qualifiedAt ? new Date(project.qualifiedAt).toISOString() : null,
   };
 }
+
+// Lead-qualification opportunity facts, shared by create/update/qualify.
+// Budget is a contractor-recorded amount (never an estimate); timeline and
+// source are short contractor-entered labels ("Spring 2026", "Referral").
+const leadBudgetSchema = z.number().finite().min(0).max(999_999_999_999.99);
+const leadTimelineSchema = z.string().trim().min(1).max(200);
+const leadSourceSchema = z.string().trim().min(1).max(120);
 
 const projectSchema = z.object({
   orgId: z.guid().optional(),
@@ -32,6 +49,9 @@ const projectSchema = z.object({
   siteAddress: z.string().optional(),
   simpleScope: z.string().optional(),
   regionId: z.guid().optional(),
+  budgetAmount: leadBudgetSchema.optional(),
+  timeline: leadTimelineSchema.optional(),
+  source: leadSourceSchema.optional(),
 });
 
 const projectUpdateSchema = z.object({
@@ -40,9 +60,22 @@ const projectUpdateSchema = z.object({
   siteAddress: z.string().optional(),
   simpleScope: z.string().optional(),
   regionId: z.guid().optional(),
+  // Nullable so the opportunity card / Edit project can clear a recorded
+  // value back to "not recorded"; omitted leaves it untouched.
+  budgetAmount: leadBudgetSchema.nullable().optional(),
+  timeline: leadTimelineSchema.nullable().optional(),
+  source: leadSourceSchema.nullable().optional(),
   // Nullable so Edit project can unlink ("No customer linked"); a guid must
   // name a customer in the same organization (verified in update below).
   customerId: z.guid().nullable().optional(),
+});
+
+// Qualify Lead: optionally record/refresh the opportunity facts in the same
+// call. qualifiedAt is always server-stamped; clients never supply it.
+const projectQualifySchema = z.object({
+  budgetAmount: leadBudgetSchema.nullable().optional(),
+  timeline: leadTimelineSchema.nullable().optional(),
+  source: leadSourceSchema.nullable().optional(),
 });
 
 const siteVisitDetailsSchema = z.object({
@@ -373,7 +406,46 @@ export const projectsController = {
       });
       if (!customer) throw new ApiError(404, `Customer ${body.customerId} not found`);
     }
-    res.json(await prisma.project.update({ where: { id: req.params.id }, data: body }));
+    res.json(toProjectDTO(await prisma.project.update({ where: { id: req.params.id }, data: body })));
+  },
+  // Qualify Lead: stamps qualifiedAt on the Project-backed lead (status is
+  // untouched — lead -> estimating still happens on Site Visit capture /
+  // estimate work). Idempotent: re-qualifying refreshes the opportunity
+  // facts but keeps the original qualifiedAt and records no second event.
+  async qualify(req: Request, res: Response) {
+    requirePermissions(req, ["crm.write"]);
+    const auth = requireAuthContext(req);
+    const body = projectQualifySchema.parse(req.body ?? {});
+    const existing = await prisma.project.findFirst({ where: { id: req.params.id, orgId: requireOrgId(req) } });
+    if (!existing) throw new ApiError(404, `Project ${req.params.id} not found`);
+    const currentStatus = normalizeProjectStatus(existing.status);
+    if (currentStatus !== "lead" && currentStatus !== "estimating") {
+      throw new ApiError(409, `Project ${req.params.id} cannot be qualified from status ${currentStatus}`);
+    }
+    const firstQualification = !existing.qualifiedAt;
+    const project = await prisma.project.update({
+      where: { id: req.params.id },
+      data: {
+        ...body,
+        ...(firstQualification ? { qualifiedAt: new Date() } : {}),
+      },
+    });
+    if (firstQualification) {
+      await activityService.record({
+        orgId: requireOrgId(req),
+        entityType: "project",
+        entityId: project.id,
+        eventType: "project.lead_qualified",
+        title: "Lead qualified",
+        actorUserId: auth.userId,
+        metadata: {
+          budgetAmount: toNullableNumber(project.budgetAmount),
+          timeline: project.timeline ?? null,
+          source: project.source ?? null,
+        },
+      });
+    }
+    res.json(toProjectDTO(project));
   },
   async updateStatus(req: Request, res: Response) {
     requirePermissions(req, ["crm.write"]);

@@ -118,6 +118,7 @@ The operational workspace hub stored in `Project`.
 - may be linked to one customer
 - owns estimates, proposals, contracts, invoices, site visits, files, tasks, jobs, and service agreements
 - canonical status follows the shared transition contract; `awarded -> completed` is allowed directly so a small job won, done, and paid without an `active` phase can still be closed out
+- lead qualification lives on the Project (local unpushed slice 2026-12-26): nullable `budgetAmount`/`timeline`/`source` opportunity facts plus server-stamped `qualifiedAt`; no separate Lead entity, status unchanged by qualifying, and portal payloads exclude all four fields
 
 ## Job
 
@@ -1003,8 +1004,14 @@ the D2 label verbatim enforced by CHECK, retrieval time, and 30-day expiry.
 Claim/citations/scope are immutable after insert (guard trigger); only
 status transitions (confirm/discard/review, S-C) may change. A finding is
 unverified reference data — never a priced line or customer-facing claim
-without contractor confirmation. The tool is unregistered/unrouted and both
-the global flag and per-org opt-in default OFF; nothing is enabled.
+without contractor confirmation. S-C (2026-12-25, dark) adds the review
+queue transitions (creator or admin for pending, admin-only review-queue
+resolution, expired = discard-only), PII-safe admitted-subject query
+construction, and atomic D4 budget reservation on the generation ledger
+(migration `20261225120000_add_athena_web_research_budget_reservation`:
+advisory-locked reserve-before-dispatch + finalize-in-place). The tool is
+registered dark behind its feature flag; the global flag and per-org
+opt-in both default OFF and nothing is enabled.
 S102 entities (PR #1604): `ProposalPaymentTerms` (1:1 proposal, server-derived `totalCents`) and `ProposalPaymentScheduleRow` (deposit/milestone/final; percent-bp/fixed-cents/remainder basis; due trigger/date; derived `amountCents`) hold authored terms. `BillingPlan` (unique per accepted proposal) and `BillingMilestone` (frozen cents, derived+cached status, invoice/change-order links) are the accepted ledger; `Invoice.billingMilestoneId` links the billing invoice 1:1. All carry `orgId` for forced RLS. Legacy percent schedules convert on read; no backfill of accepted work.
 
 <!-- ci-fix-dec27-draft-train -->

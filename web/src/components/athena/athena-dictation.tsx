@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 type Recognition = {
   lang: string;
   interimResults: boolean;
-  onresult: ((event: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null;
+  onresult: ((event: { results: ArrayLike<ArrayLike<{ transcript: string; confidence?: number }>> }) => void) | null;
   onerror: ((event: { error: string }) => void) | null;
   onend: (() => void) | null;
   start(): void;
@@ -15,9 +15,17 @@ type Recognition = {
   abort(): void;
 };
 
+export interface AthenaDictationProvenance {
+  source: "web_speech";
+  locale: string;
+  confidence?: number;
+  isFinal: true;
+  platform: "web";
+}
+
 export function AthenaDictation({ disabled, onTranscript, onListeningChange }: {
   disabled: boolean;
-  onTranscript: (text: string) => void;
+  onTranscript: (text: string, provenance: AthenaDictationProvenance) => void;
   onListeningChange: (listening: boolean) => void;
 }) {
   const active = useRef<Recognition | null>(null);
@@ -53,7 +61,23 @@ export function AthenaDictation({ disabled, onTranscript, onListeningChange }: {
     recognition.onresult = (event) => {
       if (active.current !== recognition) return;
       const transcript = Array.from(event.results).map((result) => result[0]?.transcript ?? "").join(" ").trim();
-      if (transcript) onTranscript(transcript);
+      if (transcript) {
+        // Final transcript + provenance only; raw audio never leaves the
+        // device (S048 minimization). Confidence rides only when the
+        // recognizer reports a usable value.
+        const confidences = Array.from(event.results)
+          .map((result) => result[0]?.confidence)
+          .filter((value): value is number => typeof value === "number" && value > 0 && value <= 1);
+        onTranscript(transcript, {
+          source: "web_speech",
+          locale: recognition.lang,
+          ...(confidences.length > 0
+            ? { confidence: confidences.reduce((sum, value) => sum + value, 0) / confidences.length }
+            : {}),
+          isFinal: true,
+          platform: "web",
+        });
+      }
     };
     recognition.onend = () => {
       if (active.current !== recognition) return;

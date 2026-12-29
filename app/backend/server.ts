@@ -38,6 +38,7 @@ import { changeOrdersRouter } from "./routes/changeOrders.routes";
 import { closeoutRouter } from "./routes/closeout.routes";
 import { crewGroupsRouter } from "./routes/crewGroups.routes";
 import { onboardingRouter } from "./routes/onboarding.routes";
+import { toursRouter } from "./routes/tours.routes";
 import { supplierIntegrationRouter, abcOAuthCallbackRouter } from "./routes/supplierIntegration.routes";
 import { supplierPriceSyncCronRouter } from "./routes/supplierPriceSyncCron.routes";
 import { organizationProvisioningRouter } from "./routes/organizationProvisioning.routes";
@@ -53,7 +54,7 @@ import { jobsRouter, scheduleRouter } from "./routes/jobs.routes";
 import { todayRouter } from "./routes/today.routes";
 import { expensesRouter, projectJobExpensesRouter } from "./routes/expenses.routes";
 import { paymentsRouter } from "./routes/payments.routes";
-import { athenaCapabilitiesRouter, athenaChatRouter, athenaMaterialIntakeRouter, athenaRouter, athenaTalkthroughRouter } from "./routes/athena.routes";
+import { athenaCapabilitiesRouter, athenaChatRouter, athenaMaterialIntakeRouter, athenaRouter, athenaTalkthroughRouter, athenaWebResearchRouter } from "./routes/athena.routes";
 import { athenaObservabilityRouter } from "./routes/athenaObservability.routes";
 import { operationsRouter } from "./routes/operations.routes";
 import { customerPortalRouter } from "./routes/customerPortal.routes";
@@ -156,6 +157,7 @@ export function createServer() {
   // databaseSession like /capabilities. Dark (404) while
   // ATHENA_TALKTHROUGH_ESTIMATE_ENABLED is off.
   app.use("/api/v1/athena", athenaTalkthroughRouter);
+  app.use("/api/v1/athena", athenaWebResearchRouter);
   // Stored-catalog reads (issue #735): the Layerbase wait must not hold
   // the request-scoped RLS transaction (and its pool connection) across a
   // cold wake. Mounted after requireAuth but before databaseSession, like
@@ -216,6 +218,7 @@ export function createServer() {
   app.use("/api/v1/closeout", closeoutRouter);
   app.use("/api/v1", crewGroupsRouter);
   app.use("/api/v1/onboarding", onboardingRouter);
+  app.use("/api/v1/tours", toursRouter);
   app.use("/api/v1/supplier-integrations", supplierIntegrationRouter);
   app.use("/api/v1/project-intake", projectIntakeRouter);
   app.use("/api/v1/knowledge", knowledgeRuntimeRouter);

@@ -35,9 +35,24 @@ Two-tenant isolation proof is a gate before beta enablement.
   memory system. Signals below the cold-start floor are not written,
   and are forgotten if a recomputation drops below it.
 - Routes under `/api/v1/settings/athena-learning` (owner/admin):
-  status, acknowledge, toggle, job confirm, forget. Status, opt-out,
-  and forget stay reachable while dark; capture does not run while
-  dark or while the org is opted out.
+  status, acknowledge, toggle, job confirm, forget, and read-only
+  ask-first suggestions. Status, opt-out, and forget stay reachable
+  while dark; capture does not run while dark or while the org is
+  opted out. Suggestions are silent while dark, opted out, or
+  cold-start (<3 confirmed jobs).
+- Web UI (dark-flagged, same release as any flag flip): Settings →
+  Athena learning panel (toggle, status counts/progress, two-step
+  "Forget my pricing history"; reachable while dark for the pre-flip
+  check), existing-org notice in the app shell with equal-weight
+  keep-on/turn-off actions recording acknowledgement, closeout
+  confirmation prompt for unconfirmed completed jobs, markup-habit
+  third option in the estimate builder's markup prompt, and variance /
+  forgotten-category heads-ups. Every suggestion carries the label
+  "Your history — confirm before quoting", shows its basis, and
+  applies only on the author's tap — never silently. Copy is served
+  from `policy.ts` (version `2026-12-23.1`, **approved by Billy
+  2026-12-25 as written**; any edit bumps the version and needs
+  re-approval).
 
 Capture rule: only an explicit closeout confirmation ("costs fully
 recorded") on a completed job with an accepted estimate baseline
@@ -49,13 +64,14 @@ only — never implied productivity or waste %.
 
 ## Not yet built (enablement blockers)
 
-- Web UI: Settings → Athena learning (toggle, status counts, forget
-  button), onboarding/existing-org notice surfaces with equal-weight
-  actions, closeout confirmation prompt, markup prompt third option,
-  variance heads-up. The notice must ship in the same release that
-  enables the flag; do not enable in production before then.
-- Late expense edits after closeout do not yet recompute facts.
-- Win/loss, forgotten-category nudge, paid-price observations
+- ~~Billy's final approval of notice copy `2026-12-23.1`~~ —
+  **approved by Billy 2026-12-25 as written.** The notice must still
+  ship in the same release that enables the flag; never flip
+  `ATHENA_ACTUALS_LEARNING_ENABLED` ahead of this UI.
+- Late expense edits after closeout do not yet recompute facts
+  (known gap at enablement; capture is confirmation-gated so stale
+  facts are bounded — fast-follow fix).
+- Win/loss, paid-price observations
   (later phases), suggestion audit/cooldown, backfill confirmation
   flow for already-closed jobs.
 - Staging proof: migration apply + two-tenant RLS integration run +

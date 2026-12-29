@@ -11,6 +11,7 @@ import type {
   Project,
   ProposalQueueItem,
 } from "@/lib/api";
+import { formatLeadBudget } from "@/lib/lead-qualification";
 import {
   buildPipelineLanes,
   newestProposalByProject,
@@ -54,15 +55,23 @@ function PipelineCard({
   return (
     <Link
       href={`/projects/${project.id}`}
-      className="block rounded-xl border border-border/70 bg-background/80 p-3 outline-none transition-colors hover:border-primary/40 hover:bg-muted/40 focus-visible:ring-3 focus-visible:ring-ring/50"
+      className="block min-w-0 overflow-hidden rounded-xl border border-border/70 bg-background/80 p-3 outline-none transition-colors hover:border-primary/40 hover:bg-muted/40 focus-visible:ring-3 focus-visible:ring-ring/50"
     >
       <div className="flex items-start justify-between gap-2">
-        <div className="min-w-0">
+        <div className="min-w-0 flex-1">
           <p className="truncate text-sm font-medium text-foreground">{project.name}</p>
           <p className="mt-1 truncate text-xs text-muted-foreground">{customer?.name ?? proposal?.customerName ?? "No customer linked"}</p>
         </div>
-        <StatusBadge status={proposal && (proposal.status === "sent" || proposal.status === "viewed") ? proposal.status : project.status} />
+        <StatusBadge className="shrink-0" status={proposal && (proposal.status === "sent" || proposal.status === "viewed") ? proposal.status : project.status} />
       </div>
+      {project.qualifiedAt && project.status === "lead" ? (
+        <p className="mt-2 text-xs text-muted-foreground">
+          Qualified {new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" }).format(new Date(project.qualifiedAt))}
+          {[formatLeadBudget(project.budgetAmount), project.timeline, project.source].filter(Boolean).length > 0
+            ? ` · ${[formatLeadBudget(project.budgetAmount), project.timeline, project.source].filter(Boolean).join(" · ")}`
+            : ""}
+        </p>
+      ) : null}
       {project.status === "awarded" ? (
         <p className="mt-2 text-xs font-medium text-primary">Open awarded Project</p>
       ) : proposal ? (
@@ -162,7 +171,7 @@ export function CrmOverview({
             <p className="text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">Proposal pipeline</p>
             <h2 id="pipeline-heading" className="mt-1 font-heading text-xl font-semibold">Pre-job work, derived from canonical records</h2>
             <p className="mt-1 max-w-3xl text-sm text-muted-foreground">
-              No parallel CRM stage is stored. Lanes come from Project status, Site Visit activity, and Proposal status.
+              No parallel CRM stage is stored. Lanes come from Project status, the qualified stamp, Site Visit activity, and Proposal status.
               Counts cover Lead, Estimating, and Awarded projects — every such project is in exactly one lane.
               Active, On hold, Completed, and Archived work lives in Projects and Dispatch.
             </p>
@@ -170,7 +179,7 @@ export function CrmOverview({
           <Link href="/projects/new" className={buttonVariants({ variant: "outline", size: "sm" })}>New lead</Link>
         </div>
 
-        <div className="mt-4 hidden grid-cols-5 gap-3 xl:grid">
+        <div className="mt-4 hidden grid-cols-6 gap-3 xl:grid">
           {PIPELINE_STAGES.map((stage) => {
             const stageProjects = lanes.get(stage.id) ?? [];
             return (

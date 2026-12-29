@@ -1,9 +1,10 @@
 # Athena Web-Research Tool — Approved Design + Slice Status
 
 Date: 2026-12-23 (design approved by Billy, D-1–D-6 walked 19:12–19:15 EST)
-Status: Slices S-A (policy + flags) and S-B (research tool) implemented dark;
-S-C–S-D not built.
-Nothing in this design is enabled in production.
+Status: Slices S-A (policy + flags), S-B (research tool), and S-C (UX +
+blocker fixes) implemented dark; S-D eval fixtures built locally at
+floor 1.0 (2026-12-25, unpushed while serving is paused), staging
+evidence still owed. Nothing in this design is enabled in production.
 
 ## Problem
 
@@ -95,10 +96,65 @@ saving/pricing/sending from web findings.
    and finalize that same row, which also retains accounting if the
    final ledger write fails. The tool stays unregistered/dark until
    both close and S-D evidence passes at floor 1.0.
-3. **S-C UX** — miss state, result card, confirm/discard/review queue.
+3. **S-C UX + blocker fixes** — implemented dark (2026-12-25, local
+   unpushed while serving is paused). Blocker (a) closed:
+   `webResearchQuery.ts` builds the outbound query only from admitted
+   technical subject data (allowlisted trade/spec/code vocabulary,
+   manufacturer phrases, spec tokens, code citations, admitted product
+   tokens, state/county jurisdiction); the raw sentence, names in prose,
+   quoted spans, and addresses admit nothing, and an insufficient
+   technical subject refuses. Blocker (b) closed: migration
+   `20261225120000_add_athena_web_research_budget_reservation` adds
+   advisory-locked atomic D4 reservation (counted ledger row inserted
+   before dispatch at the $0.052 bounded worst case) + idempotent
+   finalize-in-place; a never-dispatched preflight releases as denied
+   $0, and a lost finalize leaves the reservation counted. UX: dark
+   research panel + result card (D2 label verbatim, tiered citations,
+   expiry) + confirm/discard/review queue on the Athena page, per-org
+   opt-in toggle in Settings (owner/admin), both hidden unless the
+   capabilities transport flag is on; routes 404 while
+   `ATHENA_WEB_RESEARCH_ENABLED` is off (now in `app/.env.example`).
+   The tool is registered dark — its required feature flag reaches
+   discovery/execution only while the env flag is on. The panel and
+   tool both assert the corpus outcome and every gate (opt-in, query
+   admission, atomic budget) still applies.
+   **Automatic in-chat trigger wired dark 2026-12-25 (local unpushed,
+   zero-deploy):** `webResearchTrigger.ts` deterministically classifies
+   researchable technical questions (install spec / code-permit /
+   product compatibility / method; pricing, customer, scheduling, and
+   mutation turns never trigger) and requires enough admitted
+   technical subject for a PII-safe query. While the flag is on, the
+   kernel forces a corpus search (`knowledge_lookup`) on both the
+   router/planner and policy-only paths; a corpus hit (≥1 admitted
+   document passage) produces zero research calls, an unsearched corpus
+   refuses, and only a proven miss invokes `runWebResearch`
+   automatically (D-1, no tap) with `costbook.read`, a deadline that
+   reserves fallback-draft time, and every service gate unchanged
+   (org opt-in default OFF, atomic D4 reservation fail-closed). A
+   finding returns deterministically in chat — D2 label verbatim,
+   tiered citations, expiry, pending-confirmation — with no model
+   paraphrase and no draft spend; refusal/rejection/unavailability
+   falls through to the normal draft with a not-web-verified warning
+   (orgs that never opted in keep today's Athena). Kernel tests prove
+   miss→one call, hit→zero, flag-off→zero, refusal→draft+warning.
+   Staging proof (below) still gates any flag flip; nothing is enabled.
 4. **S-D Eval + staging evidence** — deterministic recorded fixtures
    (trigger discipline, tier discard, injection, invented citation, PII
    redaction, cap/flag/opt-in refusals, estimate-render block) at floor 1.0,
    plus synthetic TEST Org staging scenario with denial legs.
+   Eval half built locally 2026-12-25 (unpushed, zero-deploy):
+   `app/modules/athena-eval/webResearchEval.ts` — 55 recorded fixtures
+   across the seven categories, each category and the overall rate
+   gated at floor 1.0, run by `npm run athena:eval` alongside the
+   AIE-031 baseline; measured 55/55 (95% CI [0.9347, 1.0000]). The
+   runner drives the real service/query/validation/transition seams
+   with fake grounding + fake atomic reservation; no live web, model
+   spend, or database. **Still owed before any flag flip:** the
+   synthetic TEST Org staging scenario with denial legs (flag off,
+   opt-in off, corpus hit, cap exhausted, injection/tier rejection
+   stored-nothing), the S-B/S-C migrations applied on staging, RLS
+   integration for findings, and signed-in panel/tool proof — all
+   gated on serving being restored. Eval PASS alone does not enable
+   anything.
 5. **S-E Promotion path** (optional, post-beta) — finding → reviewer-approved
    corpus candidate via the existing importer.

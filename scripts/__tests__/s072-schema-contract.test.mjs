@@ -10,8 +10,8 @@ test("S072 schema contract record matches the pairs health.ts probes", () => {
   assert.deepEqual(validateSchemaContract({ rootDir: root }), []);
   const docPairs = readContractPairsFromDoc(root);
   const codePairs = readContractPairsFromCode(root);
-  assert.equal(docPairs.length, 49);
-  assert.equal(codePairs.length, 49);
+  assert.equal(docPairs.length, 56);
+  assert.equal(codePairs.length, 56);
   assert.deepEqual([...docPairs].sort(), [...codePairs].sort());
 });
 

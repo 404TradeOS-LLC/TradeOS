@@ -93,6 +93,7 @@ export default async function EstimatesPage({
   return (
     <div className="flex flex-col gap-6">
       <PageHeader
+        dataTour="tour-estimate-costbook"
         title="Estimates"
         description="Turn plain-language scope into clear, profitable work."
         action={

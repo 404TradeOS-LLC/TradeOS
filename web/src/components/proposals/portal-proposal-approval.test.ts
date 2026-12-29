@@ -63,3 +63,18 @@ test("the portal proposal type carries the approval record for the accepted/decl
   assert.match(api, /declinedReason\?: string \| null;/);
   assert.match(api, /updatedAt\?: string;/);
 });
+
+test("request changes is dark-gated, note-required, and token-scoped (prep 2026-12-26)", () => {
+  assert.match(form, /requestChangesEnabled = false/);
+  assert.match(form, /requestChangesEnabled \? \(/);
+  assert.match(form, /Request changes/);
+  assert.match(form, /no payment is due/);
+  assert.match(form, /maxLength=\{1000\}/);
+  assert.match(actions, /export async function requestChangesPortalProposalAction/);
+  assert.match(actions, /customerPortalApiFetch\(`\/api\/v1\/customer-portal\/proposals\/\$\{id\}\/request-changes`/);
+  assert.match(portalPage, /PORTAL_PROPOSAL_REQUEST_CHANGES_ENABLED === "true"/);
+  assert.match(portalPage, /proposal\.status === "changes_requested"/);
+  assert.match(portalPage, /proposal\.changeRequestNote/);
+  assert.match(api, /changeRequestNote\?: string \| null;/);
+  assert.match(api, /changesRequestedAt\?: string \| null;/);
+});

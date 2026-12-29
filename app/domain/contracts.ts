@@ -162,7 +162,7 @@ export const legacyEstimateStatusMap: Record<string, EstimateStatus> = {
   superseded: "superseded",
 };
 
-export const proposalStatuses = ["draft", "generated", "sent", "viewed", "accepted", "declined", "expired"] as const;
+export const proposalStatuses = ["draft", "generated", "sent", "viewed", "accepted", "declined", "changes_requested", "expired"] as const;
 export type ProposalStatus = (typeof proposalStatuses)[number];
 export const legacyProposalStatusMap: Record<string, ProposalStatus> = {
   draft: "draft",
@@ -172,6 +172,7 @@ export const legacyProposalStatusMap: Record<string, ProposalStatus> = {
   accepted: "accepted",
   rejected: "declined",
   declined: "declined",
+  changes_requested: "changes_requested",
   expired: "expired",
 };
 
@@ -222,6 +223,7 @@ export const lifecycleStatusLabels: Record<string, string> = {
   cancelled: "Cancelled",
   captured: "Captured",
   completed: "Completed",
+  changes_requested: "Changes Requested",
   declined: "Declined",
   dispatcher: "Dispatcher",
   draft: "Draft",
@@ -333,10 +335,13 @@ const estimateTransitions: Record<EstimateStatus, readonly EstimateStatus[]> = {
 const proposalTransitions: Record<ProposalStatus, readonly ProposalStatus[]> = {
   draft: ["generated", "sent", "declined"],
   generated: ["sent", "declined"],
-  sent: ["viewed", "accepted", "declined", "expired"],
-  viewed: ["accepted", "declined", "expired"],
+  sent: ["viewed", "accepted", "declined", "changes_requested", "expired"],
+  viewed: ["accepted", "declined", "changes_requested", "expired"],
   accepted: [],
   declined: [],
+  // Customer asked for a revision in the portal; staff revise + resend
+  // returns it to sent for a fresh accept/decline cycle.
+  changes_requested: ["sent", "declined"],
   expired: [],
 };
 
@@ -408,6 +413,7 @@ export const canonicalActivityEventTypes = [
   "project.created",
   "project.status_changed",
   "proposal.accepted",
+  "proposal.changes_requested",
   "proposal.declined",
   "proposal.sent",
   "proposal.viewed",

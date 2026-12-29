@@ -13,7 +13,10 @@ import {
 import { StatusBadge } from "@/components/shared/status-badge";
 import { Badge } from "@/components/ui/badge";
 import { buttonVariants } from "@/components/ui/button";
-import { getPortalProject, buildCloseoutChecklistArtifacts } from "@/lib/api";
+import { getPortalProject, buildCloseoutChecklistArtifacts, listPortalProjectMessages } from "@/lib/api";
+import { ProjectMessageThreadPanel } from "@/components/projects/project-message-thread";
+import { sendPortalProjectMessageAction } from "@/app/actions/customer-portal";
+import { projectMessagingEnabled } from "@/lib/project-messaging";
 import {
   formatCurrency,
   formatDate,
@@ -77,8 +80,15 @@ function DocumentRow({
   );
 }
 
-export default async function CustomerPortalProjectPage({ params }: { params: Promise<{ id: string }> }) {
+export default async function CustomerPortalProjectPage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ id: string }>;
+  searchParams: Promise<{ message?: string; messageError?: string }>;
+}) {
   const { id } = await params;
+  const resolvedSearchParams = await searchParams;
   let project: Awaited<ReturnType<typeof getPortalProject>> | undefined;
   let accessUnavailable = false;
   try {
@@ -87,6 +97,11 @@ export default async function CustomerPortalProjectPage({ params }: { params: Pr
     accessUnavailable = true;
   }
   if (accessUnavailable || !project) return <main className="mx-auto flex min-h-screen max-w-xl flex-col justify-center gap-4 px-6"><h1 className="text-2xl font-semibold">Portal access required</h1><p className="text-muted-foreground">Open the customer portal invitation from your contractor to continue.</p></main>;
+  // In-app messaging is dark behind PROJECT_MESSAGING_ENABLED; while off
+  // (or if the thread read fails) no panel renders.
+  const messageThread = projectMessagingEnabled()
+    ? await listPortalProjectMessages(id).catch(() => null)
+    : null;
   const proposal = project.proposals[0] ?? null;
   // Frozen send snapshot wins over live amounts/text (pages audit §5.3):
   // a post-send staff edit must not change what the customer sees here
@@ -271,13 +286,35 @@ export default async function CustomerPortalProjectPage({ params }: { params: Pr
                 <div>
                   <p className="text-sm font-medium text-foreground">Current portal capability</p>
                   <p className="mt-1 text-xs leading-5 text-muted-foreground">
-                    This secure portal currently covers project documents. Messaging, project progress/photos, schedule updates, customer change-order approval, and Pay Now are not current public portal capabilities.
+                    {messageThread
+                      ? "This secure portal covers project documents and in-app messages with your contractor. Project progress/photos, schedule updates, and customer change-order approval are not current public portal capabilities."
+                      : "This secure portal currently covers project documents. Messaging, project progress/photos, schedule updates, customer change-order approval, and Pay Now are not current public portal capabilities."}
                   </p>
                 </div>
               </div>
             </section>
           </aside>
         </div>
+
+        {resolvedSearchParams.message === "sent" ? (
+          <p role="status" className="rounded-lg border border-success/20 bg-success/10 px-4 py-3 text-sm text-success">
+            Message sent. Your contractor sees it in their project workspace.
+          </p>
+        ) : resolvedSearchParams.messageError ? (
+          <p role="alert" className="rounded-lg border border-warning/40 bg-warning/10 px-4 py-3 text-sm text-foreground">
+            The message could not be sent, so nothing was recorded. Try again in a moment.
+          </p>
+        ) : null}
+
+        {messageThread ? (
+          <ProjectMessageThreadPanel
+            projectId={project.id}
+            thread={messageThread}
+            viewerKind="customer"
+            canSend
+            sendAction={sendPortalProjectMessageAction}
+          />
+        ) : null}
 
         <section className="rounded-2xl border border-border/70 bg-card p-4 sm:p-5" aria-labelledby="closeout-handoff-heading">
           <div className="flex flex-wrap items-end justify-between gap-3">

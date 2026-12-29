@@ -7,7 +7,7 @@ import {
   PIPELINE_STAGES,
 } from "./crm-pipeline-model.ts";
 
-const project = (id: string, status: string) => ({ id, status });
+const project = (id: string, status: string, qualifiedAt: string | null = null) => ({ id, status, qualifiedAt });
 const proposal = (projectId: string, status: string, updatedAt = "2026-12-01T00:00:00Z") => ({
   projectId,
   status,
@@ -91,7 +91,7 @@ test("lane counts reconcile with project-list statuses for a full lifecycle fixt
   const lanes = buildPipelineLanes(projects, proposals, siteVisits);
   const counts = Object.fromEntries(PIPELINE_STAGES.map((stage) => [stage.id, lanes.get(stage.id)?.length]));
 
-  assert.deepEqual(counts, { lead: 1, ready: 2, estimating: 1, proposal: 1, awarded: 3 });
+  assert.deepEqual(counts, { lead: 1, qualified: 0, ready: 2, estimating: 1, proposal: 1, awarded: 3 });
 
   // Reconciliation invariant: lanes partition exactly the pre-job projects.
   const laneTotal = [...lanes.values()].reduce((sum, lane) => sum + lane.length, 0);
@@ -114,4 +114,40 @@ test("the newest proposal decides the lane when a project has several", () => {
   const lanes = buildPipelineLanes(projects, proposals, new Set());
   assert.deepEqual(lanes.get("estimating")?.map((p) => p.id), ["p1"]);
   assert.deepEqual(lanes.get("proposal")?.map((p) => p.id), ["p2"]);
+});
+
+test("qualified leads occupy the Qualified lane until a further milestone", () => {
+  const qualifiedAt = "2026-12-26T12:00:00Z";
+  // Qualified, no visit yet: Qualified lane.
+  assert.equal(pipelineStageFor({ projectStatus: "lead", proposalStatus: null, hasSiteVisit: false, qualifiedAt }), "qualified");
+  // Unqualified lead stays Lead; missing qualifiedAt is not qualified.
+  assert.equal(pipelineStageFor({ projectStatus: "lead", proposalStatus: null, hasSiteVisit: false, qualifiedAt: null }), "lead");
+  assert.equal(pipelineStageFor({ projectStatus: "lead", proposalStatus: null, hasSiteVisit: false }), "lead");
+  // Further milestones outrank Qualified.
+  assert.equal(pipelineStageFor({ projectStatus: "lead", proposalStatus: null, hasSiteVisit: true, qualifiedAt }), "ready");
+  assert.equal(pipelineStageFor({ projectStatus: "lead", proposalStatus: "sent", hasSiteVisit: false, qualifiedAt }), "proposal");
+  assert.equal(pipelineStageFor({ projectStatus: "awarded", proposalStatus: null, hasSiteVisit: false, qualifiedAt }), "awarded");
+  // Estimating outranks Qualified (estimate work already started).
+  assert.equal(pipelineStageFor({ projectStatus: "estimating", proposalStatus: null, hasSiteVisit: false, qualifiedAt }), "estimating");
+  // A declined proposal falls back to Qualified for rework, not Lead.
+  assert.equal(pipelineStageFor({ projectStatus: "lead", proposalStatus: "declined", hasSiteVisit: true, qualifiedAt }), "qualified");
+  // Post-pipeline statuses never enter Qualified via a stale stamp.
+  for (const status of ["active", "on_hold", "completed", "archived"]) {
+    assert.equal(pipelineStageFor({ projectStatus: status, proposalStatus: null, hasSiteVisit: false, qualifiedAt }), null, status);
+  }
+});
+
+test("lane counts reconcile with qualified leads in the fixture", () => {
+  const projects = [
+    project("new-lead", "lead"),
+    project("qualified-lead", "lead", "2026-12-26T12:00:00Z"),
+    project("qualified-visited", "lead", "2026-12-20T12:00:00Z"),
+    project("qualified-estimating", "estimating", "2026-12-18T12:00:00Z"),
+  ];
+  const lanes = buildPipelineLanes(projects, [], new Set(["qualified-visited"]));
+  const counts = Object.fromEntries(PIPELINE_STAGES.map((stage) => [stage.id, lanes.get(stage.id)?.length]));
+  assert.deepEqual(counts, { lead: 1, qualified: 1, ready: 1, estimating: 1, proposal: 0, awarded: 0 });
+  assert.deepEqual(lanes.get("qualified")?.map((p) => p.id), ["qualified-lead"]);
+  // Stage order is lifecycle order.
+  assert.deepEqual(PIPELINE_STAGES.map((stage) => stage.id), ["lead", "qualified", "ready", "estimating", "proposal", "awarded"]);
 });

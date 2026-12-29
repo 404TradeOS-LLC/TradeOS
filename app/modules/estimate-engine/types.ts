@@ -178,6 +178,31 @@ export interface StatedTotalEstimateResult {
   athenaEvent?: { type: string; id: string };
 }
 
+/**
+ * Lead -> Estimate handoff context, attached only on estimate creation:
+ * the Project-backed lead facts and latest captured Site Visit the
+ * estimator should see carried into the new draft. Display/context only —
+ * nothing here is converted into priced line items.
+ */
+export interface EstimateLeadContextDTO {
+  budgetAmount: number | null;
+  timeline: string | null;
+  source: string | null;
+  qualifiedAt: string | null;
+  simpleScope: string | null;
+  jobType: string | null;
+  siteAddress: string | null;
+  latestSiteVisit: {
+    id: string;
+    capturedAt: string | null;
+    notes: string | null;
+    measurements: Record<string, unknown> | null;
+    missingInfo: string[];
+    aiQuestions: string[];
+    confidenceScore: number | null;
+  } | null;
+}
+
 export interface EstimateDTO {
   id: string;
   orgId: string | null;
@@ -236,6 +261,8 @@ export interface EstimateDTO {
   appliedTargetMarginPct: number | null;
   appliedOverheadPct: number | null;
   appliedPricingPolicyAt: string | null;
+  /** Present only on the create response (lead handoff); absent on reads. */
+  leadContext?: EstimateLeadContextDTO;
 }
 
 /**
