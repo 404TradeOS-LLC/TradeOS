@@ -209,7 +209,6 @@ describe("web auth proxy", () => {
       "/finish-setup/:path*",
       "/field/:path*",
       "/onboarding/:path*",
-      "/portal/:path*",
       "/projects/:path*",
       "/settings/:path*",
     ]) {

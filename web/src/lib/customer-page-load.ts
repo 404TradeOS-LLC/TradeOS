@@ -40,27 +40,3 @@ export async function loadCrmPageData<TProjects, TCustomers, TTasks, TProposals,
   ]);
 }
 
-type CustomersLoaders<TCustomer, TSettings> = {
-  listCustomers: (token: string) => Promise<TCustomer[]>;
-  getOrganizationSettings: (token: string) => Promise<TSettings>;
-};
-
-/**
- * Loads the customers directory data. A list failure degrades to an empty
- * list plus a failure flag — the page renders its fallback banner instead
- * of failing outright. The settings read keeps its existing null-on-error
- * behavior, so the success path is unchanged.
- */
-export async function loadCustomersPageData<TCustomer, TSettings>(
-  token: string,
-  loaders: CustomersLoaders<TCustomer, TSettings>,
-) {
-  const [customersOutcome, settings] = await Promise.all([
-    loaders.listCustomers(token).then(
-      (customers) => ({ customers, customersFailed: false }),
-      () => ({ customers: [] as TCustomer[], customersFailed: true }),
-    ),
-    loaders.getOrganizationSettings(token).catch(() => null),
-  ]);
-  return { ...customersOutcome, settings };
-}

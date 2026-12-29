@@ -60,8 +60,7 @@ See [RBAC_MATRIX.md](../RBAC_MATRIX.md).
 - global command palette
 - notification center
 - project activity feed and related timeline surfaces
-- the owner dashboard's "Recent task movement" panel, sourced from `/api/v1/intelligence/activity?entityType=task`
-- Financial Intelligence card/model prepared for a deferred owner-dashboard integration, sourced primarily from `/api/v1/intelligence/financial-summary`; this branch does not currently render that card on the dashboard
+- No dashboard card consumes `/api/v1/intelligence/financial-summary`; the dead Financial Intelligence card/model and web wrapper were removed in the Dec 27 Today simplification (backend endpoint retained)
 
 ## Tests
 

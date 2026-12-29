@@ -54,11 +54,8 @@ const dispatchChecks = [
   ["project workspace", `/projects/${run.projectId}`, "Lifecycle status"],
   ["contract workspace", `/projects/${run.projectId}/contracts/${run.contractId}`, "Contract"],
   ["invoice workspace", `/projects/${run.projectId}/invoices/${run.invoiceId}`, "Invoice"],
-  ["portal project", `/portal/projects/${run.projectId}`, "Customer portal"],
-  ["portal proposal", `/portal/proposals/${run.proposalId}`, "Proposal review"],
-  ["portal contract", `/portal/contracts/${run.contractId}`, "Contract review"],
-  ["portal invoice", `/portal/invoices/${run.invoiceId}`, "Invoice #"],
-  ["dispatch job workspace", "/dispatch", ["Schedule", "Attention queue"]],
+  ["proposal workspace", `/projects/${run.projectId}/proposals/${run.proposalId}`, "Proposal"],
+  ["dispatch job workspace", "/dispatch", ["Schedule", "Week by crew", "Queue"]],
 ];
 
 async function proxyJson(page, pathName, init = {}) {

@@ -26,6 +26,7 @@ interface DispatchWorkQueueTableProps {
    */
   timezone: string;
   canManageInvoiceReadiness: boolean;
+  canManageSchedule: boolean;
 }
 
 // Attention flags reuse the shared STATUS_TONES palette (via StatusBadge)
@@ -52,7 +53,7 @@ function AttentionIndicator({ job }: { job: DispatchJob }) {
   );
 }
 
-export function DispatchWorkQueueTable({ jobs, isFiltered, total, timezone, canManageInvoiceReadiness }: DispatchWorkQueueTableProps) {
+export function DispatchWorkQueueTable({ jobs, isFiltered, total, timezone, canManageInvoiceReadiness, canManageSchedule }: DispatchWorkQueueTableProps) {
   if (jobs.length === 0) {
     return (
       <TableSection title="Work queue" description="Jobs needing dispatcher attention.">
@@ -132,7 +133,7 @@ export function DispatchWorkQueueTable({ jobs, isFiltered, total, timezone, canM
                 <AttentionIndicator job={job} />
               </td>
               <td className="px-3 py-3">
-                <DispatchJobActions job={job} canManageInvoiceReadiness={canManageInvoiceReadiness} />
+                <DispatchJobActions job={job} canManageInvoiceReadiness={canManageInvoiceReadiness} canManageSchedule={canManageSchedule} timezone={timezone} />
               </td>
             </tr>
           ))}
@@ -182,7 +183,7 @@ export function DispatchWorkQueueTable({ jobs, isFiltered, total, timezone, canM
               {job.priority ? <StatusBadge status={job.priority} /> : null}
               <AttentionIndicator job={job} />
             </div>
-            <DispatchJobActions job={job} canManageInvoiceReadiness={canManageInvoiceReadiness} />
+            <DispatchJobActions job={job} canManageInvoiceReadiness={canManageInvoiceReadiness} canManageSchedule={canManageSchedule} timezone={timezone} />
           </article>
         ))}
       </div>

@@ -101,51 +101,6 @@ export async function apiFetchWithResponse<T>(
   return { data: body as T, status: response.status, headers: response.headers };
 }
 
-export type FinancialSourceStatus = "complete" | "partial" | "unavailable";
-
-export interface FinancialSourceCoverage {
-  status: FinancialSourceStatus;
-  detail: string;
-}
-
-export interface FinancialSummary {
-  generatedAt: string;
-  cashCollected: {
-    period: "current_week";
-    amount: number | null;
-    paymentCount: number | null;
-    rangeUtc: { start: string; end: string } | null;
-    timezone: { timezone: string; isFallback: boolean } | null;
-    coverage: FinancialSourceCoverage;
-  };
-  receivables: {
-    openAmount: number | null;
-    overdueAmount: number | null;
-    openInvoiceCount: number | null;
-    overdueInvoiceCount: number | null;
-    coverage: FinancialSourceCoverage;
-  };
-  unsignedOpportunity: {
-    amount: number | null;
-    proposalCount: number | null;
-    pricedProposalCount: number | null;
-    coverage: FinancialSourceCoverage;
-  };
-  projectedCommittedMargin: {
-    sellAmount: number | null;
-    costAmount: number | null;
-    grossProfit: number | null;
-    marginPct: number | null;
-    estimateCount: number | null;
-    coverage: FinancialSourceCoverage;
-  };
-  actualJobCosts: { amount: null; coverage: FinancialSourceCoverage };
-}
-
-export function getFinancialSummary(token: string) {
-  return apiFetch<FinancialSummary>("/api/v1/intelligence/financial-summary", { token });
-}
-
 export function getOrganizationSettings(token: string, signal?: AbortSignal) {
   return apiFetch<OrganizationSettingsResponse>("/api/v1/settings", { token, signal });
 }
@@ -580,8 +535,15 @@ export function listCustomers(token: string, params: { query?: string; limit?: n
   return apiFetch<Customer[]>(`/api/v1/customers${suffix}`, { token, signal: params.signal });
 }
 
+export interface CustomerNote {
+  id: string;
+  body: string;
+  authorUserId: string | null;
+  createdAt: string;
+}
+
 export function getCustomer(token: string, id: string) {
-  return apiFetch<Customer & { projects: Project[]; serviceAddresses: ServiceAddress[] }>(`/api/v1/customers/${id}`, { token });
+  return apiFetch<Customer & { projects: Project[]; serviceAddresses: ServiceAddress[]; customerNotes: CustomerNote[] }>(`/api/v1/customers/${id}`, { token });
 }
 
 export interface CustomerPortalAccessTokenIssue {

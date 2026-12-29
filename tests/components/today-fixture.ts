@@ -23,12 +23,16 @@ export const syntheticTodayData: TodayData = {
     { id: 'test-invoice', title: 'Synthetic invoice overdue', context: 'Synthetic Porch · Saved invoice requires review', source: 'Invoices', priority: 'medium', assignee: null, dueAt: '2026-10-24T00:00:00.000Z', href: '/projects/33333333-3333-4333-8333-333333333333/invoices/test-invoice', action: 'Review invoice' },
   ],
   work: [
-    { id: 'test-job', title: 'Synthetic kitchen framing', context: 'Synthetic Kitchen · Job #TEST-001', kind: 'job', start: '2026-10-27T13:00:00.000Z', end: '2026-10-27T16:00:00.000Z', assignee: 'Synthetic Field Lead', status: 'on_site', href: '/projects/11111111-1111-4111-8111-111111111111' },
+    { id: 'job-test-job', jobId: 'test-job', title: 'Synthetic kitchen framing', context: 'Synthetic Kitchen · Job #TEST-001', kind: 'job', start: '2026-10-27T13:00:00.000Z', end: '2026-10-27T16:00:00.000Z', assignee: 'Synthetic Field Lead', status: 'on_site', href: '/projects/11111111-1111-4111-8111-111111111111' },
     { id: 'test-task', title: 'Synthetic permit check', context: 'Synthetic Deck · Assigned task', kind: 'task', start: null, end: null, assignee: 'Synthetic Office', status: 'todo', task: { projectId: '22222222-2222-4222-8222-222222222222', taskId: '55555555-5555-4555-8555-555555555555', status: 'todo', updatedAt: '2026-10-26T12:00:00.000Z' }, href: '/projects/22222222-2222-4222-8222-222222222222?tab=tasks' },
     { id: 'test-visit', title: 'Synthetic customer site visit', context: 'Synthetic Porch · Intake visit', kind: 'visit', start: '2026-10-27T18:00:00.000Z', end: '2026-10-27T19:00:00.000Z', assignee: 'Synthetic Office', status: 'scheduled', href: '/projects/33333333-3333-4333-8333-333333333333?tab=site-visits' },
   ],
-  progress: [],
-  upcoming: [],
+  progress: [
+    { id: 'estimate-test', title: 'Synthetic deck · ESTIMATE #2', context: 'Synthetic Customer · draft', source: 'Estimates', priority: 'medium', assignee: null, dueAt: null, href: '/projects/22222222-2222-4222-8222-222222222222/estimates/test', action: 'Continue estimate' },
+  ],
+  upcoming: [
+    { id: 'upcoming-test-porch', jobId: 'test-porch-job', title: 'Synthetic porch inspection', context: 'Synthetic Porch · Job #TEST-002', kind: 'job', start: '2026-10-28T15:00:00.000Z', end: '2026-10-28T16:00:00.000Z', assignee: 'Synthetic Field Lead', status: 'scheduled', href: '/projects/33333333-3333-4333-8333-333333333333' },
+  ],
   sources: [{ id: 'tasks', label: 'Project tasks', state: 'ready' }, { id: 'proposals', label: 'Proposals', state: 'ready' }],
   athenaEnabled: false,
 };
@@ -84,6 +88,11 @@ export async function buildTodayFixture() {
         }
 
       }
+      if(params.get('overdue')==='1'){
+        // Same job as work[0]: Needs You is its only overview rendering.
+        data.attention=[{id:'job-overdue-test-job',title:'Synthetic kitchen framing · overdue work',context:'Job #TEST-001',source:'Jobs',priority:'high',assignee:'Synthetic Field Lead',dueAt:'2026-10-27T13:00:00.000Z',href:'/dispatch?view=all&q=TEST-001',action:'Open job'},...data.attention];
+        data.stats=data.stats.map(stat=>stat.id==='attention'?{...stat,value:4}:stat);
+      }
       if(params.get('failure')==='attention'){
         data.stats=data.stats.map(stat=>stat.id==='attention'?{...stat,value:null}:stat);
         data.sources.push({id:'invoices',label:'Invoices',state:'unavailable',message:'Synthetic source outage'});
@@ -138,7 +147,7 @@ export async function buildTodayFixture() {
     }, (error: Error | null, stats: { hasErrors(): boolean; toString(): string }) => error ? fail(error) : stats.hasErrors() ? fail(new Error(stats.toString())) : done()));
     const result = await webRequire('postcss')([webRequire('@tailwindcss/postcss')({ base: resolve('web') })]).process(readFileSync('web/src/app/globals.css', 'utf8'), { from: resolve('web/src/app/globals.css') });
     const bundle = readFileSync(join(directory, 'bundle.js'), 'utf8');
-    const css = result.css + '\n' + readFileSync('web/src/components/dashboard/today-experience.css', 'utf8');
+    const css = result.css + '\n' + readFileSync('web/src/components/dashboard/today-experience.css', 'utf8') + '\n' + readFileSync('web/src/components/dashboard/attention-item.css', 'utf8');
     const html = '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>' + css + '</style></head><body class="min-h-full flex flex-col"><div id="root"></div><script>' + bundle.replaceAll('</script', '<\\/script') + '</script></body></html>';
     return { html, bundle, css, directory, cleanup: () => rmSync(directory, { recursive: true, force: true }) };
   } catch (error) {

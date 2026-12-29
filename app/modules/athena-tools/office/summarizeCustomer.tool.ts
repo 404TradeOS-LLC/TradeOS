@@ -68,13 +68,9 @@ export function createCustomerSummarizeTool(deps: CustomerSummarizeToolDeps): At
       // Any thrown ApiError (customer not found) propagates as-is - no
       // specific expected domain case is translated, following
       // recallPreferenceTool.ts's posture.
-      // Note: CrmService.getCustomer()'s own return value shadows the
-      // Customer row's plain-text `notes` field with the Comment[] result
-      // of its internal notes query (see modules/crm/service.ts's
-      // `return { ...row, notes };`) - `customer.notes` is therefore never
-      // usable as free text here, which is why this tool calls
-      // deps.crm.listNotes() itself (as the spec requires) rather than
-      // relying on that already-shadowed field.
+      // getCustomer() returns the scalar `notes` text plus the comment
+      // thread as `customerNotes`; this tool still calls listNotes()
+      // itself (as the spec requires) for the recent-notes summary.
       const customer = await deps.crm.getCustomer(execution.orgId, input.customerId);
       const notes = await deps.crm.listNotes(execution.orgId, "customer", input.customerId);
       const recentNotes = notes.slice(0, 10).map((note) => ({

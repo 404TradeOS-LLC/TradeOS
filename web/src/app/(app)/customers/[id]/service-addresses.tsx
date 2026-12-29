@@ -41,6 +41,7 @@ function ExistingAddress({ customerId, address, canWrite }: { customerId: string
   const [updateState, updateAction, updating] = useActionState(updateServiceAddressAction, undefined);
   const [removeState, removeAction, removing] = useActionState(removeServiceAddressAction, undefined);
   const [hiddenUpdateState, setHiddenUpdateState] = useState<typeof updateState>(undefined);
+  const [confirmingRemove, setConfirmingRemove] = useState(false);
 
   return (
     <li className="rounded-md border p-3">
@@ -59,12 +60,24 @@ function ExistingAddress({ customerId, address, canWrite }: { customerId: string
             {updateState?.error && hiddenUpdateState !== updateState ? <p role="alert" className="text-destructive">{updateState.error}</p> : null}
             <Button type="submit" disabled={updating}>{updating ? "Saving…" : "Save address"}</Button>
           </form>
-          <form action={removeAction} className="mt-3">
-            <input type="hidden" name="customerId" value={customerId} />
-            <input type="hidden" name="addressId" value={address.id} />
-            {removeState?.error && !removing ? <p role="alert" className="text-destructive">{removeState.error}</p> : null}
-            <Button type="submit" variant="destructive" disabled={removing}>{removing ? "Removing…" : "Remove address"}</Button>
-          </form>
+          {confirmingRemove ? (
+            <form action={removeAction} className="mt-3 space-y-2">
+              <input type="hidden" name="customerId" value={customerId} />
+              <input type="hidden" name="addressId" value={address.id} />
+              <p role="alert" className="text-destructive">
+                Remove this service address? It will no longer be available for new work for this customer.
+              </p>
+              {removeState?.error && !removing ? <p role="alert" className="text-destructive">{removeState.error}</p> : null}
+              <div className="flex flex-wrap gap-2">
+                <Button type="submit" variant="destructive" disabled={removing}>{removing ? "Removing…" : "Yes, remove address"}</Button>
+                <Button type="button" variant="outline" disabled={removing} onClick={() => setConfirmingRemove(false)}>Keep address</Button>
+              </div>
+            </form>
+          ) : (
+            <div className="mt-3">
+              <Button type="button" variant="destructive" onClick={() => setConfirmingRemove(true)}>Remove address</Button>
+            </div>
+          )}
         </details>
       ) : null}
     </li>

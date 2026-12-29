@@ -166,6 +166,28 @@ describe("CrmService", () => {
     }));
   });
 
+  it("keeps scalar notes text and returns the comment thread as customerNotes (no shadowing)", async () => {
+    mockPrisma.customer.findFirst.mockResolvedValue({
+      id: "customer-1",
+      name: "Synthetic Customer",
+      notes: "Prefers morning visits",
+      projects: [],
+      serviceAddresses: [],
+      equipmentAssets: [],
+    });
+    mockPrisma.comment.findMany.mockResolvedValue([
+      { id: "note-1", body: "Gate code on file", authorUserId: "user-1", createdAt: new Date("2026-12-01T00:00:00Z") },
+    ]);
+
+    const result = await new CrmService().getCustomer("org-1", "customer-1");
+
+    // Regression: the Comment[] used to overwrite `notes`, so the customer
+    // detail page rendered objects as a React child and threw.
+    expect(result.notes).toBe("Prefers morning visits");
+    expect(result.customerNotes).toHaveLength(1);
+    expect(result.customerNotes[0].body).toBe("Gate code on file");
+  });
+
   it("creates, updates, and soft removes addresses under the exact organization/customer parent", async () => {
     mockPrisma.customer.findFirst.mockResolvedValue({ id: "customer-1", orgId: "org-1" });
     mockPrisma.serviceAddress.create.mockResolvedValue({ id: "address-1" });

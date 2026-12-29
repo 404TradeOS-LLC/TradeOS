@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { CrmOverview } from "@/components/crm/crm-overview";
+import { CustomerDirectory } from "@/components/customers/customer-directory";
 import { PageHeader } from "@/components/shared/page-header";
 import { buttonVariants } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -20,7 +21,7 @@ import { getSessionToken } from "@/lib/session";
 import { loadCrmPageData } from "@/lib/customer-page-load";
 
 export const metadata: Metadata = {
-  title: "CRM | TradeOS",
+  title: "Customers | TradeOS",
   description: "Leads, customers, follow-ups, and proposal pipeline derived from the TradeOS records that already own the work.",
 };
 
@@ -31,7 +32,7 @@ function resultValue<T>(result: PromiseSettledResult<T>, fallback: T): T {
 export default async function CrmPage() {
   const token = await getSessionToken();
   if (!token) {
-    return <EmptyState title="Sign in to view CRM" description="Your customer and pre-job work appear here after authentication." />;
+    return <EmptyState title="Sign in to view Customers" description="Your customer and pre-job work appear here after authentication." />;
   }
 
   // All five sources share one bounded cancellation signal (see
@@ -78,8 +79,8 @@ export default async function CrmPage() {
   return (
     <div className="flex flex-col gap-5">
       <PageHeader
-        title="CRM"
-        description="Leads, customers, follow-ups, and the proposal path without a second opportunity database."
+        title="Customers"
+        description="Follow-ups, the proposal path, and every customer record in one place — no second opportunity database."
         action={
           <div className="flex flex-wrap gap-2">
             <Link href="/customers/new" className={buttonVariants({ variant: "outline" })}>New customer</Link>
@@ -95,6 +96,20 @@ export default async function CrmPage() {
         siteVisitEvents={siteVisitEvents}
         sourceErrors={sourceErrors}
       />
+      {/* Merged landing (Dec 27 pages audit §8): the searchable directory
+          that used to be the separate /customers page lives here; that
+          route redirects to this section. A failed customer read must not
+          render an empty directory — the source banner above already
+          names the failure, and an empty list would fake "no customers". */}
+      {customersResult.status === "fulfilled" ? (
+        <section id="customers" aria-labelledby="customer-directory-heading" className="flex flex-col gap-4">
+          <div>
+            <h2 id="customer-directory-heading" className="font-heading text-xl font-semibold">All customers</h2>
+            <p className="mt-1 text-sm text-muted-foreground">Search every customer record; open one for work, money, files, and contact details.</p>
+          </div>
+          <CustomerDirectory customers={customers} />
+        </section>
+      ) : null}
     </div>
   );
 }
