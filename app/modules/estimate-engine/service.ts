@@ -536,6 +536,14 @@ export class EstimateEngineService {
       costType = input.costType ?? inferCostType(item);
     } else {
       if (input.assemblyId) {
+        // Serialize pricing + recipe-snapshot capture with assembly
+        // mutations (#1732 late-bot P2): without this, a recipe
+        // upgrade committing between getAssemblyUnitCost and the
+        // snapshot component read leaves the line with the old unit
+        // cost/version but the upgraded mappings — provenance that
+        // never produced the saved price. The lock is held to
+        // transaction commit (see lockAssemblyTreeForPricing).
+        await this.lockAssemblyTreeForPricing(input.assemblyId, input.orgId);
         const assembly = await prisma.assembly.findFirst({ where: { id: input.assemblyId, orgId: input.orgId } });
         if (!assembly) throw new ApiError(404, `Assembly ${input.assemblyId} not found`);
         const result = await this.assembliesDatabase.getAssemblyUnitCost(input.assemblyId, undefined, new Set(), input.orgId);
@@ -990,6 +998,55 @@ export class EstimateEngineService {
       defaultLaborRate: toValidPricingDefault(org?.defaultLaborRate),
       defaultMarkupPercent: toValidPricingDefault(org?.defaultMarkupPercent),
     };
+  }
+
+  /**
+   * Lock an assembly and its child-assembly tree for the rest of the
+   * transaction so pricing and recipe-snapshot capture read one
+   * state (#1732 late-bot P2). The assembly row is locked FOR UPDATE:
+   * that serializes against confirmRecipeUpgrade (which locks the
+   * assembly FOR UPDATE, then its items), assembly updates (recipe
+   * version / overrides / unit), and component inserts (an
+   * assembly_items insert takes FOR KEY SHARE on the parent, which
+   * conflicts with FOR UPDATE). Existing component rows are locked
+   * FOR SHARE so a component delete cannot commit mid-capture.
+   * Children are locked the same way, parent before child: a
+   * concurrent upgrade of a child holds only that child's locks and
+   * completes without needing the parent, and assembly cycles are
+   * rejected at write time, so this ordering cannot deadlock
+   * against the known mutation paths. A missing/foreign assembly
+   * locks nothing — the caller's org-scoped read 404s as before.
+   */
+  private async lockAssemblyTreeForPricing(
+    assemblyId: string,
+    orgId: string,
+    visited: Set<string> = new Set(),
+  ): Promise<void> {
+    if (visited.has(assemblyId) || typeof prisma.$queryRaw !== "function") return;
+    visited.add(assemblyId);
+    const locked = await prisma.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+      SELECT id
+      FROM assemblies
+      WHERE id = CAST(${assemblyId} AS uuid) AND org_id = CAST(${orgId} AS uuid)
+      FOR UPDATE
+    `);
+    if (!locked.length) return;
+    await prisma.$queryRaw(Prisma.sql`
+      SELECT id
+      FROM assembly_items
+      WHERE assembly_id = CAST(${assemblyId} AS uuid)
+      ORDER BY id
+      FOR SHARE
+    `);
+    const children = await prisma.assemblyItem.findMany({
+      where: { assemblyId, assembly: { orgId }, childAssemblyId: { not: null } },
+      select: { childAssemblyId: true },
+    });
+    for (const child of children) {
+      if (child.childAssemblyId) {
+        await this.lockAssemblyTreeForPricing(child.childAssemblyId, orgId, visited);
+      }
+    }
   }
 
   private async lockEstimateForMutation(estimateId: string, orgId?: string): Promise<void> {

@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import {
   applyFieldOutboxOutcome,
   classifyFieldOutboxFlush,
+  fieldOutboxRetryDelayMs,
   isFieldOutboxEntryStale,
   removeFieldOutboxEntry,
   sendableFieldOutboxEntries,
@@ -40,13 +41,20 @@ export function FieldConnectivityNotice({ userScope }: { userScope: string }) {
     fieldOutboxServerSnapshot,
   );
   const flushing = useRef(false);
+  const retryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const flush = useCallback(async () => {
     if (flushing.current || !navigator.onLine) return;
     const sendable = sendableFieldOutboxEntries(loadFieldOutbox(userScope), new Date());
     if (sendable.length === 0) return;
+    // A flush starting now supersedes any scheduled retry.
+    if (retryTimer.current) {
+      clearTimeout(retryTimer.current);
+      retryTimer.current = null;
+    }
     flushing.current = true;
     let sentAny = false;
+    let retryAttempts: number | null = null;
     try {
       for (const entry of sendable) {
         let outcome;
@@ -61,17 +69,41 @@ export function FieldConnectivityNotice({ userScope }: { userScope: string }) {
         if (outcome.type === "sent") sentAny = true;
         // A transport failure means the connection is not really back;
         // stop rather than burning attempts on every queued note.
-        if (outcome.type === "retry") break;
+        if (outcome.type === "retry") {
+          retryAttempts = entry.attempts + 1;
+          break;
+        }
       }
     } finally {
       flushing.current = false;
       if (sentAny) router.refresh();
+      // Schedule the next attempt (#1732 late-bot P2): a retry outcome
+      // only increments attempts — entries.length does not change, so
+      // the effect below never re-runs and the note would sit at
+      // "sending…" until another online event or remount. Bounded by
+      // the existing backoff (cap 5 min) and attempt cap (the entry
+      // parks at FIELD_OUTBOX_MAX_ATTEMPTS instead of retrying).
+      if (retryAttempts !== null) {
+        if (retryTimer.current) clearTimeout(retryTimer.current);
+        retryTimer.current = setTimeout(() => {
+          retryTimer.current = null;
+          void flush();
+        }, fieldOutboxRetryDelayMs(retryAttempts));
+      }
     }
   }, [router, userScope]);
 
   useEffect(() => {
     if (online) void flush();
   }, [flush, online, entries.length]);
+
+  // Never fire a scheduled retry after unmount.
+  useEffect(
+    () => () => {
+      if (retryTimer.current) clearTimeout(retryTimer.current);
+    },
+    [],
+  );
 
   const now = new Date();
   const queued = entries.filter((entry) => !entry.parkedReason && !isFieldOutboxEntryStale(entry, now));

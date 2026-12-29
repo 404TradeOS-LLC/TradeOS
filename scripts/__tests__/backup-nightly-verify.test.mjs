@@ -307,6 +307,18 @@ test("workflow: both drill jobs select complete prefix, classify restore, compar
   for (const job of ["restore-verify-staging", "restore-verify-production"]) {
     const text = runText(job);
     assert.ok(text.includes("select-restore-prefix"), job);
+    // #1731 late-bot P2: lsf paths are relative to the listed root and
+    // the selector requires the "<target>/..." prefix, so the listing
+    // must start at the bucket root — listing inside $TARGET/ strips
+    // the prefix and the selector rejects every entry.
+    assert.ok(
+      text.includes('rclone lsf "r2:$BACKUP_R2_BUCKET/" --recursive --files-only'),
+      `${job}: restore listing must start at the bucket root`,
+    );
+    assert.ok(
+      !text.includes('rclone lsf "r2:$BACKUP_R2_BUCKET/$TARGET/"'),
+      `${job}: listing inside $TARGET/ strips the prefix the selector requires`,
+    );
     assert.ok(text.includes('2>"$work/pg-restore.stderr"'), `${job}: pg_restore stderr must be captured`);
     assert.ok(text.includes("classify-restore"), job);
     assert.ok(text.includes("compare-counts"), job);

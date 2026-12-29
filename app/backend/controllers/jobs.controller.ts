@@ -1,4 +1,4 @@
-import { createHash, timingSafeEqual } from "node:crypto";
+import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { Request, Response } from "express";
 import { z } from "zod";
 import { prisma } from "../../db/client";
@@ -488,42 +488,54 @@ export const jobsController = {
         return;
       }
     }
-    try {
-      res.status(201).json(
-        await prisma.comment.create({
-          data: {
-            orgId,
-            entityType: "job",
-            entityId: req.params.jobId,
-            body: body.body,
-            authorUserId: auth.userId,
-            clientMutationId: body.clientMutationId ?? null,
-          },
-        })
-      );
-    } catch (error) {
-      // Concurrent flush race: unique (org_id, client_mutation_id)
-      // lost — return the winner instead of erroring the retry.
-      const code =
-        error && typeof error === "object" && "code" in error ? error.code : null;
-      if (code === "P2002" && body.clientMutationId) {
-        const existing = await prisma.comment.findFirst({
-          where: { orgId, clientMutationId: body.clientMutationId },
-        });
-        if (existing) {
-          // Same scope check as the pre-flight replay: the race
-          // winner is only this note if job/author/body match.
-          assertNoteReplayMatches(existing, {
-            jobId: req.params.jobId,
-            authorUserId: auth.userId,
-            body: body.body,
-          });
-          res.status(200).json(existing);
-          return;
-        }
+    if (body.clientMutationId) {
+      // Conflict-safe insert (#1732 late-bot P2): a plain create that
+      // loses the (org_id, client_mutation_id) race raises P2002
+      // inside the request-scoped transaction, leaving it aborted —
+      // the follow-up winner read then fails instead of returning
+      // the already-saved note, and the outbox parks it as a refusal.
+      // INSERT ... ON CONFLICT DO NOTHING (createMany skipDuplicates,
+      // same pattern as expenses) never aborts the transaction: a
+      // concurrent winner is waited on, then read back and put
+      // through the same replay scope check as the pre-flight.
+      const inserted = await prisma.comment.createMany({
+        data: [{
+          id: randomUUID(),
+          orgId,
+          entityType: "job",
+          entityId: req.params.jobId,
+          body: body.body,
+          authorUserId: auth.userId,
+          clientMutationId: body.clientMutationId,
+        }],
+        skipDuplicates: true,
+      });
+      const recorded = await prisma.comment.findFirst({
+        where: { orgId, clientMutationId: body.clientMutationId },
+      });
+      if (!recorded) {
+        throw new ApiError(409, "This saved note could not be reconciled. Review it before resending.");
       }
-      throw error;
+      assertNoteReplayMatches(recorded, {
+        jobId: req.params.jobId,
+        authorUserId: auth.userId,
+        body: body.body,
+      });
+      res.status(inserted.count > 0 ? 201 : 200).json(recorded);
+      return;
     }
+    res.status(201).json(
+      await prisma.comment.create({
+        data: {
+          orgId,
+          entityType: "job",
+          entityId: req.params.jobId,
+          body: body.body,
+          authorUserId: auth.userId,
+          clientMutationId: null,
+        },
+      })
+    );
   },
 };
 

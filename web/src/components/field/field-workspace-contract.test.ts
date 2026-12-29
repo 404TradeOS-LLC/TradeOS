@@ -174,4 +174,11 @@ test("dark offline slice queues notes only and states its limits honestly", asyn
   assert.match(swRoute, /"Service-Worker-Allowed": FIELD_SERVICE_WORKER_SCOPE/);
   assert.match(actions, /export async function flushFieldJobNoteAction/);
   assert.match(notice, /flushFieldJobNoteAction\(entry\.jobId, entry\.body, entry\.clientMutationId\)/);
+  // #1732 late-bot P2: a transport-failure retry only increments
+  // attempts (entries.length is unchanged), so the flush effect does
+  // not re-run — the component must schedule the next attempt itself,
+  // bounded by the existing backoff, and clear it on unmount.
+  assert.match(notice, /fieldOutboxRetryDelayMs\(retryAttempts\)/);
+  assert.match(notice, /retryTimer\.current = setTimeout/);
+  assert.match(notice, /clearTimeout\(retryTimer\.current\)/);
 });
