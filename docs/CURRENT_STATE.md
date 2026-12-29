@@ -441,6 +441,14 @@ success kept, retry uploads only the failures). The photo action proves
 project visibility, `crm.write`, and visit ownership before the privileged
 Storage upload. Draft `status:do-not-merge` only — not merged, not
 deployed; staging proof with real camera photos remains owed at restore.
+Update (2026-12-29): #1670/#1694 landed on main via integration Batch 8;
+branch `fix/tier1-sitevisit-reset-dec29` (draft held, not merged) fixes
+#1694's two P2 review findings — capture state (request key, saved-visit
+target, selected photos/preview URLs, results, both note boxes) now resets
+after a fully successful Finish Visit so the next capture cannot overwrite
+the previous visit (retry state is retained only for partial photo
+failure), and the photo picker is disabled while a save/upload batch is
+pending so mid-batch picks cannot be silently dropped.
 ## Athena operator cleanup — on branch, dark, not deployed (2026-12-27)
 
 Branch `prep/cleanup-athena-operator-dec27` (PR #1687, stacked on
