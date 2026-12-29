@@ -1,4 +1,5 @@
 import { hasPermission } from "../../../../app/domain/contracts";
+import { ConfirmSubmitButton } from "@/components/projects/confirm-submit-button";
 import { ProjectTaskAssignmentForm } from "@/components/projects/project-task-assignment-form";
 import Link from "next/link";
 import type { ReactNode } from "react";
@@ -111,6 +112,17 @@ export async function ProjectWorkspace({
   const photoCount = projectFiles.filter((file) => file.fileType === "photo").length;
   const nonPhotoFiles = projectFiles.filter((file) => file.fileType !== "photo");
   const openTasks = tasks.filter((task) => task.status !== "completed");
+  const canCrmWrite = hasPermission(currentRole, "crm.write");
+  const canBillingWrite = hasPermission(currentRole, "billing.write");
+  const canManageDocuments = hasPermission(currentRole, "documents.manage");
+  const isManager = ["owner", "admin", "dispatcher"].includes(currentRole);
+  // Identity assignment is the assignment that can act in /field; the
+  // free-text label is only a fallback. Resolve the member's real name so
+  // an identity-assigned task/punch item never reads "unassigned".
+  const assigneeName = (assignedUserId: string | null | undefined, assignedTo: string | null | undefined) => {
+    const member = assignedUserId ? taskMembers.find((entry) => entry.userId === assignedUserId) : undefined;
+    return member?.fullName ?? member?.email ?? assignedTo ?? null;
+  };
   const revenuePipeline = proposals
     .filter((proposal) => ["sent", "viewed", "accepted"].includes(getProposalDisplayStatus(proposal)))
     .reduce((sum, proposal) => sum + (proposal.finalPrice ?? proposal.priceHigh ?? proposal.priceLow ?? 0), 0);
@@ -141,6 +153,7 @@ export async function ProjectWorkspace({
                 <CardTitle>Lifecycle status</CardTitle>
               </CardHeader>
               <CardContent>
+                {canCrmWrite ? (
                 <form action={updateProjectStatusAction} className="flex flex-col gap-3 sm:flex-row sm:items-center">
                   <input type="hidden" name="projectId" value={project.id} />
                   <select
@@ -164,6 +177,11 @@ export async function ProjectWorkspace({
                     Update status
                   </button>
                 </form>
+                ) : (
+                  <p className="text-sm text-muted-foreground">
+                    Current status: <span className="font-medium text-foreground">{getStatusLabel(project.status)}</span>. Your role can view this project but cannot change its status.
+                  </p>
+                )}
                 <div className="mt-4 grid gap-3 text-sm text-muted-foreground">
                   <div>Customer: <span className="font-medium text-foreground">{customer?.name ?? "No customer linked"}</span></div>
                   <div>Jobsite: <span className="font-medium text-foreground">{project.siteAddress ?? "No address yet"}</span></div>
@@ -189,7 +207,15 @@ export async function ProjectWorkspace({
                     <div key={job.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border/60 bg-muted/20 p-4">
                       <div>
                         <div className="font-medium text-foreground">
-                          {job.title} <span className="font-mono text-xs tabular-nums text-muted-foreground">#{job.jobNumber}</span>
+                          {isManager ? (
+                            <Link href={`/projects/${project.id}/jobs/${job.id}`} className="hover:underline">
+                              {job.title}
+                            </Link>
+                          ) : (
+                            job.title
+                          )}{" "}
+                          <span className="font-mono text-xs tabular-nums text-muted-foreground">#{job.jobNumber}</span>
+                          {job.archivedAt ? <span className="ml-2 text-xs font-medium text-muted-foreground">Archived</span> : null}
                         </div>
                         <div className="mt-1 text-sm text-muted-foreground">
                           {job.scheduledStart ? formatDateTime(job.scheduledStart) : "Not yet scheduled"}
@@ -252,12 +278,14 @@ export async function ProjectWorkspace({
                   Compare versions
                 </Link>
               ) : null}
-              <form action={createEstimateAction}>
-                <input type="hidden" name="projectId" value={project.id} />
-                <button type="submit" className={buttonVariants()}>
-                  New estimate
-                </button>
-              </form>
+              {canCrmWrite ? (
+                <form action={createEstimateAction}>
+                  <input type="hidden" name="projectId" value={project.id} />
+                  <button type="submit" className={buttonVariants()}>
+                    New estimate
+                  </button>
+                </form>
+              ) : null}
             </div>
           </CardHeader>
           <CardContent className="space-y-3">
@@ -266,12 +294,14 @@ export async function ProjectWorkspace({
                 title="No estimates yet"
                 description="Create the first estimate so this project can move into proposal review and the customer approval flow."
                 action={
-                  <form action={createEstimateAction}>
-                    <input type="hidden" name="projectId" value={project.id} />
-                    <button type="submit" className={buttonVariants()}>
-                      Create first estimate
-                    </button>
-                  </form>
+                  canCrmWrite ? (
+                    <form action={createEstimateAction}>
+                      <input type="hidden" name="projectId" value={project.id} />
+                      <button type="submit" className={buttonVariants()}>
+                        Create first estimate
+                      </button>
+                    </form>
+                  ) : undefined
                 }
               />
             ) : (
@@ -285,18 +315,23 @@ export async function ProjectWorkspace({
                       ESTIMATE #{estimate.version}
                     </Link>
                     <div className="text-sm text-muted-foreground">
-                      {estimate.status} • {formatCurrency(estimate.totalPrice)}{estimate.pricingBasis === "stated-total" ? " • Contractor-stated total" : ""}
+                      {formatCurrency(estimate.totalPrice)}{estimate.pricingBasis === "stated-total" ? " • Contractor-stated total" : ""}
                     </div>
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
                     <StatusBadge status={estimate.status} />
-                    <form action={duplicateEstimateAction}>
-                      <input type="hidden" name="projectId" value={project.id} />
-                      <input type="hidden" name="estimateId" value={estimate.id} />
-                      <button type="submit" className={buttonVariants({ variant: "outline", size: "sm" })}>
-                        Duplicate
-                      </button>
-                    </form>
+                    {canCrmWrite ? (
+                      <form action={duplicateEstimateAction}>
+                        <input type="hidden" name="projectId" value={project.id} />
+                        <input type="hidden" name="estimateId" value={estimate.id} />
+                        <ConfirmSubmitButton
+                          confirmMessage={`Duplicate ESTIMATE #${estimate.version}? This creates a new estimate version on this project.`}
+                          className={buttonVariants({ variant: "outline", size: "sm" })}
+                        >
+                          Duplicate
+                        </ConfirmSubmitButton>
+                      </form>
+                    ) : null}
                     <Link href={`/projects/${project.id}/estimates/${estimate.id}`} className={buttonVariants({ variant: "ghost", size: "sm" })}>
                       Open
                     </Link>
@@ -340,7 +375,7 @@ export async function ProjectWorkspace({
               // the direct link carries no estimate, attempt key, or
               // confirmation flag, so it could create a second draft the
               // list did not show. Ordinary proposals-tab visits keep it.
-              statusCheck ? undefined : (
+              statusCheck || !canManageDocuments ? undefined : (
                 <Link href={`/projects/${project.id}/proposals/new`} className={buttonVariants()}>
                   Build proposal draft
                 </Link>
@@ -348,7 +383,10 @@ export async function ProjectWorkspace({
             }
             items={proposals.map((proposal) => ({
               id: proposal.id,
-              title: proposal.estimateId ? "Estimate-backed proposal" : "Project draft proposal",
+              title: (() => {
+                const linked = proposal.estimateId ? estimates.find((estimate) => estimate.id === proposal.estimateId) : undefined;
+                return linked ? `Proposal — ESTIMATE #${linked.version}` : "Proposal draft";
+              })(),
               subtitle: `${formatCurrency(proposal.finalPrice ?? proposal.priceHigh ?? proposal.priceLow)} • ${formatDateTime(proposal.createdAt)}`,
               // DES-10 status check: opening the confirmed matching draft
               // retires the resolved attempt — the link carries the
@@ -370,6 +408,13 @@ export async function ProjectWorkspace({
             title="Contracts"
             description="Signed and pending project agreements."
             empty="No contracts yet. Create one from an accepted proposal to move the job into execution."
+            action={
+              statusCheck || !canManageDocuments ? undefined : (
+                <Link href={`/projects/${project.id}/proposals/new`} className={buttonVariants({ variant: "outline" })}>
+                  Build proposal draft
+                </Link>
+              )
+            }
             items={contracts.map((contract) => ({
               id: contract.id,
               title: "Project contract",
@@ -388,9 +433,11 @@ export async function ProjectWorkspace({
           description="Billing history and outstanding balances."
           empty="No invoices yet. Create one after the contract or approved work scope is ready to bill."
           action={
-            <Link href={`/projects/${project.id}/invoices/new`} className={buttonVariants()}>
-              New invoice
-            </Link>
+            canBillingWrite ? (
+              <Link href={`/projects/${project.id}/invoices/new`} className={buttonVariants()}>
+                New invoice
+              </Link>
+            ) : undefined
           }
           items={invoices.map((invoice) => ({
             id: invoice.id,
@@ -404,18 +451,38 @@ export async function ProjectWorkspace({
     case "expenses":
       return (
         <div className="grid gap-6">
-          <div>
-            <h2 className="font-heading text-xl font-medium">Expenses</h2>
-            <p className="mt-1 text-sm text-muted-foreground">
-              Actual job costs for this project — the same expenses and totals as the Field page, without leaving the project.
-            </p>
+          <div className="flex flex-wrap items-start justify-between gap-4">
+            <div>
+              <h2 className="font-heading text-xl font-medium">Expenses</h2>
+              <p className="mt-1 text-sm text-muted-foreground">
+                Actual job costs for this project — the same expenses and totals as the Field page, without leaving the project.
+              </p>
+              {jobs.length > 0 ? (
+                <p className="mt-2 text-sm text-muted-foreground">
+                  {(() => {
+                    const summaries = jobs.map((job) => jobExpensesData?.find((entry) => entry.jobId === job.id)?.summary ?? null);
+                    const loaded = summaries.filter((summary): summary is NonNullable<typeof summary> => summary !== null);
+                    if (loaded.length === 0) return "Project total unavailable — job costs could not be loaded.";
+                    const total = loaded.reduce((sum, summary) => sum + summary.actualCents, 0) / 100;
+                    return loaded.length < jobs.length
+                      ? `Project total so far: ${formatCurrency(total)} across ${loaded.length} of ${jobs.length} jobs (the rest could not be loaded).`
+                      : `Project total: ${formatCurrency(total)} across ${jobs.length} ${jobs.length === 1 ? "job" : "jobs"}.`;
+                  })()}
+                </p>
+              ) : null}
+            </div>
+            {jobs.length > 0 && isManager ? (
+              <Link href={`/projects/${project.id}/jobs/new`} className={buttonVariants({ variant: "outline" })}>
+                Create job
+              </Link>
+            ) : null}
           </div>
           {jobs.length === 0 ? (
             <EmptyState
               title="No job yet"
               description="Expenses are recorded against a job. Create a job for this project, then record materials, labor, and other actual costs here."
               action={
-                ["owner", "admin", "dispatcher"].includes(currentRole) ? (
+                isManager ? (
                   <Link href={`/projects/${project.id}/jobs/new`} className={buttonVariants()}>
                     Create job
                   </Link>
@@ -463,47 +530,24 @@ export async function ProjectWorkspace({
           ) : (
             <p className="text-sm text-muted-foreground">Your role can view photos and documents but cannot upload or delete them.</p>
           )}
-          <div className="grid gap-6 xl:grid-cols-2">
-            <DocumentBucket
-              title="Uploaded documents"
-              items={nonPhotoFiles.map((file) => ({
-                id: file.id,
-                title: file.fileName,
-                subtitle: `${file.fileType} • ${formatDateTime(file.createdAt)}`,
-                href: buildProjectFileAccessUrl(project.id, file),
-                // Same crm.write gate the backend enforces on the metadata
-                // delete; read-only roles keep the download-only list.
-                action: hasPermission(currentRole, "crm.write") ? (
-                  <ProjectDocumentDelete projectId={project.id} fileId={file.id} fileName={file.fileName} />
-                ) : undefined,
-              }))}
-              empty="No uploaded documents yet."
-            />
-            <DocumentBucket
-              title="Generated lifecycle documents"
-              items={[
-                ...proposals.map((proposal) => ({
-                  id: proposal.id,
-                  title: "Proposal package",
-                  subtitle: getProposalDisplayStatus(proposal),
-                  href: `/projects/${project.id}/proposals/${proposal.id}`,
-                })),
-                ...contracts.map((contract) => ({
-                  id: contract.id,
-                  title: "Contract package",
-                  subtitle: contract.status,
-                  href: `/projects/${project.id}/contracts/${contract.id}`,
-                })),
-                ...invoices.map((invoice) => ({
-                  id: invoice.id,
-                  title: `Invoice #${invoice.invoiceNumber}`,
-                  subtitle: getInvoiceDisplayStatus(invoice),
-                  href: `/projects/${project.id}/invoices/${invoice.id}`,
-                })),
-              ]}
-              empty="No generated project documents yet."
-            />
-          </div>
+          {/* Uploaded files only. Proposals/contracts/invoices already live
+              in their own tabs; re-listing them here as "generated
+              documents" was a third copy of the same records. */}
+          <DocumentBucket
+            title="Uploaded documents"
+            items={nonPhotoFiles.map((file) => ({
+              id: file.id,
+              title: file.fileName,
+              subtitle: `${file.fileType} • ${formatDateTime(file.createdAt)}`,
+              href: buildProjectFileAccessUrl(project.id, file),
+              // Same crm.write gate the backend enforces on the metadata
+              // delete; read-only roles keep the download-only list.
+              action: hasPermission(currentRole, "crm.write") ? (
+                <ProjectDocumentDelete projectId={project.id} fileId={file.id} fileName={file.fileName} />
+              ) : undefined,
+            }))}
+            empty="No uploaded documents yet."
+          />
         </div>
       );
     case "tasks":
@@ -517,7 +561,14 @@ export async function ProjectWorkspace({
                 description="Add the first field or office task so the team knows what must happen next on this job."
               />
             ) : (
-              tasks.map((task) => (
+              [...tasks]
+                .sort((a, b) => {
+                  const aDone = a.status === "completed" ? 1 : 0;
+                  const bDone = b.status === "completed" ? 1 : 0;
+                  if (aDone !== bDone) return aDone - bDone;
+                  return (a.dueDate ?? "9999").localeCompare(b.dueDate ?? "9999");
+                })
+                .map((task) => (
                 <Card key={task.id} className="border-border/70">
                   <CardContent className="flex flex-col gap-4 pt-6">
                     <div className="flex flex-wrap items-start justify-between gap-4">
@@ -528,33 +579,40 @@ export async function ProjectWorkspace({
                           <StatusBadge status={task.priority} />
                         </div>
                         <div className="text-sm text-muted-foreground">
-                          Assigned to {task.assignedTo ?? "unassigned"} • due {formatDate(task.dueDate)} • created {formatDate(task.createdAt)}
+                          Assigned to {assigneeName(task.assignedUserId, task.assignedTo) ?? "unassigned"} • due {formatDate(task.dueDate)} • created {formatDate(task.createdAt)}
                         </div>
                         {task.notes && <p className="text-sm text-muted-foreground">{task.notes}</p>}
                       </div>
                       {hasPermission(currentRole, "crm.write") ? <div className="flex flex-wrap gap-2">
-                        <form action={updateProjectTaskStatusAction}>
-                          <input type="hidden" name="projectId" value={project.id} />
-                          <input type="hidden" name="taskId" value={task.id} />
-                          <input type="hidden" name="status" value="in_progress" />
-                          <button type="submit" className={buttonVariants({ variant: "outline" })}>
-                            Start
-                          </button>
-                        </form>
-                        <form action={updateProjectTaskStatusAction}>
-                          <input type="hidden" name="projectId" value={project.id} />
-                          <input type="hidden" name="taskId" value={task.id} />
-                          <input type="hidden" name="status" value="completed" />
-                          <button type="submit" className={buttonVariants({ variant: "outline" })}>
-                            Complete
-                          </button>
-                        </form>
+                        {task.status !== "in_progress" && task.status !== "completed" ? (
+                          <form action={updateProjectTaskStatusAction}>
+                            <input type="hidden" name="projectId" value={project.id} />
+                            <input type="hidden" name="taskId" value={task.id} />
+                            <input type="hidden" name="status" value="in_progress" />
+                            <button type="submit" className={buttonVariants({ variant: "outline" })}>
+                              Start
+                            </button>
+                          </form>
+                        ) : null}
+                        {task.status !== "completed" ? (
+                          <form action={updateProjectTaskStatusAction}>
+                            <input type="hidden" name="projectId" value={project.id} />
+                            <input type="hidden" name="taskId" value={task.id} />
+                            <input type="hidden" name="status" value="completed" />
+                            <button type="submit" className={buttonVariants({ variant: "outline" })}>
+                              Complete
+                            </button>
+                          </form>
+                        ) : null}
                         <form action={deleteProjectTaskAction}>
                           <input type="hidden" name="projectId" value={project.id} />
                           <input type="hidden" name="taskId" value={task.id} />
-                          <button type="submit" className={buttonVariants({ variant: "ghost" })}>
+                          <ConfirmSubmitButton
+                            confirmMessage={`Remove task "${task.title}"? This permanently deletes the task and cannot be undone.`}
+                            className={buttonVariants({ variant: "ghost" })}
+                          >
                             Remove
-                          </button>
+                          </ConfirmSubmitButton>
                         </form>
                       </div> : null}
                     </div>
@@ -663,8 +721,9 @@ export async function ProjectWorkspace({
           projectFiles={projectFiles}
           taskMembers={taskMembers}
           closeoutData={closeoutData}
-          canWrite={hasPermission(currentRole, "crm.write")}
-          canManage={["owner", "admin", "dispatcher"].includes(currentRole)}
+          canWrite={canCrmWrite}
+          canManage={isManager}
+          assigneeName={assigneeName}
         />
       );
     default:
@@ -818,7 +877,19 @@ function ProjectNotesSection({
           <CardTitle>Customer notes</CardTitle>
         </CardHeader>
         <CardContent className="space-y-3 text-sm text-muted-foreground">
-          <p>{latestVisit?.detailsJson?.customerNotes ?? customer?.notes ?? "No customer notes saved yet."}</p>
+          {latestVisit?.detailsJson?.customerNotes ? (
+            <div>
+              <div className="text-xs uppercase tracking-[0.18em]">From latest site visit</div>
+              <p className="mt-1 whitespace-pre-wrap">{latestVisit.detailsJson.customerNotes}</p>
+            </div>
+          ) : null}
+          {customer?.notes && customer.notes !== latestVisit?.detailsJson?.customerNotes ? (
+            <div>
+              <div className="text-xs uppercase tracking-[0.18em]">On the customer record</div>
+              <p className="mt-1 whitespace-pre-wrap">{customer.notes}</p>
+            </div>
+          ) : null}
+          {!latestVisit?.detailsJson?.customerNotes && !customer?.notes ? <p>No customer notes saved yet.</p> : null}
           <Link href={`/projects/${project.id}/intake`} className={buttonVariants({ variant: "outline" })}>
             Update through site visit
           </Link>
@@ -838,6 +909,7 @@ function CloseoutTab({
   closeoutData,
   canWrite,
   canManage,
+  assigneeName,
 }: {
   project: Project;
   jobs: JobSummary[];
@@ -851,6 +923,7 @@ function CloseoutTab({
   // (owner/admin/dispatcher) additionally for ready/handoff.
   canWrite: boolean;
   canManage: boolean;
+  assigneeName: (assignedUserId: string | null | undefined, assignedTo: string | null | undefined) => string | null;
 }) {
   if (!closeoutData) {
     return (
@@ -987,7 +1060,7 @@ function CloseoutTab({
           ) : punchItems.length === 0 ? (
             <p className="text-sm text-muted-foreground">No punch items yet.</p>
           ) : (
-            punchItems.map((item) => <PunchItemRow key={item.id} projectId={project.id} item={item} jobs={jobs} canWrite={canWrite} />)
+            punchItems.map((item) => <PunchItemRow key={item.id} projectId={project.id} item={item} jobs={jobs} canWrite={canWrite} assigneeName={assigneeName} />)
           )}
         </CardContent>
       </Card>
@@ -1041,7 +1114,7 @@ function CloseoutTab({
   );
 }
 
-function PunchItemRow({ projectId, item, jobs, canWrite }: { projectId: string; item: PunchItem; jobs: JobSummary[]; canWrite: boolean }) {
+function PunchItemRow({ projectId, item, jobs, canWrite, assigneeName }: { projectId: string; item: PunchItem; jobs: JobSummary[]; canWrite: boolean; assigneeName: (assignedUserId: string | null | undefined, assignedTo: string | null | undefined) => string | null }) {
   const linkedJob = item.jobId ? jobs.find((job) => job.id === item.jobId) ?? null : null;
   return (
     <div className="rounded-xl border border-border/60 bg-muted/20 p-4">
@@ -1055,7 +1128,7 @@ function PunchItemRow({ projectId, item, jobs, canWrite }: { projectId: string; 
           <div className="mt-1 text-sm text-muted-foreground">
             {item.description ?? "No description recorded"}
             {linkedJob ? ` • ${linkedJob.title} #${linkedJob.jobNumber}` : ""}
-            {item.assignedTo ? ` • Assigned to ${item.assignedTo}` : " • Unassigned"}
+            {assigneeName(item.assignedUserId, item.assignedTo) ? ` • Assigned to ${assigneeName(item.assignedUserId, item.assignedTo)}` : " • Unassigned"}
             {item.dueDate ? ` • Due ${formatDate(item.dueDate)}` : ""}
             {item.resolvedAt ? ` • Resolved ${formatDateTime(item.resolvedAt)}` : ""}
           </div>
@@ -1095,7 +1168,7 @@ function WarrantyRow({ projectId, warranty, canWrite }: { projectId: string; war
             Ends {warranty.endsAt ? formatDate(warranty.endsAt) : "No end date recorded"}
           </div>
         </div>
-        {canWrite ? <DeleteWarrantyForm projectId={projectId} warrantyId={warranty.id} /> : null}
+        {canWrite ? <DeleteWarrantyForm projectId={projectId} warrantyId={warranty.id} warrantyTitle={warranty.title} /> : null}
       </div>
     </div>
   );

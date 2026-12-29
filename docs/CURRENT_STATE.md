@@ -192,6 +192,24 @@ recorded as the signer's), contract void requires a confirm step with a
 stated reason, and customer removal requires typing the customer's name
 (re-verified server-side). Portal contract signing is unchanged. Landing
 and staging proof are owed at restore with the merge train.
+## Workspace tab-content traps — draft stacked on #1671, not merged (2026-12-27)
+
+Branch `cleanup/workspace-content-dec27` (draft, `status:do-not-merge`,
+base `fixall/project-workspace-9tabs-dec27`) fixes tab-content traps the
+9-tab shell left: lifecycle/estimate creates gate on `crm.write`, proposal
+draft on `documents.manage`, new invoice on `billing.write`; Duplicate
+estimate, task Remove, photo delete, and warranty Remove confirm first;
+task buttons follow status (completed is terminal — no Start/Reopen the
+backend rejects) with open tasks sorted first; identity assignees are
+named on tasks and punch items; document upload offers the `photo`
+fileType so uploaded photos appear as photos, with the 25-file/4MB limits
+stated up front; the generated-documents bucket duplicating the
+Proposal/Contract/Invoice tabs is removed; Overview job titles link to
+job detail for managers and archived jobs are labelled; Expenses shows a
+project total across jobs; customer notes show both the latest-visit and
+customer-record sources. Backend/data unchanged; staging pixel-accept
+owed at restore.
+
 ## Project workspace 16→9 tabs — implemented in draft PR #1671, not merged (2026-12-27)
 
 Branch `fixall/project-workspace-9tabs-dec27` (draft, `status:do-not-merge`)

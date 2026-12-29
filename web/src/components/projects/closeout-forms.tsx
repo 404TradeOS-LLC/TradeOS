@@ -303,11 +303,18 @@ export function PunchItemTransitionForm({
   );
 }
 
-export function DeleteWarrantyForm({ projectId, warrantyId }: { projectId: string; warrantyId: string }) {
+export function DeleteWarrantyForm({ projectId, warrantyId, warrantyTitle }: { projectId: string; warrantyId: string; warrantyTitle?: string }) {
   const [state, formAction, isPending] = useActionState(deleteWarrantyAction, undefined);
 
   return (
-    <form action={formAction}>
+    <form
+      action={formAction}
+      onSubmit={(event) => {
+        if (!window.confirm(`Remove warranty${warrantyTitle ? ` "${warrantyTitle}"` : ""}? This permanently deletes the warranty record and cannot be undone.`)) {
+          event.preventDefault();
+        }
+      }}
+    >
       <input type="hidden" name="projectId" value={projectId} />
       <input type="hidden" name="warrantyId" value={warrantyId} />
       {state?.error && <p className="mb-2 text-sm text-destructive">{state.error}</p>}

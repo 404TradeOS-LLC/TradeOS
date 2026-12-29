@@ -11,6 +11,9 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 
 const DOCUMENT_TYPES = [
+  // "photo" is the fileType the Photos panel, counts, and Athena key on;
+  // without it an uploaded photo was invisible everywhere photos are read.
+  { value: "photo", label: "Photo" },
   { value: "plans", label: "Plans" },
   { value: "permits", label: "Permits" },
   { value: "specifications", label: "Specifications" },
@@ -95,7 +98,7 @@ export function ProjectDocumentUpload({ projectId }: { projectId: string }) {
       <div>
         <h3 className="text-base font-semibold text-foreground">Upload project documents</h3>
         <p className="mt-1 text-sm text-muted-foreground">
-          Drop plans, permits, specs, photos, and customer files into the project record — several at once is fine.
+          Drop plans, permits, specs, photos, and customer files into the project record — several at once is fine. Choose Photo as the type for jobsite photos so they show with the project photos.
         </p>
       </div>
       <div className="grid gap-4 md:grid-cols-[220px_1fr]">
@@ -136,7 +139,7 @@ export function ProjectDocumentUpload({ projectId }: { projectId: string }) {
           <div className="grid gap-2">
             <span className="text-sm font-medium text-foreground">Drag files here or tap to browse</span>
             <span className="text-sm text-muted-foreground">
-              Select several photos and PDFs in one pass. Each file up to 4MB.
+              Select several photos and PDFs in one pass — up to 25 files, each up to 4MB.
             </span>
             {selectedNames.length > 0 && (
               <span className="text-sm text-foreground">
