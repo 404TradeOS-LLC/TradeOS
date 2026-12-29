@@ -4,6 +4,7 @@
 // a stub — no provider call leaves the process.
 const mockPrisma = {
   payment: { findFirst: jest.fn() },
+  paymentDispute: { findFirst: jest.fn() },
   orgPaymentAccount: { findUnique: jest.fn() },
   paymentRefund: {
     findFirst: jest.fn(),
@@ -46,6 +47,7 @@ describe("PortalPaymentsService.refund idempotency", () => {
     process.env.STRIPE_CONNECT_SECRET_KEY = "sk_test_unit";
     process.env.STRIPE_CONNECT_WEBHOOK_SECRET = "whsec_unit";
     mockPrisma.payment.findFirst.mockResolvedValue(paymentRow());
+    mockPrisma.paymentDispute.findFirst.mockResolvedValue(null);
     mockPrisma.orgPaymentAccount.findUnique.mockResolvedValue({ providerAccountId: "acct_test_1" });
     mockPrisma.paymentRefund.findFirst.mockResolvedValue(null);
     mockPrisma.paymentRefund.findMany.mockResolvedValue([]);

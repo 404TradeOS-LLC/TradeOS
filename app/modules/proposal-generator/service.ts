@@ -488,9 +488,9 @@ function discountSummaryRows(input: {
   const total = snapshot ? snapshot.total : toNullableNumber(input.totalPrice);
   const grossSubtotal = total !== null ? total - (tax ?? 0) + discount : null;
   return {
-    subtotal: grossSubtotal !== null ? formatDocumentCurrency(grossSubtotal) : summaryAmount(input.subtotalCost),
-    discount: `-${formatDocumentCurrency(discount)}`,
-    tax: tax !== null ? formatDocumentCurrency(tax) : "—",
+    subtotal: grossSubtotal !== null ? formatDocumentWholeDollars(grossSubtotal) : summaryAmount(input.subtotalCost),
+    discount: `-${formatDocumentWholeDollars(discount)}`,
+    tax: tax !== null ? formatDocumentWholeDollars(tax) : "—",
   };
 }
 

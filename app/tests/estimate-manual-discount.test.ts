@@ -393,7 +393,7 @@ describe("proposal send gate + PDF footing with discount", () => {
     organization: { name: "Canonical Builders", phone: null, email: null, address: null },
   };
 
-  it("estimate-path PDF summary foots: SUBTOTAL $810.00 − DISCOUNT $10.00 + TAX $0.00 = TOTAL $800.00", async () => {
+  it("estimate-path PDF summary foots whole dollars: SUBTOTAL $810 − DISCOUNT $10 + TAX $0 = TOTAL $800", async () => {
     const pdf = await renderEstimateProposalPdf(
       {
         version: 1,
@@ -409,10 +409,10 @@ describe("proposal send gate + PDF footing with discount", () => {
     );
     const text = extractPdfText(pdf);
     expect(text).toContain("SUBTOTAL");
-    expect(text).toContain("$810.00");
+    expect(text).toContain("$810");
     expect(text).toContain("DISCOUNT");
-    expect(text).toContain("-$10.00");
-    expect(text).toContain("$800.00");
+    expect(text).toContain("-$10");
+    expect(text).toContain("$800");
   });
 
   it("project-path PDF summary foots the same way", async () => {
@@ -427,9 +427,9 @@ describe("proposal send gate + PDF footing with discount", () => {
       brand
     );
     const text = extractPdfText(pdf);
-    expect(text).toContain("-$10.00");
-    expect(text).toContain("$810.00");
-    expect(text).toContain("$800.00");
+    expect(text).toContain("-$10");
+    expect(text).toContain("$810");
+    expect(text).toContain("$800");
   });
 });
 
