@@ -5,7 +5,7 @@ import { ApiError } from "../../backend/middleware/errorHandler";
 import { getDocumentBrand } from "../documents/branding";
 import { loadOrganizationPdfLogo } from "../documents/pdf-logo-storage";
 import { isValidSignatureDataUrl } from "../proposals/signatureValidation";
-import type { SendSnapshot } from "../proposals/sendClaims";
+import { frozenSnapshotTextState, type SendSnapshot } from "../proposals/sendClaims";
 import type { DocumentFrameBrand } from "../documents/frame";
 import { formatDocumentCurrency, formatDocumentDate, formatDocumentNumber } from "../documents/format";
 import {
@@ -53,13 +53,19 @@ export class ProposalGeneratorService {
     if (!estimate) throw new ApiError(404, `Estimate ${input.estimateId} not found`);
 
     const brand = await getDocumentBrand(input.orgId, input.companyName ?? estimate.project.organization?.name ?? "Your Company Name");
+    // Frozen company name wins over current Brand Studio settings:
+    // getDocumentBrand treats its argument as a fallback only.
+    // An explicitly frozen blank/null company name suppresses the live
+    // branding fallback; only an absent (legacy) field keeps it.
+    const frozenCompanyName = frozenSnapshotTextState(input.verifiedSnapshot, "companyName", undefined);
+    if (frozenCompanyName !== undefined) brand.companyName = frozenCompanyName ?? "";
     const logoImage = await loadOrganizationPdfLogo(input.orgId);
     const snapshot = input.verifiedSnapshot;
     const buffer = await renderEstimateProposalPdf(estimate, {
       brand,
       logoImage,
       showLineItemDetail: input.showLineItemDetail ?? false,
-      termsAndConditions: input.termsAndConditions ?? DEFAULT_TERMS,
+      termsAndConditions: input.termsAndConditions === null ? "" : input.termsAndConditions ?? DEFAULT_TERMS,
       scopeOfWork: input.scopeOfWork,
       assumptions: input.assumptions,
       exclusions: input.exclusions,
@@ -101,7 +107,9 @@ export class ProposalGeneratorService {
     });
     if (!proposal) throw new ApiError(404, `Proposal ${input.proposalId} not found`);
 
-    const brand = await getDocumentBrand(input.orgId, proposal.companyName ?? proposal.project.organization?.name ?? "Your Company Name");
+    const brand = await getDocumentBrand(input.orgId, frozenSnapshotTextState(input.verifiedSnapshot, "companyName", proposal.companyName) ?? proposal.project.organization?.name ?? "Your Company Name");
+    const frozenCompanyName = frozenSnapshotTextState(input.verifiedSnapshot, "companyName", undefined);
+    if (frozenCompanyName !== undefined) brand.companyName = frozenCompanyName ?? "";
     const logoImage = await loadOrganizationPdfLogo(input.orgId);
     // A caller-supplied schedule is the S102 frozen package (possibly []
     // for frozen-no-terms); only legacy/no-freeze renders read live terms.
@@ -193,7 +201,7 @@ interface ProposalWithRelations {
 
 export async function renderEstimateProposalPdf(
   estimate: EstimateWithRelations,
-  opts: { brand: DocumentFrameBrand; showLineItemDetail: boolean; termsAndConditions: string; scopeOfWork?: string; assumptions?: string; exclusions?: string; timeline?: string; priceLow?: number | null; priceHigh?: number | null; finalPrice?: number | null; paymentScheduleJson?: unknown; paymentTermsNote?: string | null; logoImage?: Buffer | null; acceptance?: ProposalAcceptance; projectImages?: Buffer[] | null; verifiedSnapshot?: SendSnapshot }
+  opts: { brand: DocumentFrameBrand; showLineItemDetail: boolean; termsAndConditions: string; scopeOfWork?: string | null; assumptions?: string | null; exclusions?: string | null; timeline?: string | null; priceLow?: number | null; priceHigh?: number | null; finalPrice?: number | null; paymentScheduleJson?: unknown; paymentTermsNote?: string | null; logoImage?: Buffer | null; acceptance?: ProposalAcceptance; projectImages?: Buffer[] | null; verifiedSnapshot?: SendSnapshot }
 ): Promise<Buffer> {
   const PDFDocument = await loadPDFDocument();
   return new Promise((resolve, reject) => {
@@ -255,9 +263,9 @@ export async function renderEstimateProposalPdf(
     writePhotoBlock(doc, fonts, opts.projectImages);
     // Selections and allowances live on proposals, not estimates: the
     // estimate path has no data for the section (F9-G3, project path only).
-    writeTextSection(doc, fonts, "Assumptions", opts.assumptions ?? "This proposal assumes currently documented site conditions and available access.");
-    writeTextSection(doc, fonts, "Exclusions", opts.exclusions ?? "Exclusions will be finalized before issue.");
-    writeTextSection(doc, fonts, "Estimated Timeline", opts.timeline ?? "Scheduling to be confirmed after scope approval.");
+    writeTextSection(doc, fonts, "Assumptions", opts.assumptions === null ? "" : opts.assumptions ?? "This proposal assumes currently documented site conditions and available access.");
+    writeTextSection(doc, fonts, "Exclusions", opts.exclusions === null ? "" : opts.exclusions ?? "Exclusions will be finalized before issue.");
+    writeTextSection(doc, fonts, "Estimated Timeline", opts.timeline === null ? "" : opts.timeline ?? "Scheduling to be confirmed after scope approval.");
     writePaymentScheduleSection(doc, fonts, opts.paymentScheduleJson, opts.paymentTermsNote);
     writeWarrantySection(doc, fonts, estimate.project.warrantyRecords);
     writeTextSection(doc, fonts, "Pricing Notes", "This estimate is presented as a client-facing proposal and may be refined if field conditions or selections change.");
@@ -335,15 +343,17 @@ export async function renderProjectProposalPdf(
                 : "Pricing in progress",
       },
     ]);
-    writeScopeSection(doc, fonts, proposal.scopeOfWork, proposal.estimate?.lineItems ?? null, proposal.showLineItemDetail ?? false);
+    // Frozen snapshot text wins over the live row (pages audit §5.3):
+    // a post-send scope edit is invisible until a re-gated resend.
+    writeScopeSection(doc, fonts, frozenSnapshotTextState(opts?.verifiedSnapshot, "scopeOfWork", proposal.scopeOfWork), proposal.estimate?.lineItems ?? null, opts?.verifiedSnapshot?.showLineItemDetail ?? proposal.showLineItemDetail ?? false);
     writePhotoBlock(doc, fonts, opts?.projectImages);
     writeSelectionsAndAllowances(doc, fonts, proposal.selections ?? [], proposal.allowances ?? []);
-    writeTextSection(doc, fonts, "Assumptions", proposal.assumptions ?? "This draft assumes currently documented site conditions and available access.");
-    writeTextSection(doc, fonts, "Exclusions", proposal.exclusions ?? "Exclusions will be finalized before issue.");
-    writeTextSection(doc, fonts, "Estimated Timeline", proposal.timeline ?? "Scheduling to be confirmed after scope approval.");
+    writeTextSection(doc, fonts, "Assumptions", frozenTextOrDefault(opts?.verifiedSnapshot, "assumptions", proposal.assumptions, "This draft assumes currently documented site conditions and available access."));
+    writeTextSection(doc, fonts, "Exclusions", frozenTextOrDefault(opts?.verifiedSnapshot, "exclusions", proposal.exclusions, "Exclusions will be finalized before issue."));
+    writeTextSection(doc, fonts, "Estimated Timeline", frozenTextOrDefault(opts?.verifiedSnapshot, "timeline", proposal.timeline, "Scheduling to be confirmed after scope approval."));
     writePaymentScheduleSection(doc, fonts, opts?.paymentScheduleJson ?? proposal.paymentScheduleJson, opts?.paymentTermsNote);
     writeWarrantySection(doc, fonts, proposal.project.warrantyRecords);
-    writeTextSection(doc, fonts, "Terms & Conditions", proposal.termsAndConditions ?? DEFAULT_TERMS);
+    writeTextSection(doc, fonts, "Terms & Conditions", frozenTextOrDefault(opts?.verifiedSnapshot, "termsAndConditions", proposal.termsAndConditions, DEFAULT_TERMS));
     writeAcceptanceBlock(doc, fonts, {
       signerName: proposal.signerName ?? null,
       signerEmail: proposal.signerEmail ?? null,
@@ -467,7 +477,12 @@ function writeScopeSection(
   const narrative = normalizeLineBreaks(scopeOfWork ?? "").trim();
   const lines = lineItems ?? [];
   if (!narrative && lines.length === 0) {
-    writeTextSection(doc, fonts, "Scope of Work", "Scope of work to be finalized after field verification.");
+    // `null` is an explicitly frozen null scope: suppress the section
+    // instead of substituting placeholder text. `undefined` (draft /
+    // legacy snapshot) keeps the placeholder.
+    if (scopeOfWork !== null) {
+      writeTextSection(doc, fonts, "Scope of Work", "Scope of work to be finalized after field verification.");
+    }
     return;
   }
   drawSectionHeading(doc, fonts, "Scope of Work", 40);
@@ -597,6 +612,21 @@ function writeWarrantySection(doc: any, fonts: CopperlineFonts, records?: Warran
     doc.font(fonts.body).fontSize(10).fillColor(BRAND.ink).text(detail, left, doc.y, { lineGap: 3 });
     doc.moveDown(0.7);
   }
+}
+
+/**
+ * Project-path text section value: frozen null/blank suppresses the
+ * section (empty content), an absent frozen field falls back to the
+ * live value, and only an unset live value gets the default text.
+ */
+function frozenTextOrDefault(
+  snapshot: SendSnapshot | null | undefined,
+  field: "assumptions" | "exclusions" | "timeline" | "termsAndConditions",
+  live: string | null,
+  defaultText: string,
+): string {
+  const state = frozenSnapshotTextState(snapshot, field, live);
+  return state === null ? "" : state ?? defaultText;
 }
 
 function writeTextSection(doc: any, fonts: CopperlineFonts, title: string, content: string) {

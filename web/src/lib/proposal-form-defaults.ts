@@ -42,3 +42,27 @@ export function resolveInitialProposalEstimateId(
     });
   return ready[0]?.id ?? "";
 }
+
+/**
+ * Scope/assumptions/exclusions/timeline defaults for the new-proposal
+ * form (pages audit §8). An estimate-backed proposal inherits the scope
+ * the estimate was built from — the project's saved scope, which the
+ * builder's Scope stage writes — instead of re-drafting from intake.
+ * Assumptions/exclusions/timeline have no estimate-side source, so they
+ * start blank for the contractor rather than carrying AI intake text
+ * into a customer document unseen. Intake-only creates keep the intake
+ * draft prefills, which are the only draft that path has.
+ */
+export function resolveProposalTextDefaults(input: {
+  estimateSelected: boolean;
+  projectScope: string | null | undefined;
+  draft: { scopeOfWork: string; assumptions: string; exclusions: string; timeline: string };
+}): { scopeOfWork: string; assumptions: string; exclusions: string; timeline: string } {
+  if (!input.estimateSelected) return { ...input.draft };
+  return {
+    scopeOfWork: input.projectScope?.trim() ? input.projectScope : "",
+    assumptions: "",
+    exclusions: "",
+    timeline: "",
+  };
+}

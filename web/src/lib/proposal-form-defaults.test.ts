@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
-import { resolveInitialProposalEstimateId, type ProposalEstimateOption } from "./proposal-form-defaults.ts";
+import { resolveInitialProposalEstimateId, resolveProposalTextDefaults, type ProposalEstimateOption } from "./proposal-form-defaults.ts";
 
 function estimate(overrides: Partial<ProposalEstimateOption> & { id: string }): ProposalEstimateOption {
   return { version: 1, status: "ready", ...overrides };
@@ -45,8 +45,39 @@ test("the new-proposal form preselects through the resolver (beta item #11)", as
     "utf8",
   );
   assert.match(form, /resolveInitialProposalEstimateId\(estimates, initialEstimateId\)/);
-  assert.match(form, /import \{ resolveInitialProposalEstimateId \} from "@\/lib\/proposal-form-defaults"/);
+  assert.match(form, /import \{ resolveInitialProposalEstimateId, resolveProposalTextDefaults \} from "@\/lib\/proposal-form-defaults"/);
   // The intake-only option stays available as an explicit choice; it is
   // just no longer the preselected default when a ready estimate exists.
   assert.match(form, /Use project intake only/);
+});
+
+test("estimate-backed text defaults inherit project scope, not the intake draft", () => {
+  const defaults = resolveProposalTextDefaults({
+    estimateSelected: true,
+    projectScope: "Demo and cleanout, cabinets stay.",
+    draft: { scopeOfWork: "AI intake scope", assumptions: "AI assumptions", exclusions: "AI exclusions", timeline: "AI timeline" },
+  });
+  assert.deepEqual(defaults, {
+    scopeOfWork: "Demo and cleanout, cabinets stay.",
+    assumptions: "",
+    exclusions: "",
+    timeline: "",
+  });
+});
+
+test("intake-only text defaults keep the intake draft prefills", () => {
+  const draft = { scopeOfWork: "AI intake scope", assumptions: "A", exclusions: "E", timeline: "T" };
+  assert.deepEqual(
+    resolveProposalTextDefaults({ estimateSelected: false, projectScope: "Project scope", draft }),
+    draft,
+  );
+});
+
+test("estimate-backed defaults blank the scope when the project has none saved", () => {
+  const defaults = resolveProposalTextDefaults({
+    estimateSelected: true,
+    projectScope: null,
+    draft: { scopeOfWork: "AI intake scope", assumptions: "", exclusions: "", timeline: "" },
+  });
+  assert.equal(defaults.scopeOfWork, "");
 });

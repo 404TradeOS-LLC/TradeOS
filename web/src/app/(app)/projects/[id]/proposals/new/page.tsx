@@ -45,7 +45,7 @@ export default async function NewProposalPage({ params, searchParams }: { params
     <div className="flex flex-col gap-6">
       <PageHeader
         title="Proposal Review"
-        description="Start with the AI draft, then tighten language, exclusions, and pricing before sending anything to the customer."
+        description="Confirm the scope and price from the finalized estimate, then create the draft. Nothing is sent to the customer from this page."
         backHref={`/projects/${id}`}
         backLabel="Back to project"
       />
@@ -59,6 +59,7 @@ export default async function NewProposalPage({ params, searchParams }: { params
           initialIdempotencyKey={randomUUID()}
           projectId={id}
           estimates={project.estimates}
+          projectScope={project.simpleScope}
           draft={draft}
           defaultTerms={defaultTerms}
           initialEstimateId={estimateId}

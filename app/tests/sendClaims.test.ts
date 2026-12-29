@@ -23,7 +23,7 @@ const mockPrisma = {
 
 jest.mock("../db/client", () => ({ prisma: mockPrisma }));
 
-import { buildSendClaimsForEstimate } from "../modules/proposals/sendClaims";
+import { buildSendClaimsForEstimate, frozenSnapshotText, parseVerifiedSnapshot } from "../modules/proposals/sendClaims";
 import {
   SOURCE_AUTHORITY_REGISTRY,
   type SourceAuthorityEntry,
@@ -602,4 +602,43 @@ describe("buildSendClaimsForEstimate", () => {
     expect(build.draftText).toBe("");
     expect(build.snapshot.lines).toHaveLength(0);
   });
+  it("freezes customer-visible text into the snapshot alongside the amounts", async () => {
+    const build = await buildSendClaimsForEstimate({
+      proposalId: "proposal-1",
+      estimate: null,
+      lines: [],
+      proposalAmounts: { finalPrice: 970, priceLow: null, priceHigh: null, allowances: [] },
+      proposalText: {
+        companyName: "Example Contracting",
+        showLineItemDetail: true,
+        scopeOfWork: "Demo and cleanout.",
+        assumptions: null,
+        exclusions: "Cabinets stay.",
+        timeline: "2 to 5 working days",
+        termsAndConditions: null,
+      },
+      orgId: ORG_ID,
+      now: NOW,
+    });
+
+    expect(build.snapshot.scopeOfWork).toBe("Demo and cleanout.");
+    expect(build.snapshot.timeline).toBe("2 to 5 working days");
+    expect(build.snapshot.assumptions).toBeNull();
+    expect(build.snapshot.showLineItemDetail).toBe(true);
+    // Frozen null wins over a later live edit; absent field (legacy
+    // snapshot) falls back to live.
+    expect(frozenSnapshotText(build.snapshot, "assumptions", "Edited after send")).toBeNull();
+    expect(frozenSnapshotText(build.snapshot, "scopeOfWork", "Edited after send")).toBe("Demo and cleanout.");
+    const legacy = parseVerifiedSnapshot({
+      verifiedSnapshot: { version: 1, proposalId: "proposal-1", lines: [] },
+    });
+    expect(legacy).not.toBeNull();
+    expect(frozenSnapshotText(legacy, "scopeOfWork", "Live scope")).toBe("Live scope");
+    // Malformed frozen text normalizes to frozen null, never a non-string.
+    const malformed = parseVerifiedSnapshot({
+      verifiedSnapshot: { version: 1, proposalId: "proposal-1", lines: [], scopeOfWork: 42 },
+    });
+    expect(malformed?.scopeOfWork).toBeNull();
+  });
+
 });

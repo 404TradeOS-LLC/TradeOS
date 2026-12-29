@@ -12,6 +12,7 @@ import {
   frozenPaymentScheduleRows,
   latestFrozenPaymentTerms,
 } from "../payment-terms/snapshot";
+import { frozenSnapshotText, latestVerifiedSnapshot } from "../proposals/sendClaims";
 
 const DEFAULT_TERMS =
   "This contract incorporates the accepted proposal in full. Work will proceed as scoped, with any changes " +
@@ -33,7 +34,14 @@ export class ContractsService {
     if (normalizeProposalStatus(proposal.status) !== "accepted") throw new ApiError(409, `Proposal ${input.proposalId} must be accepted before a contract can be created`);
     if (proposal.finalPrice == null) throw new ApiError(409, `Proposal ${input.proposalId} must have a final price before a contract can be created`);
 
-    const termsText = input.termsText ?? proposal.termsAndConditions ?? DEFAULT_TERMS;
+    // Contract carries the text the customer accepted (frozen at the
+    // gated send, frozen nulls included), never unsent live edits;
+    // legacy snapshots without text fields fall back to live.
+    const frozenSnapshot = latestVerifiedSnapshot(proposal.deliveries ?? []);
+    const termsText =
+      input.termsText ??
+      frozenSnapshotText(frozenSnapshot, "termsAndConditions", proposal.termsAndConditions) ??
+      DEFAULT_TERMS;
     // S102: contract references the frozen billing plan instead of keeping a
     // second schedule copy to drift; cent amounts snapshot for the record.
     const billingPlan = input.orgId
@@ -46,11 +54,11 @@ export class ContractsService {
       proposalId: proposal.id,
       projectId: proposal.projectId,
       contractAmount: Number(proposal.finalPrice),
-      companyName: proposal.companyName,
-      scopeOfWork: proposal.scopeOfWork,
-      assumptions: proposal.assumptions,
-      exclusions: proposal.exclusions,
-      timeline: proposal.timeline,
+      companyName: frozenSnapshotText(frozenSnapshot, "companyName", proposal.companyName),
+      scopeOfWork: frozenSnapshotText(frozenSnapshot, "scopeOfWork", proposal.scopeOfWork),
+      assumptions: frozenSnapshotText(frozenSnapshot, "assumptions", proposal.assumptions),
+      exclusions: frozenSnapshotText(frozenSnapshot, "exclusions", proposal.exclusions),
+      timeline: frozenSnapshotText(frozenSnapshot, "timeline", proposal.timeline),
       paymentSchedule: frozenTerms.found
         ? frozenPaymentScheduleRows(frozenTerms.terms)
         : proposal.paymentScheduleJson,

@@ -6,6 +6,7 @@ import { createElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import * as jsxRuntime from "react/jsx-runtime";
 import ts from "typescript";
+import { resolveProposalInvestment, resolveProposalSnapshotText } from "../../lib/proposal-investment.ts";
 
 // GAP-1 (S059): the four customer-portal detail pages used to let a portal
 // fetch failure (expired/invalid session) escape as an uncaught throw, which
@@ -78,6 +79,9 @@ function stubRequire(specifier: string) {
       closeoutStatusLabel: (status: string) => status,
       closeoutArtifactStateLabel: (state: string) => state,
     };
+  }
+  if (specifier === "@/lib/proposal-investment") {
+    return { resolveProposalInvestment, resolveProposalSnapshotText };
   }
   if (specifier === "@/lib/utils") return { cn: (...parts: Array<unknown>) => parts.filter(Boolean).join(" ") };
   if (specifier === "@/app/(app)/projects/[id]/contracts/[contractId]/sign-form") {

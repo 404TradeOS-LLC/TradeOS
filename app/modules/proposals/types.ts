@@ -16,6 +16,14 @@ export interface ProposalSelectionDTO {
   sortOrder: number;
   createdAt: string;
   updatedAt: string;
+  /**
+   * The parent proposal's revision after a child mutation (create/update
+   * responses only): the staff editor adopts exactly this token after its
+   * own selection/allowance change, so unsaved editor fields survive the
+   * revalidation without adopting another writer's revision. Omitted on
+   * list/read representations.
+   */
+  proposalUpdatedAt?: string;
 }
 
 export interface ProposalAllowanceDTO {
@@ -26,6 +34,8 @@ export interface ProposalAllowanceDTO {
   sortOrder: number;
   createdAt: string;
   updatedAt: string;
+  /** Parent proposal revision after a child mutation; see ProposalSelectionDTO. */
+  proposalUpdatedAt?: string;
 }
 
 export interface CreateProposalSelectionInput {
@@ -33,6 +43,15 @@ export interface CreateProposalSelectionInput {
   detail?: string | null;
   status?: ProposalSelectionStatus;
   dueDate?: string | null;
+  /**
+   * Optimistic concurrency: the proposal revision the staff editor
+   * rendered. When supplied, the child write refuses with 409
+   * `proposal_revision_conflict` if another writer advanced the proposal
+   * first — that refusal is what lets the editor safely adopt the
+   * returned `proposalUpdatedAt` after its own child change. Omitted by
+   * older clients, which keep the previous unguarded behavior.
+   */
+  expectedUpdatedAt?: string;
 }
 
 export interface UpdateProposalSelectionInput {
@@ -40,16 +59,27 @@ export interface UpdateProposalSelectionInput {
   detail?: string | null;
   status?: ProposalSelectionStatus;
   dueDate?: string | null;
+  /** See CreateProposalSelectionInput.expectedUpdatedAt. */
+  expectedUpdatedAt?: string;
 }
 
 export interface CreateProposalAllowanceInput {
   description: string;
   amount: number;
+  /** See CreateProposalSelectionInput.expectedUpdatedAt. */
+  expectedUpdatedAt?: string;
 }
 
 export interface UpdateProposalAllowanceInput {
   description?: string;
   amount?: number;
+  /** See CreateProposalSelectionInput.expectedUpdatedAt. */
+  expectedUpdatedAt?: string;
+}
+
+/** Delete child-mutation result: the parent revision after the bump. */
+export interface ProposalChildDeleteResult {
+  proposalUpdatedAt: string;
 }
 
 export interface ProposalQueueFilters {
@@ -113,6 +143,19 @@ export interface CreateProposalInput {
   // activity event on a fresh create; never part of the idempotency hash,
   // so a retry with or without the flag still replays the same draft.
   confirmedNoMatch?: boolean;
+}
+
+export interface UpdateProposalInput extends Omit<CreateProposalInput, "estimateId" | "projectId" | "confirmedNoMatch"> {
+  /**
+   * Optimistic concurrency (pages audit §5.3): the proposal revision
+   * (updatedAt ISO string) the editor rendered. When supplied, the
+   * update refuses with 409 `proposal_revision_conflict` if another
+   * tab/staff edit (or a selections/allowances change, which bumps the
+   * revision) landed first, instead of silently last-write-wins on
+   * price/scope/terms. Omitted by older clients — the accepted/contract
+   * immutability predicate remains the guard then.
+   */
+  expectedUpdatedAt?: string;
 }
 
 export interface ProposalDTO {

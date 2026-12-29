@@ -101,7 +101,7 @@ describe("ContractsService", () => {
       finalPrice: 1000,
       companyName: "Canonical Builders",
       scopeOfWork: "Build the agreed scope.",
-      assumptions: null,
+      assumptions: "Edited after send",
       exclusions: null,
       timeline: null,
       // Live mirror edited to 50/50 after send; frozen package is 30/70.
@@ -112,6 +112,14 @@ describe("ContractsService", () => {
       deliveries: [
         {
           metadataJson: {
+            verifiedSnapshot: {
+              version: 1,
+              proposalId: "proposal-1",
+              lines: [],
+              scopeOfWork: "Frozen accepted scope.",
+              assumptions: null,
+              termsAndConditions: "Frozen terms",
+            },
             paymentTerms: {
               totalCents: 100000,
               paymentTermsNote: null,
@@ -140,6 +148,10 @@ describe("ContractsService", () => {
     const service = new ContractsService();
     await service.create({ orgId: "org-1", actorUserId: "user-1", actorRole: "admin", proposalId: "proposal-1" });
     const snapshot = mockPrisma.contract.create.mock.calls[0][0].data.snapshotJson;
+    // Frozen text wins over unsent live edits, frozen null included.
+    expect(snapshot.scopeOfWork).toBe("Frozen accepted scope.");
+    expect(snapshot.assumptions).toBeNull();
+    expect(mockPrisma.contract.create.mock.calls[0][0].data.termsText).toBe("Frozen terms");
     expect(snapshot.paymentSchedule).toEqual([
       expect.objectContaining({ label: "Deposit", amountCents: 30000 }),
       expect.objectContaining({ label: "Balance", amountCents: 70000 }),
