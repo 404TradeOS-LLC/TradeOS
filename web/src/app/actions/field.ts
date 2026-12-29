@@ -54,10 +54,8 @@ export async function transitionFieldJobAction(_previous: FieldActionState, form
   redirect(`/field?job=${encodeURIComponent(jobId)}&updated=1`);
 }
 
-export async function addFieldJobNoteAction(_previous: FieldActionState, formData: FormData): Promise<FieldActionState> {
+async function saveFieldJobNote(jobId: string, body: string, clientMutationId?: string): Promise<FieldActionState> {
   const token = await getSessionToken();
-  const jobId = String(formData.get("jobId") ?? "").trim();
-  const body = String(formData.get("body") ?? "").trim();
 
   if (!token) return { error: "Authentication is required." };
   if (!jobId || !body) return { error: "Write a note before saving." };
@@ -67,12 +65,34 @@ export async function addFieldJobNoteAction(_previous: FieldActionState, formDat
     await apiFetch(`/api/v1/jobs/${jobId}/notes`, {
       method: "POST",
       token,
-      body: JSON.stringify({ body }),
+      body: JSON.stringify(clientMutationId ? { body, clientMutationId } : { body }),
     });
   } catch (error) {
     return { error: actionErrorMessage(error, { action: "addFieldJobNoteAction", jobId }, { fallbackMessage: "Unable to save this note." }) };
   }
 
   revalidatePath("/field");
+  return undefined;
+}
+
+export async function addFieldJobNoteAction(_previous: FieldActionState, formData: FormData): Promise<FieldActionState> {
+  const jobId = String(formData.get("jobId") ?? "").trim();
+  const body = String(formData.get("body") ?? "").trim();
+
+  const result = await saveFieldJobNote(jobId, body);
+  if (result?.error) return result;
+
   redirect(`/field?job=${encodeURIComponent(jobId)}&updated=1`);
+}
+
+/**
+ * Flush one note from the on-device field outbox (dark slice, gated by
+ * FIELD_OFFLINE_QUEUE_ENABLED outside production). Same session, tenant,
+ * and validation gates as the note form; the only difference is no
+ * redirect, so a background flush never hijacks the page the contractor
+ * is looking at. A returned error is a definitive refusal the outbox
+ * parks for review; a thrown transport failure never reaches here.
+ */
+export async function flushFieldJobNoteAction(jobId: string, body: string, clientMutationId?: string): Promise<FieldActionState> {
+  return saveFieldJobNote(jobId.trim(), body.trim(), clientMutationId?.trim() || undefined);
 }

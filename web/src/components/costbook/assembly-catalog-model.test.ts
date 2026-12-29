@@ -148,3 +148,28 @@ test("D1 near-matches sort after compatible, stable, with do-not-substitute deta
   assert.match(nearMatchDetail(reasons), /^Do not substitute — Expected CY; found SF/);
   assert.deepEqual(orderMappingPickerOptions(undefined, [near, ok1]).map((i) => i.id), ["near", "ok1"]);
 });
+
+test("summarizes mapped price freshness with the D2 stale label (#518)", async () => {
+  const { summarizeMappedPriceFreshness } = await import("./assembly-catalog-model.ts");
+  const stale = summarizeMappedPriceFreshness([
+    item({ priceFreshness: { state: "stale", label: "x", supplierPriceAgeDays: 120, laborRateAgeDays: null } }),
+    item({ priceFreshness: { state: "current", label: "Price current", supplierPriceAgeDays: 5, laborRateAgeDays: null } }),
+    item({}),
+    item({ priceFreshness: null }),
+  ]);
+  assert.deepEqual(
+    { stale: stale.stale, current: stale.current, unevaluated: stale.unevaluated },
+    { stale: 1, current: 1, unevaluated: 2 },
+  );
+  assert.match(stale.warningLabel ?? "", /confirm before quoting/);
+
+  const unverifiedOnly = summarizeMappedPriceFreshness([
+    item({ priceFreshness: { state: "unverified", label: "x", supplierPriceAgeDays: null, laborRateAgeDays: null } }),
+  ]);
+  assert.match(unverifiedOnly.warningLabel ?? "", /Unverified price/);
+
+  const clean = summarizeMappedPriceFreshness([
+    item({ priceFreshness: { state: "current", label: "Price current", supplierPriceAgeDays: 1, laborRateAgeDays: null } }),
+  ]);
+  assert.equal(clean.warningLabel, null);
+});

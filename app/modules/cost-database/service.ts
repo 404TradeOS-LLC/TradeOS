@@ -3,6 +3,7 @@ import { ApiError } from "../../backend/middleware/errorHandler";
 import { pageCatalogRows, type CatalogPage, type CatalogQuery } from "../shared/catalog-query";
 import { mergeReferenceResults, pageReferenceResults, searchAllReferenceCostItems, searchReferenceCostItems } from "../costbook/knowledgeReferenceSearch";
 import { laborCost, adjustedMaterialCost, equipmentCost, round2 } from "../estimate-engine/formulas";
+import { deriveCatalogPriceFreshness } from "../costbook/catalogPriceFreshness";
 import {
   BulkImportCostItemRow,
   BulkImportResult,
@@ -103,6 +104,10 @@ export class CostDatabaseService {
         equipmentId: true,
         subcontractorId: true,
         isActive: true,
+        // D1/D2 freshness evidence for the assembly catalog (#518):
+        // dated supplier price + labor-rate update, nothing priced here.
+        material: { select: { lastPriceUpdate: true } },
+        laborRate: { select: { updatedAt: true } },
       },
     });
     return rows.map(toDTO);
@@ -377,6 +382,8 @@ function toDTO(row: {
   equipmentId: string | null;
   subcontractorId: string | null;
   isActive: boolean;
+  material?: { lastPriceUpdate: Date | null } | null;
+  laborRate?: { updatedAt: Date } | null;
 }): CostItemDTO {
   return {
     id: row.id,
@@ -391,6 +398,17 @@ function toDTO(row: {
     equipmentId: row.equipmentId,
     subcontractorId: row.subcontractorId,
     isActive: row.isActive,
+    // Only evaluated when the query loaded the dated-price relations
+    // (search); other paths omit the signal rather than guessing.
+    ...(row.material !== undefined || row.laborRate !== undefined
+      ? {
+          priceFreshness: deriveCatalogPriceFreshness({
+            hasMaterialPrice: row.material != null,
+            materialLastPriceUpdate: row.material?.lastPriceUpdate ?? null,
+            laborRateUpdatedAt: row.laborRate?.updatedAt ?? null,
+          }),
+        }
+      : {}),
   };
 }
 

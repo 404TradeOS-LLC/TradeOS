@@ -130,6 +130,7 @@ export type ConnectEventAction =
   | "refund_confirmed"
   | "refund_updated" // refund.created/updated/failed: terminal states preserved
   | "dispute_opened"
+  | "dispute_updated"
   | "dispute_closed"
   | "account_updated"
   | "ignore";
@@ -159,6 +160,10 @@ export function classifyConnectEvent(type: string, object: Record<string, unknow
       return "refund_updated";
     case "charge.dispute.created":
       return "dispute_opened";
+    case "charge.dispute.updated":
+    case "charge.dispute.funds_withdrawn":
+    case "charge.dispute.funds_reinstated":
+      return "dispute_updated";
     case "charge.dispute.closed":
       return "dispute_closed";
     case "account.updated":
@@ -199,4 +204,110 @@ export function mapRefundStatus(stripeStatus: string | undefined): RefundStatus 
  * event order (async success can precede the processing event). */
 export function methodFromChargeType(type: string | undefined): "ach" | "card" {
   return type === "us_bank_account" ? "ach" : "card";
+}
+
+
+// ---------------------------------------------------------------------------
+// S103 disputes (design approved 2026-12-26, sandbox-only, NOT live-enabled).
+// Embedded calls: owner/admin card + banner; evidence handled by Stripe
+// link-out (no evidence upload in TradeOS); the customer portal stays
+// silent while a dispute is open; re-requesting payment after a lost
+// dispute is gated on an explicit owner/admin confirmation and NEVER
+// auto-sends. Livemode fence unchanged/OFF.
+// ---------------------------------------------------------------------------
+
+/** Stripe dispute statuses (charge.dispute.* object.status). */
+export const DISPUTE_STATUSES = [
+  "warning_needs_response",
+  "warning_under_review",
+  "warning_closed",
+  "needs_response",
+  "under_review",
+  "charge_refunded",
+  "won",
+  "lost",
+] as const;
+export type DisputeStatus = (typeof DISPUTE_STATUSES)[number];
+
+const OPEN_DISPUTE_STATUSES: ReadonlySet<string> = new Set([
+  "warning_needs_response",
+  "warning_under_review",
+  "needs_response",
+  "under_review",
+]);
+
+/** Unknown statuses fail closed as "open": silence/gating beats leaking. */
+export function isOpenDisputeStatus(status: string): boolean {
+  if ((DISPUTE_STATUSES as readonly string[]).includes(status)) {
+    return OPEN_DISPUTE_STATUSES.has(status);
+  }
+  return true;
+}
+
+export type DisputePresentationState =
+  | "action_needed" // evidence due; owner/admin must respond in Stripe
+  | "under_review" // evidence submitted / bank reviewing; wait
+  | "won"
+  | "lost"
+  | "closed_other"; // warning_closed / charge_refunded
+
+export function disputePresentationState(status: string): DisputePresentationState {
+  switch (status) {
+    case "needs_response":
+    case "warning_needs_response":
+      return "action_needed";
+    case "under_review":
+    case "warning_under_review":
+      return "under_review";
+    case "won":
+      return "won";
+    case "lost":
+      return "lost";
+    default:
+      // warning_closed, charge_refunded, and anything unknown that is not
+      // open per isOpenDisputeStatus. Unknown-open maps to action_needed
+      // so it can never render as quietly resolved.
+      return isOpenDisputeStatus(status) ? "action_needed" : "closed_other";
+  }
+}
+
+/** Human reason label; raw Stripe reason codes stay visible for audit. */
+export function disputeReasonLabel(reason: string | null | undefined): string {
+  if (!reason) return "Reason not provided by Stripe";
+  return reason.replaceAll("_", " ").replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+export type ReRequestDecision =
+  | { ok: true; autoSend: false; requiresExplicitConfirmation: true }
+  | {
+      ok: false;
+      autoSend: false;
+      reason:
+        | "dispute_still_open"
+        | "dispute_not_lost"
+        | "no_balance_due"
+        | "already_re_requested"
+        | "confirmation_required";
+    };
+
+/**
+ * Gated re-request (design call): only a CLOSED, LOST dispute with a real
+ * reopened balance may be re-requested, only once, and only with an
+ * explicit owner/admin confirmation. This decision NEVER sends anything;
+ * the actual invoice send stays the existing manual owner action.
+ */
+export function decideDisputeReRequest(input: {
+  status: string;
+  balanceDueCents: number;
+  alreadyReRequested: boolean;
+  confirmed: boolean;
+}): ReRequestDecision {
+  if (isOpenDisputeStatus(input.status)) return { ok: false, autoSend: false, reason: "dispute_still_open" };
+  if (input.status !== "lost") return { ok: false, autoSend: false, reason: "dispute_not_lost" };
+  if (input.alreadyReRequested) return { ok: false, autoSend: false, reason: "already_re_requested" };
+  if (!Number.isInteger(input.balanceDueCents) || input.balanceDueCents <= 0) {
+    return { ok: false, autoSend: false, reason: "no_balance_due" };
+  }
+  if (!input.confirmed) return { ok: false, autoSend: false, reason: "confirmation_required" };
+  return { ok: true, autoSend: false, requiresExplicitConfirmation: true };
 }

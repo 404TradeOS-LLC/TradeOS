@@ -317,3 +317,44 @@ export async function collectPagedCatalogItems<T extends { id: string }>(
   } while (cursor !== null && pages < maxPages);
   return [...byId.values()];
 }
+
+/**
+ * D1/D2 price-freshness summary over the currently mapped Cost Items
+ * (issue #518). Pure presentation over the `priceFreshness` signal the
+ * search endpoint attaches; it never re-derives freshness, reprices, or
+ * blocks install. Items whose signal is absent (not evaluated, e.g.
+ * reuse-applied) or null (no dated price backs them) are counted as
+ * `unevaluated`, never as current — the preview must not claim a price
+ * is fresh when nothing checked it.
+ */
+export interface MappedPriceFreshnessSummary {
+  stale: number;
+  unverified: number;
+  current: number;
+  unevaluated: number;
+  /** D2 label to surface when any mapped price is stale/unverified. */
+  warningLabel: string | null;
+}
+
+export function summarizeMappedPriceFreshness(
+  items: readonly Pick<CostItemCatalogRecord, "priceFreshness">[],
+): MappedPriceFreshnessSummary {
+  const summary: MappedPriceFreshnessSummary = {
+    stale: 0, unverified: 0, current: 0, unevaluated: 0, warningLabel: null,
+  };
+  for (const item of items) {
+    const freshness = item.priceFreshness;
+    if (!freshness) summary.unevaluated += 1;
+    else if (freshness.state === "stale") summary.stale += 1;
+    else if (freshness.state === "unverified") summary.unverified += 1;
+    else summary.current += 1;
+  }
+  if (summary.stale > 0) {
+    summary.warningLabel =
+      "Stale price — unverified, reference data, confirm before quoting";
+  } else if (summary.unverified > 0) {
+    summary.warningLabel =
+      "Unverified price — no dated supplier record, confirm before quoting";
+  }
+  return summary;
+}
