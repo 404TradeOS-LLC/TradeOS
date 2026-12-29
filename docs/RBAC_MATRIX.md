@@ -33,6 +33,8 @@ Legacy compatibility mappings:
 
 Legacy roles are compatibility inputs only. New documentation and new product claims must use the canonical role names.
 
+Role coherence (audit findings 7/8/19, Dec 27, 2026, held draft): dispatcher is scheduler-only — `company.manage`/`settings.manage` are owner/admin only, so `requireOrgAdmin()` no longer admits dispatcher/estimator to billing checkout/portal, Athena organization policy, feature flags, settings update, Brand Studio writes, or company-profile update; `dispatch.manage` scheduling is retained. Admin passes every CRM role gate (equipment, service agreements, import, company read, notes, payments). `requireRoles()` normalizes estimator→dispatcher; viewer is never normalized to technician on write gates (read-only, proven by closeout/project-task tests). Expenses: reads `billing.read`, create/update/receipt owner/admin/dispatcher/technician (estimator denied, matching jobs-RLS visibility), void owner/admin only. Technicians capture photos (image only) and site visits only on actively assigned jobs (no scheduling/rescheduling, no deletes), backed by policy-only migration `20261227120000_role_coherence_technician_capture` (manifest 117). DB residue: `current_app_can_administer()` still admits dispatcher for tables that use it directly; the API gate above is the enforced boundary until a follow-up RLS narrowing.
+
 ## Shared permission model
 
 Shared permission keys from `app/domain/contracts.ts`:
@@ -56,7 +58,7 @@ Shared permission keys from `app/domain/contracts.ts`:
 
 | Module | owner | admin | dispatcher | technician |
 | --- | --- | --- | --- | --- |
-| Team and organization management | Full | Full except ownership transfer semantics | Company/settings oriented management only where granted by shared permissions | No |
+| Team and organization management | Full | Full except ownership transfer semantics | No (scheduler-only) | No |
 | CRM and projects | Read/write | Read/write | Read/write | Read-only |
 | Jobs and scheduling | Full including overrides | Full including overrides | Manages dispatch and assignments without owner-only overrides | Field-scoped access only |
 | Proposals, contracts, invoices | Full | Full | Operational document and billing support | Read-only |
@@ -64,7 +66,7 @@ Shared permission keys from `app/domain/contracts.ts`:
 | Structured AI estimator draft/apply | Full through `billing.write` | Full through `billing.write` | Operational estimating support through `billing.write` | No write access |
 | Costbook workspace foundation | Full through `costbook.read`/`costbook.write`/`costbook.manage` | Full through `costbook.read`/`costbook.write`/`costbook.manage` | Read-only through `costbook.read` | Read-only through `costbook.read` |
 | Notes and activity | Full | Full | Full | Can write notes and read activity |
-| Brand Studio and settings | Full | Full | Supported through `settings.manage` and `company.manage` | No |
+| Brand Studio and settings | Full | Full | No | No |
 
 Costbook hierarchy PATCH operations intentionally split ordinary editing from lifecycle control. Changes to Division, Category, or Subcategory fields such as `code`, `name`, and `sortOrder` require `costbook.write`; any PATCH that includes `isActive` additionally requires `costbook.manage`, matching the existing manage-only DELETE/deactivation boundary. Owner/admin currently hold both permissions, but this distinction is enforced independently so a future write-only Costbook role cannot activate or deactivate hierarchy records.
 
@@ -97,7 +99,7 @@ Project status changes (`PATCH /api/v1/projects/:id/status`) require `crm.write`
   Athena have no refund path), and every entry point fails closed unless
   the sandbox fence (`PORTAL_PAYMENTS_SANDBOX=true`, `sk_test_` key,
   non-production) is configured — live keys refused, production disabled
-- the Resend delivery journal (`email_delivery_messages`, `email_delivery_events`) has no API surface and no role permission: no staff role can read or write it through the API, tenant reads are org-scoped at the database boundary, user-wide password-reset rows are visible to no tenant, and writes are server-only behind the transaction-local `app.resend_webhook` flag set inside the verified-webhook store transaction. A bounce or complaint only sets a `suppression_candidate` flag; no delivery suppression is performed from it (see `docs/modules/resend-delivery-suppression-policy.md`)
+- the Resend delivery journal (`email_delivery_messages`, `email_delivery_events`) has no API surface and no role permission: no staff role can read or write it through the API, tenant reads are org-scoped at the database boundary, user-wide password-reset rows are visible to no tenant, and writes are server-only through `tradeos_private` SECURITY DEFINER functions (#927 P1; the former switchable `app.resend_webhook` GUC policies are dropped, so setting that flag gains a session nothing). A bounce or complaint only sets a `suppression_candidate` flag; no delivery suppression is performed from it (see `docs/modules/resend-delivery-suppression-policy.md`)
 - request headers cannot select or impersonate a tenant
 - S018 authentication hardening preserves these role boundaries. ADR-010 adds a separate non-staff customer portal principal; it is not a canonical staff role, cannot reach staff routes, and does not expand the staff permission matrix.
 - Locally issued access JWTs now carry configured `AUTH_ISSUER`/`AUTH_AUDIENCE` values so signer and verifier agree on `iss`/`aud`; this restores authentication validity only and does not add, remove, or broaden any role or permission.
@@ -116,6 +118,8 @@ Project status changes (`PATCH /api/v1/projects/:id/status`) require `crm.write`
 - Background/operator jobs identify their actor by user and organization, not by a supplied role. `runWithBackgroundDatabaseSession` re-verifies active membership, derives the role, and now passes that resolved `AuthContext` to the operation callback. Jones & Sons candidate ingestion still requires `costbook.write`, while the existing Costbook candidate RLS write policy remains an independent database enforcement layer.
 
 KNOWN-GAP Lane 3 (2026-12-19, migration `20261219070000_known_gap_lane3_rls_hardening`) aligns the DB layer with the matrix above without changing any permission grant: technician sessions can no longer insert/update/delete customers, projects, project files, estimates, proposals, contracts, change orders, invoices, payments or site visits through RLS (operations-writer predicate owner/admin/dispatcher/estimator; technician notes/activity writes preserved); dispatcher sessions can no longer write organization memberships or other users' rows (team administration is owner/admin at both the service and RLS layers, dispatcher membership reads for dispatch/crew pickers preserved); user creation is provisioning-plane only; and crew write policies use the service manager set owner/admin/dispatcher, so legacy estimator crew writes deny consistently. Dispatcher company/settings/brand writes through `current_app_can_administer()` are unchanged.
+
+can_write residue narrowing (2026-12-21, Billy approved Option 1; migration `20261221090000_current_app_can_write_residue_narrowing`, manifest 107) closes the 28 policies / 27 tables Dec 19 left on `current_app_can_write()` without redefining the helper: Bucket A operations writer (owner/admin/dispatcher/estimator) for change-order line items, proposal selections/allowances/deliveries, invoice deliveries, contract events, service addresses/agreements, customer equipment, project tasks (already technician-excluded; assigned-technician update carve-out unchanged), tags, tag assignments and attachments; Bucket B costbook manage (owner/admin) for suppliers, subcontractors, regions, cost items and Davis-Bacon determinations/rates (dispatcher/estimator are costbook.read-only); Bucket C owner/admin for feature flags and operations for portal-session staff read/mint; Bucket D action splits keeping technician field writes — comment/activity insert (comment update/delete author-or-operations, activity append-only below owner/admin), per-user recent items/saved views, and org-inbox notifications (creator-bound insert, can_write mark-read update, operations delete; no recipient column exists). Supplier price-update enqueue narrows to operations. Ten residue tables plus portal sessions now carry policy-matrix behavioral cells; the rest are covered by `can-write-residue.rls.integration.ts`.
 
 ## Assigned-technician restrictions
 

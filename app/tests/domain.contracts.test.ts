@@ -69,9 +69,9 @@ describe("hasAnyPermission", () => {
     expect(hasAnyPermission("technician", orgAdminPermissions)).toBe(false);
   });
 
-  it("grants legacy roles that map to one of the permissions (dispatcher, estimator)", () => {
-    expect(hasAnyPermission("dispatcher", orgAdminPermissions)).toBe(true);
-    expect(hasAnyPermission("estimator", orgAdminPermissions)).toBe(true);
+  it("denies dispatcher/estimator: scheduler-only, org admin is owner/admin", () => {
+    expect(hasAnyPermission("dispatcher", orgAdminPermissions)).toBe(false);
+    expect(hasAnyPermission("estimator", orgAdminPermissions)).toBe(false);
   });
 
   it("denies the legacy viewer role, which has none of the three permissions", () => {

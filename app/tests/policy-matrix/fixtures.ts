@@ -143,6 +143,17 @@ export async function seedPolicyMatrixFixtures(
   const emailEvtA = id();
   const membershipTech = id();
   const membershipOwner = id();
+  // Dec 21 can_write residue narrowing: behavioral promotion targets.
+  const coLineA = id();
+  const flagA = id();
+  const tagA = id();
+  const attachmentA = id();
+  const commentA = id();
+  const activityA = id();
+  const notificationA = id();
+  const recentA = id();
+  const savedViewA = id();
+  const supplierA = id();
 
   const q = (sql: string, params: unknown[] = []) => admin.query(sql, params);
 
@@ -358,6 +369,45 @@ export async function seedPolicyMatrixFixtures(
     [emailEvtA, orgA, `svix-${id()}`, "a".repeat(64)]
   );
 
+  await q(
+    `insert into change_order_line_items (id, change_order_id, description, quantity, unit_cost, line_cost)
+     values ($1, $2, 'co line', 1, 10, 10)`,
+    [coLineA, coA]
+  );
+  await q(`insert into feature_flags (id, org_id, key) values ($1, $2, 'pm-flag')`, [flagA, orgA]);
+  await q(`insert into tags (id, org_id, name, slug) values ($1, $2, 'PM Tag', 'pm-tag')`, [tagA, orgA]);
+  await q(
+    `insert into attachments (id, org_id, entity_type, entity_id, kind, file_name, file_url, uploaded_by_user_id)
+     values ($1, $2, 'project', $3, 'document', 'pm.pdf', 'pm://att', $4)`,
+    [attachmentA, orgA, projectA, users.owner]
+  );
+  await q(
+    `insert into comments (id, org_id, entity_type, entity_id, body, author_user_id)
+     values ($1, $2, 'project', $3, 'pm comment', $4)`,
+    [commentA, orgA, projectA, users.owner]
+  );
+  await q(
+    `insert into activity_events (id, org_id, entity_type, entity_id, event_type, title, actor_user_id)
+     values ($1, $2, 'project', $3, 'pm.event', 'PM event', $4)`,
+    [activityA, orgA, projectA, users.owner]
+  );
+  await q(
+    `insert into notifications (id, org_id, entity_type, entity_id, category, title, body, created_by_user_id)
+     values ($1, $2, 'project', $3, 'crew_update', 'PM note', 'body', $4)`,
+    [notificationA, orgA, projectA, users.owner]
+  );
+  await q(
+    `insert into recent_items (id, org_id, user_id, entity_type, entity_id, title, href)
+     values ($1, $2, $3, 'project', $4, 'PM recent', '/pm')`,
+    [recentA, orgA, users.owner, projectA]
+  );
+  await q(
+    `insert into saved_views (id, org_id, entity_type, name, filter_json, created_by_user_id)
+     values ($1, $2, 'project', 'PM view', '{}', $3)`,
+    [savedViewA, orgA, users.owner]
+  );
+  await q(`insert into suppliers (id, org_id, name) values ($1, $2, 'PM Supplier')`, [supplierA, orgA]);
+
   const targets: Record<string, [string, string]> = {
     organizations: ["id", orgA],
     organization_memberships: ["id", membershipTech],
@@ -399,6 +449,16 @@ export async function seedPolicyMatrixFixtures(
     athena_action_idempotency: ["id", idemA],
     email_delivery_messages: ["id", emailMsgA],
     email_delivery_events: ["id", emailEvtA],
+    change_order_line_items: ["id", coLineA],
+    feature_flags: ["id", flagA],
+    tags: ["id", tagA],
+    attachments: ["id", attachmentA],
+    comments: ["id", commentA],
+    activity_events: ["id", activityA],
+    notifications: ["id", notificationA],
+    recent_items: ["id", recentA],
+    saved_views: ["id", savedViewA],
+    suppliers: ["id", supplierA],
   };
 
   // Tables without updated_at get a neutral same-value text/numeric patch.
@@ -415,6 +475,12 @@ export async function seedPolicyMatrixFixtures(
     athena_audit_events: "event_type",
     athena_events: "type",
     email_delivery_events: "event_type",
+    change_order_line_items: "description",
+    tags: "name",
+    attachments: "file_name",
+    activity_events: "title",
+    notifications: "title",
+    recent_items: "title",
   };
 
   function sessionUser(role: PolicyMatrixRole): string {
@@ -610,6 +676,56 @@ export async function seedPolicyMatrixFixtures(
         return {
           sql: `insert into email_delivery_events (id, org_id, svix_id, event_type, payload_digest) values ($1, $2, $3, 'test', $4)`,
           params: [id(), orgA, `svix-${id()}`, "b".repeat(64)],
+        };
+      case "change_order_line_items":
+        return {
+          sql: `insert into change_order_line_items (id, change_order_id, description, quantity, unit_cost, line_cost) values ($1, $2, 'new', 1, 5, 5)`,
+          params: [id(), coA],
+        };
+      case "feature_flags":
+        return {
+          sql: `insert into feature_flags (id, org_id, key) values ($1, $2, $3)`,
+          params: [id(), orgA, `pm-flag-${id()}`],
+        };
+      case "tags":
+        return {
+          sql: `insert into tags (id, org_id, name, slug) values ($1, $2, 'New Tag', $3)`,
+          params: [id(), orgA, `pm-tag-${id()}`],
+        };
+      case "attachments":
+        return {
+          sql: `insert into attachments (id, org_id, entity_type, entity_id, kind, file_name, file_url, uploaded_by_user_id) values ($1, $2, 'project', $3, 'document', 'new.pdf', 'pm://new', $4)`,
+          params: [id(), orgA, projectA, self],
+        };
+      case "comments":
+        return {
+          sql: `insert into comments (id, org_id, entity_type, entity_id, body, author_user_id) values ($1, $2, 'project', $3, 'new comment', $4)`,
+          params: [id(), orgA, projectA, self],
+        };
+      case "activity_events":
+        return {
+          sql: `insert into activity_events (id, org_id, entity_type, entity_id, event_type, title, actor_user_id) values ($1, $2, 'project', $3, 'pm.test', 'New event', $4)`,
+          params: [id(), orgA, projectA, self],
+        };
+      case "notifications":
+        return {
+          sql: `insert into notifications (id, org_id, entity_type, entity_id, category, title, body, created_by_user_id) values ($1, $2, 'project', $3, 'crew_update', 'New note', 'body', $4)`,
+          params: [id(), orgA, projectA, self],
+        };
+      case "recent_items":
+        return {
+          sql: `insert into recent_items (id, org_id, user_id, entity_type, entity_id, title, href) values ($1, $2, $3, 'project', $4, 'New recent', '/pm-new')`,
+          params: [id(), orgA, self, id()],
+        };
+      case "saved_views":
+        return {
+          sql: `insert into saved_views (id, org_id, entity_type, name, filter_json, created_by_user_id) values ($1, $2, 'project', 'New view', '{}', $3)`,
+          params: [id(), orgA, self],
+        };
+      case "suppliers":
+        return {
+          sql: `insert into suppliers (id, org_id, name) values ($1, $2, 'New Supplier')`,
+          params: [id(), orgA],
         };
       default:
         throw new Error(`policy-matrix fixtures: no insert template for ${table}`);

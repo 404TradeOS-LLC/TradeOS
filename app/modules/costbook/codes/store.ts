@@ -15,7 +15,8 @@
  * and typechecking without those models, and keeps working unchanged once
  * they land.
  *
- * Write discipline (mirrors `app/db/resendDeliveryJournalStore.ts`):
+ * Write discipline (flag-gated; note the Resend journal moved off this
+ * pattern to SECURITY DEFINER functions in #927 P1):
  * - Every write runs in one transaction that FIRST sets the
  *   transaction-local `app.codes_ingestion` flag. The RLS policies in
  *   migration `20261109220000_add_codes_source_ingestion_rls` allow writes

@@ -182,52 +182,52 @@ export const crmCustomersController = {
     res.status(204).send();
   },
   async addEquipment(req: Request, res: Response) {
-    requireRoles(req, ["owner", "dispatcher"]);
+    requireRoles(req, ["owner", "admin", "dispatcher"]);
     res.status(201).json(await service.addEquipment(requireOrgId(req), req.params.id, equipmentSchema.parse(req.body)));
   },
   async updateEquipment(req: Request, res: Response) {
-    requireRoles(req, ["owner", "dispatcher"]);
+    requireRoles(req, ["owner", "admin", "dispatcher"]);
     res.json(await service.updateEquipment(requireOrgId(req), req.params.id, req.params.equipmentId, equipmentUpdateSchema.parse(req.body)));
   },
   async removeEquipment(req: Request, res: Response) {
-    requireRoles(req, ["owner", "dispatcher"]);
+    requireRoles(req, ["owner", "admin", "dispatcher"]);
     await service.removeEquipment(requireOrgId(req), req.params.id, req.params.equipmentId);
     res.status(204).send();
   },
   async listServiceAgreements(req: Request, res: Response) {
-    requireRoles(req, ["owner", "dispatcher", "technician"]);
+    requireRoles(req, ["owner", "admin", "dispatcher", "technician"]);
     res.json(await service.listServiceAgreements(requireOrgId(req), req.params.id));
   },
   async createServiceAgreement(req: Request, res: Response) {
-    requireRoles(req, ["owner", "dispatcher"]);
+    requireRoles(req, ["owner", "admin", "dispatcher"]);
     res.status(201).json(await service.createServiceAgreement(requireOrgId(req), req.params.id, serviceAgreementSchema.parse(req.body)));
   },
 };
 
 export const crmNotesController = {
   async list(req: Request, res: Response) {
-    requireRoles(req, ["owner", "dispatcher", "technician"]);
+    requireRoles(req, ["owner", "admin", "dispatcher", "technician"]);
     // Malformed (non-UUID) query IDs are a client error: reject with the
     // central Zod 400 before they reach Prisma's UUID column (#1427 sweep).
     const entityId = z.guid().parse(req.query.entityId);
     res.json(await service.listNotes(requireOrgId(req), req.query.entityType as "customer" | "job", entityId));
   },
   async create(req: Request, res: Response) {
-    const auth = requireRoles(req, ["owner", "dispatcher", "technician"]);
+    const auth = requireRoles(req, ["owner", "admin", "dispatcher", "technician"]);
     res.status(201).json(await service.createNote(requireOrgId(req), auth.userId, noteSchema.parse(req.body)));
   },
 };
 
 export const crmImportController = {
   async importCustomers(req: Request, res: Response) {
-    requireRoles(req, ["owner", "dispatcher"]);
+    requireRoles(req, ["owner", "admin", "dispatcher"]);
     res.status(201).json(await service.importCustomers(requireOrgId(req), customerImportSchema.parse(req.body).csvContent));
   },
 };
 
 export const companyController = {
   async get(req: Request, res: Response) {
-    requireRoles(req, ["owner", "dispatcher", "technician"]);
+    requireRoles(req, ["owner", "admin", "dispatcher", "technician"]);
     res.json(await service.getCompanyProfile(requireOrgId(req)));
   },
   async update(req: Request, res: Response) {
@@ -238,7 +238,7 @@ export const companyController = {
 
 export const paymentsController = {
   async list(req: Request, res: Response) {
-    requireRoles(req, ["owner", "dispatcher", "technician"]);
+    requireRoles(req, ["owner", "admin", "dispatcher", "technician"]);
     res.json(await service.listPayments(requireOrgId(req), req.params.id));
   },
   async create(req: Request, res: Response) {
