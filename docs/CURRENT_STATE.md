@@ -55,7 +55,6 @@ related_code:
   - web/src/app/(app)/customers
   - web/src/app/(app)/projects
   - web/src/app/customer-portal
-  - web/src/app/(app)/portal
   - web/src/app/api/proxy/[...path]/route.ts
   - web/src/app/api/project-files/[projectId]/[fileId]/route.ts
   - web/src/proxy.ts
