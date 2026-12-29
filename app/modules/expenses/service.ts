@@ -499,10 +499,10 @@ export class JobExpensesService {
    * (project, jobs, expenses, latest estimate — the estimate is shared
    * because the per-job summary already derives it from the project).
    * Tenant isolation: the project must belong to the caller's org
-   * (404 otherwise, identical for missing and cross-org), and the job
-   * and expense reads are org-scoped, so no other tenant's rows can
-   * enter the batch. List semantics match `list` (voided rows included
-   * for audit history); summary semantics match `getJobCostSummary`
+   * (404 otherwise, identical for missing and cross-org), and the job,
+   * expense, and estimate reads are org-scoped, so no other tenant's
+   * rows can enter the batch. List semantics match `list` (voided rows
+   * included for audit history); summary semantics match `getJobCostSummary`
    * via the shared `summarizeJobCosts`. Jobs with no expenses are
    * returned with an empty list and a zeroed summary so the page can
    * render one section per job without a second read.
@@ -523,8 +523,11 @@ export class JobExpensesService {
         where: { orgId, jobId: { in: jobIds } },
         orderBy: [{ incurredOn: "desc" }, { createdAt: "desc" }],
       }),
+      // Tier1 item3: scope the quoted-total estimate to the caller's
+      // org, matching getJobCostSummary — projectId alone relied on
+      // RLS as the only tenant boundary.
       this.db.estimate.findFirst({
-        where: { projectId }, orderBy: [{ version: "desc" }],
+        where: { projectId, orgId }, orderBy: [{ version: "desc" }],
       }),
     ]);
     const rowsByJob = new Map<string, JobExpenseRow[]>(jobIds.map((id) => [id, []]));
