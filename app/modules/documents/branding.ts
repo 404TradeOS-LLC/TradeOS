@@ -47,6 +47,28 @@ export function resolveCompanyNameFromRows(
   );
 }
 
+/**
+ * Include-cover org default, bound to `defaultCoverMode` (no migration):
+ * "none" = cover off; editorial/minimal/photo-forward or unset = on.
+ * Default ON (Billy Dec 26/27: keep the cover, option to leave it out).
+ */
+export function includeCoverDefaultFromCoverMode(defaultCoverMode: string | null | undefined): boolean {
+  return (defaultCoverMode ?? "").trim().toLowerCase() !== "none";
+}
+
+/**
+ * Cover precedence: explicit per-document input > org default > ON.
+ */
+export function resolveIncludeCover(
+  explicit: boolean | undefined,
+  brand: Pick<DocumentFrameBrand, "includeCoverDefault" | "defaultCoverMode"> | null | undefined,
+): boolean {
+  if (explicit !== undefined) return explicit;
+  if (brand?.includeCoverDefault !== undefined) return brand.includeCoverDefault;
+  if (brand?.defaultCoverMode !== undefined) return includeCoverDefaultFromCoverMode(brand.defaultCoverMode);
+  return true;
+}
+
 export async function resolveOrganizationCompanyName(orgId: string, fallbackCompanyName?: string): Promise<string> {
   const [brandProfile, legacySettings, organization] = await Promise.all([
     prisma.brandProfile.findUnique({ where: { organizationId: orgId }, select: { companyDisplayName: true } }),
@@ -110,6 +132,8 @@ export async function getDocumentBrand(orgId?: string, fallbackCompanyName?: str
     showPoweredByTradeOS: settings.showPoweredByTradeOS,
     showLicenseNumber: settings.showLicenseNumber,
     showInsuranceSummary: settings.showInsuranceSummary,
+    includeCoverDefault: includeCoverDefaultFromCoverMode(settings.defaultCoverMode),
+    defaultCoverMode: settings.defaultCoverMode,
   };
 }
 
@@ -138,6 +162,8 @@ function fromFallback(companyName?: string): DocumentFrameBrand {
     showPoweredByTradeOS: true,
     showLicenseNumber: true,
     showInsuranceSummary: true,
+    includeCoverDefault: true,
+    defaultCoverMode: "editorial",
   };
 }
 

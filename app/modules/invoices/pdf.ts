@@ -1,11 +1,12 @@
 import { loadPDFDocument } from "../documents/pdfkit-loader";
-import { drawValidatedPdfLogo } from "../documents/pdf-logo";
 import type { DocumentFrameBrand } from "../documents/frame";
 import { formatDocumentCurrency, formatDocumentDate, formatDocumentNumber, formatDocumentStatus } from "../documents/format";
 import {
   COPPERLINE_INK,
   COPPERLINE_MUTED,
   bounds,
+  copperlineD2Label,
+  drawCopperlinePrintHeader,
   drawLineItemTable,
   drawMetaGrid,
   drawSectionHeading,
@@ -18,9 +19,11 @@ import {
 } from "../documents/pdf-copperline";
 
 interface InvoiceForPdf {
-  /** Server invoice ID (UUID): printed in the title row (F9 §11.1) so the
-   * detail URL, the PDF and the API all name the same invoice. Required —
-   * a PDF without it cannot be traced back to its record. */
+  /** Server invoice ID (UUID). Retained on the input for traceability
+   * by callers, but NOT printed: the raw UUID under the invoice number
+   * is customer-facing noise (Dec 27 pixel pass D5, superseding the
+   * F9 §11.1 print-the-ID rule). The human invoice number is the
+   * customer-facing identity. */
   id: string;
   invoiceNumber: number;
   type: string;
@@ -36,7 +39,19 @@ interface InvoiceForPdf {
   createdAt: Date;
   percentComplete: number | null;
   project: { name: string; siteAddress: string | null; customer: { name: string; email: string | null } | null };
-  lineItems: { description: string; quantity: number; unitOfMeasure: string; unitPrice: number; lineTotal: number }[];
+  lineItems: {
+    description: string;
+    quantity: number;
+    unitOfMeasure: string;
+    unitPrice: number;
+    lineTotal: number;
+    /**
+     * Frozen claim tag when the line price rests on unverified/stale
+     * reference data; the verbatim D2 label then prints with the line.
+     * Absent = no label invented. Amounts stay cent-exact either way.
+     */
+    claimLabel?: string | null;
+  }[];
 }
 
 export async function renderInvoicePdf(invoice: InvoiceForPdf, opts: { brand: DocumentFrameBrand; logoImage?: Buffer | null }): Promise<Buffer> {
@@ -82,18 +97,21 @@ export async function renderInvoicePdf(invoice: InvoiceForPdf, opts: { brand: Do
     }
 
     drawPaymentFocus(doc, fonts, invoice);
-    drawSectionHeading(doc, fonts, "Scope", 40);
+    drawSectionHeading(doc, fonts, "Scope", 40, brand.colors.accent);
     drawLineItemTable(
       doc,
       fonts,
-      invoice.lineItems.map((li) => ({
-        description: li.description,
-        source: `${formatDocumentNumber(li.quantity)} ${li.unitOfMeasure} @ ${formatDocumentCurrency(li.unitPrice)}`,
-        amount: formatDocumentCurrency(li.lineTotal),
-      })),
+      invoice.lineItems.map((li) => {
+        const d2Label = copperlineD2Label(li.claimLabel);
+        return {
+          description: d2Label ? `${li.description} — ${d2Label}` : li.description,
+          source: `${formatDocumentNumber(li.quantity)} ${li.unitOfMeasure} @ ${formatDocumentCurrency(li.unitPrice)}`,
+          amount: formatDocumentCurrency(li.lineTotal),
+        };
+      }),
     );
-    drawPaymentSchedule(doc, fonts, invoice);
-    if (invoice.notes) drawInvoiceNotes(doc, fonts, invoice.notes);
+    drawPaymentSchedule(doc, fonts, invoice, brand.colors.accent);
+    if (invoice.notes) drawInvoiceNotes(doc, fonts, invoice.notes, brand.colors.accent);
     // No Terms section: the invoice record carries no terms text, and the
     // design's "Due within 7 calendar days…" copy is Figma copy, not a
     // product fact — rendering it would put payment terms in the
@@ -108,35 +126,35 @@ export async function renderInvoicePdf(invoice: InvoiceForPdf, opts: { brand: Do
 
 function drawInvoiceHeader(doc: any, brand: DocumentFrameBrand, fonts: CopperlineFonts, logoImage?: Buffer | null): void {
   const contact = [brand.phone, brand.email, brand.websiteUrl].filter(Boolean).join("   •   ");
-  doc.save();
-  doc.roundedRect(50, 38, doc.page.width - 100, 74, 14).fill(brand.colors.primary);
-  doc.restore();
-  drawValidatedPdfLogo(doc, logoImage, { x: doc.page.width - 116, y: 49, width: 50, height: 50 });
-  const headerForeground = getHeaderForeground(brand.colors.primary);
-  doc.fillColor(headerForeground).font(fonts.displayBold).fontSize(20).text(brand.companyName, 66, 54, { width: 300 });
-  if (brand.tagline) doc.font(fonts.body).fontSize(9).text(brand.tagline, 66, 80, { width: 300 });
-  if (contact) doc.font(fonts.body).fontSize(8).text(contact, 66, 96, { width: doc.page.width - 132 });
-  doc.moveDown(0.5);
-  doc.font(fonts.body).fontSize(14).fillColor(brand.colors.accent);
-  doc.y = 132;
+  drawCopperlinePrintHeader(doc, fonts, {
+    companyName: brand.companyName,
+    subtitle: brand.tagline || null,
+    contact: contact || null,
+    accent: brand.colors.accent,
+    logoImage,
+  });
 }
 
-/** Document title row with status (invoice body `430:4318`). */
+/**
+ * Document title row with status (invoice body `430:4318`). The title
+ * names the billing kind — "Progress Invoice #7" vs "Final Invoice #7"
+ * (Dec 27 pixel pass D8: the two were pixel-identical but for one
+ * percent line). Service types are "progress" | "full"; "final" is
+ * accepted as the same final-billing kind. No raw UUID is printed
+ * under the number (D5).
+ */
 function drawTitleRow(doc: any, brand: DocumentFrameBrand, fonts: CopperlineFonts, invoice: InvoiceForPdf): void {
   const { left, right } = bounds(doc);
   const y = doc.y;
-  doc.font(fonts.displayBold).fontSize(14).fillColor(readableAccentTitleColor(brand.colors.accent)).text(`Invoice #${invoice.invoiceNumber}`, left, y, { align: "left" });
+  const kind = invoice.type === "progress" ? "Progress Invoice" : "Final Invoice";
+  doc.font(fonts.displayBold).fontSize(14).fillColor(readableAccentTitleColor(brand.colors.accent)).text(`${kind} #${invoice.invoiceNumber}`, left, y, { align: "left" });
   doc
     .font(fonts.bodyBold)
     .fontSize(11)
     .fillColor(COPPERLINE_MUTED)
     .text(formatDocumentStatus(invoice.status), left, y, { align: "right", width: right - left });
-  // F9 §11.1: the server invoice ID sits under the number, so the detail
-  // URL, the PDF and the API carry the same ID — the number alone is only
-  // unique per project, the UUID is the record identity.
-  doc.font(fonts.body).fontSize(8).fillColor(COPPERLINE_MUTED).text(`ID ${invoice.id}`, left, y + 22);
   doc.fillColor(COPPERLINE_INK);
-  doc.y = y + 22 + 12;
+  doc.y = y + 22;
   doc.moveDown(0.8);
 }
 
@@ -162,8 +180,11 @@ function drawPaymentFocus(doc: any, fonts: CopperlineFonts, invoice: InvoiceForP
 }
 
 /** Payment schedule section (invoice body `430:4380`). */
-function drawPaymentSchedule(doc: any, fonts: CopperlineFonts, invoice: InvoiceForPdf): void {
-  drawSectionHeading(doc, fonts, "Payment Schedule", 24);
+function drawPaymentSchedule(doc: any, fonts: CopperlineFonts, invoice: InvoiceForPdf, accentColor?: string | null): void {
+  // No due date and nothing paid: omit the section rather than printing
+  // a "to be confirmed" placeholder (Dec 27, no placeholder sections).
+  if (!invoice.dueDate && invoice.paidAmount <= 0) return;
+  drawSectionHeading(doc, fonts, "Payment Schedule", 24, accentColor);
   const { left } = bounds(doc);
   if (invoice.dueDate) {
     doc
@@ -171,8 +192,6 @@ function drawPaymentSchedule(doc: any, fonts: CopperlineFonts, invoice: InvoiceF
       .fontSize(10)
       .fillColor(COPPERLINE_INK)
       .text(`Due ${formatDocumentDate(invoice.dueDate)} — ${formatDocumentCurrency(invoice.balanceDue)}`, left, doc.y);
-  } else {
-    doc.font(fonts.body).fontSize(10).fillColor(COPPERLINE_INK).text("Payment schedule to be confirmed.", left, doc.y);
   }
   if (invoice.paidAmount > 0) {
     doc.font(fonts.body).fontSize(10).fillColor(COPPERLINE_INK).text(`Payments applied to date: ${formatDocumentCurrency(invoice.paidAmount)}`, left, doc.y);
@@ -181,8 +200,8 @@ function drawPaymentSchedule(doc: any, fonts: CopperlineFonts, invoice: InvoiceF
 }
 
 /** Customer-facing notes section, only when the contractor wrote one. */
-function drawInvoiceNotes(doc: any, fonts: CopperlineFonts, notes: string): void {
-  drawSectionHeading(doc, fonts, "Notes", 24);
+function drawInvoiceNotes(doc: any, fonts: CopperlineFonts, notes: string, accentColor?: string | null): void {
+  drawSectionHeading(doc, fonts, "Notes", 24, accentColor);
   const { left, right } = bounds(doc);
   doc.font(fonts.body).fontSize(10).fillColor(COPPERLINE_INK).text(notes, left, doc.y, { width: right - left });
   doc.moveDown(1);
@@ -241,13 +260,4 @@ function drawTrustFooter(doc: any, brand: DocumentFrameBrand, fonts: CopperlineF
       { align: "center", width: right - left }
     );
   }
-}
-
-function getHeaderForeground(color: string): string {
-  const match = /^#([0-9a-f]{6})$/i.exec(color);
-  if (!match) return "white";
-  const red = Number.parseInt(match[1].slice(0, 2), 16);
-  const green = Number.parseInt(match[1].slice(2, 4), 16);
-  const blue = Number.parseInt(match[1].slice(4, 6), 16);
-  return (red * 299 + green * 587 + blue * 114) / 1000 >= 150 ? COPPERLINE_INK : "white";
 }

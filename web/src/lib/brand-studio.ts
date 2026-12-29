@@ -167,6 +167,73 @@ const DEFAULT_COLORS = {
   accent: "#C98460",
 } as const;
 
+/** Copperline document settings (Figma 1503:3243/3372, TARGET Dec 27).
+ * Default header/line color is copper #C98460 per Billy Dec 26 + frame
+ * copy; the frame's rendered copper fills use token Color/Copper #A2603C.
+ * Copy/default governs — see build packet for the discrepancy note. */
+export const HEADER_LINE_COLOR_DEFAULT = "#C98460";
+
+/** Swatches offered in Document settings. Every swatch must pass the
+ * luminance refusal rule below, so the set is mid-tone only: the frame's
+ * Charcoal/Graphite near-black chips are not offered as drawn. */
+export const HEADER_LINE_COLOR_SWATCHES = [
+  { label: "Copper", hex: "#C98460" },
+  { label: "Copper Deep", hex: "#774229" },
+  { label: "Slate", hex: "#5B6B7A" },
+  { label: "Olive", hex: "#6B7F3E" },
+] as const;
+
+/** Perceived luminance, identical math to the server refusal rule
+ * (`normalizeOptionalColor` in app/modules/brand-studio/service.ts and
+ * `resolveCopperlineAccent` in app/modules/documents/pdf-copperline.ts).
+ * Returns null for malformed/empty values. */
+export function perceivedLuminance(value: string): number | null {
+  const normalized = normalizeHexColor(value);
+  if (!normalized) return null;
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(normalized.slice(i, i + 2), 16));
+  return (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+}
+
+export interface HeaderLineColorRefusal {
+  /** Normalized refused hex, e.g. "#111111". */
+  hex: string;
+  reason: "near-black" | "near-white";
+  luminance: number;
+}
+
+/** Client mirror of the server header/line refusal: near-black
+ * (luminance < 0.12) and near-white (> 0.92) are refused and the
+ * previous color is kept. Empty/malformed values are not refusals
+ * (empty = unset/default; malformed is a format error). The server
+ * remains the authority on save. */
+export function headerLineColorRefusal(value: string): HeaderLineColorRefusal | null {
+  const normalized = normalizeHexColor(value);
+  if (!normalized) return null;
+  const luminance = perceivedLuminance(normalized);
+  if (luminance === null) return null;
+  if (luminance < 0.12) return { hex: normalized, reason: "near-black", luminance };
+  if (luminance > 0.92) return { hex: normalized, reason: "near-white", luminance };
+  return null;
+}
+
+/** Include-cover default is bound to `defaultCoverMode` (no migration):
+ * "none" = cover off; anything else (editorial/minimal/photo-forward,
+ * or unset) = cover on. Default ON. */
+export function coverModeIncludesCover(defaultCoverMode: string | null | undefined): boolean {
+  return (defaultCoverMode ?? "").trim().toLowerCase() !== "none";
+}
+
+/** Toggle → cover mode. Turning on restores a prior non-"none" mode when
+ * one is known, otherwise "editorial"; turning off stores "none". */
+export function coverModeForIncludeCover(
+  includeCover: boolean,
+  previousMode?: string | null,
+): string {
+  if (!includeCover) return "none";
+  const previous = (previousMode ?? "").trim();
+  return previous && previous.toLowerCase() !== "none" ? previous : "editorial";
+}
+
 export const defaultBrandProfile: BrandProfile = {
   id: null,
   organizationId: "",
@@ -371,7 +438,11 @@ export function buildLocalBrandPreview(
     validatedColors: {
       primary: normalizeHexColor(profile.primaryColor) ?? DEFAULT_COLORS.primary,
       secondary: normalizeHexColor(profile.secondaryColor) ?? DEFAULT_COLORS.secondary,
-      accent: normalizeHexColor(profile.accentColor) ?? DEFAULT_COLORS.accent,
+      // A refused near-black/near-white header/line color never previews
+      // as itself: the previous/default copper is kept (server mirrors).
+      accent: headerLineColorRefusal(profile.accentColor)
+        ? DEFAULT_COLORS.accent
+        : normalizeHexColor(profile.accentColor) ?? DEFAULT_COLORS.accent,
     },
     resolvedLogoUrls,
     derivedLogoVariants,

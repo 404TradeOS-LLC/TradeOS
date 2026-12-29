@@ -13,6 +13,7 @@ import { Label } from "@/components/ui/label";
 import { SelectField } from "@/components/ui/select-field";
 import { Textarea } from "@/components/ui/textarea";
 import { clientFetch } from "@/lib/clientApi";
+import { DocumentSettingsSection } from "./document-settings-section";
 import { validateSettingsAssetUpload } from "@/lib/settingsAssetUpload";
 import {
   applyBrandStudioUpload,
@@ -24,6 +25,7 @@ import {
 import {
   buildLocalBrandPreview,
   defaultBrandAssetDraft,
+  headerLineColorRefusal,
   type BrandAsset,
   type BrandAssetDraft,
   type BrandLink,
@@ -44,6 +46,7 @@ const SCREEN_NAV = [
   { id: "typography", label: "Typography" },
   { id: "trust-signals", label: "Trust Signals" },
   { id: "document-branding", label: "Document Branding" },
+  { id: "document-settings", label: "Document Settings" },
   { id: "contact-social", label: "Contact & Social" },
 ] as const;
 
@@ -89,6 +92,17 @@ export function BrandStudioConsole({ initialSettings }: BrandStudioConsoleProps)
   const selectedTypography = getTypographySpecimen(settings.profile.typographyStyle);
 
   async function saveAll() {
+    // Client mirror of the server header/line refusal: a near-black /
+    // near-white accent (however it was entered) is refused here and
+    // the previously saved color is kept — nothing is PUT.
+    const refusal = headerLineColorRefusal(settings.profile.accentColor);
+    if (refusal) {
+      setStatusTone("error");
+      setStatusMessage(
+        `Header / line color ${refusal.hex} is ${refusal.reason} and was refused — keeping ${savedSettings.profile.accentColor || "#C98460"}. Pick a mid-tone color that prints cleanly.`,
+      );
+      return;
+    }
     setIsSaving(true);
     setStatusMessage(null);
     try {
@@ -423,7 +437,7 @@ export function BrandStudioConsole({ initialSettings }: BrandStudioConsoleProps)
                 onChange={(value) => updateProfile("secondaryColor", value)}
               />
               <ColorField
-                label="Accent color"
+                label="Header / line color"
                 value={settings.profile.accentColor}
                 previewColor={livePreview.validatedColors.accent}
                 onChange={(value) => updateProfile("accentColor", value)}
@@ -432,7 +446,7 @@ export function BrandStudioConsole({ initialSettings }: BrandStudioConsoleProps)
             <CardFooter className="grid gap-3 md:grid-cols-3">
               <SafeUseCard title="Headings" color={livePreview.validatedColors.primary} body="Primary color drives titles, section markers, and structural emphasis." />
               <SafeUseCard title="Surfaces" color={livePreview.validatedColors.secondary} body="Secondary color softens cards, tables, and support panels without overpowering content." />
-              <SafeUseCard title="Actions" color={livePreview.validatedColors.accent} body="Accent color is reserved for trust bars, key metrics, and conversion-focused highlights." />
+              <SafeUseCard title="Actions" color={livePreview.validatedColors.accent} body="Header / line color drives estimate/proposal header bars, rules, and section tints. Default copper #C98460; near-black/near-white refused for print." />
             </CardFooter>
           </Card>
 
@@ -644,6 +658,7 @@ export function BrandStudioConsole({ initialSettings }: BrandStudioConsoleProps)
                 <option value="editorial">Editorial</option>
                 <option value="minimal">Minimal</option>
                 <option value="photo-forward">Photo Forward</option>
+                <option value="none">None — no cover</option>
               </SelectField>
               <SelectField label="Header style" value={settings.documentSettings.defaultHeaderStyle} onChange={(event) => updateDocumentSettings("defaultHeaderStyle", event.target.value)}>
                 <option value="split">Split</option>
@@ -764,6 +779,17 @@ export function BrandStudioConsole({ initialSettings }: BrandStudioConsoleProps)
           </Card>
         </div>
       </section>
+
+      <DocumentSettingsSection
+        accentColor={settings.profile.accentColor}
+        defaultCoverMode={settings.documentSettings.defaultCoverMode}
+        companyDisplayName={settings.profile.companyDisplayName}
+        email={settings.profile.email}
+        onAccentChange={(value) => updateProfile("accentColor", value)}
+        onCoverModeChange={(value) => updateDocumentSettings("defaultCoverMode", value)}
+        onSave={saveAll}
+        isSaving={isSaving}
+      />
     </div>
   );
 

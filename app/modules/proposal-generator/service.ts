@@ -2,15 +2,20 @@ import { loadPDFDocument } from "../documents/pdfkit-loader";
 import { drawValidatedPdfLogo, isDecodablePngImage, validatePdfLogoBytes } from "../documents/pdf-logo";
 import { prisma } from "../../db/client";
 import { ApiError } from "../../backend/middleware/errorHandler";
-import { getDocumentBrand } from "../documents/branding";
+import { getDocumentBrand, resolveIncludeCover } from "../documents/branding";
 import { loadOrganizationPdfLogo } from "../documents/pdf-logo-storage";
+import { loadCoverImageBytes } from "../documents/pdf-cover-image-storage";
 import { isValidSignatureDataUrl } from "../proposals/signatureValidation";
 import { frozenSnapshotTextState, type SendSnapshot } from "../proposals/sendClaims";
 import type { DocumentFrameBrand } from "../documents/frame";
-import { formatDocumentCurrency, formatDocumentDate, formatDocumentNumber } from "../documents/format";
+import { formatDocumentCurrency, formatDocumentDate, formatDocumentNumber, formatDocumentWholeDollars } from "../documents/format";
 import {
   COPPERLINE_MARGIN,
   bounds,
+  copperlineD2Label,
+  drawCopperlineCover,
+  drawCopperlinePrintHeader,
+  stripCopperlineClaimMarkers,
   drawFinancialSummary,
   drawInfoCard,
   drawLineItemTable,
@@ -19,12 +24,18 @@ import {
   registerCopperlineFonts,
   repeatHeaderOnNewPages,
   stampPageNumbers,
+  type CopperlineCoverImageRef,
   type CopperlineFonts,
 } from "../documents/pdf-copperline";
 import { GenerateProjectProposalInput, GenerateProposalInput, ProposalAcceptance, ProposalDocument } from "./types";
 
-const DEFAULT_TERMS =
-  "This proposal is valid for 30 days from the date issued. A deposit may be required to secure labor and materials. Any changes to the scope of work described in this proposal will be documented and priced separately before additional work proceeds.";
+// Dec 27, 2026 (Billy): no terms section for now. Proposal PDFs render no
+// Terms & Conditions section and no placeholder sections (exclusions /
+// timeline / warranty / payment schedule / scope) when the underlying
+// content was not supplied — a send-blocked placeholder must not render
+// on a customer document. Supplied real content still renders. The
+// termsAndConditions input is still accepted for API compatibility but
+// is not printed until Billy reopens terms.
 
 const BRAND = {
   ink: "#0f172a",
@@ -60,12 +71,20 @@ export class ProposalGeneratorService {
     const frozenCompanyName = frozenSnapshotTextState(input.verifiedSnapshot, "companyName", undefined);
     if (frozenCompanyName !== undefined) brand.companyName = frozenCompanyName ?? "";
     const logoImage = await loadOrganizationPdfLogo(input.orgId);
+    // Cover picture: {projectId, fileId} only, bytes resolved from tenant
+    // storage pinned to this estimate's project (#870; never a URL).
+    const coverImage = input.coverImage
+      ?? await loadCoverImageBytes(input.orgId, input.coverImageRef, estimate.projectId);
     const snapshot = input.verifiedSnapshot;
     const buffer = await renderEstimateProposalPdf(estimate, {
       brand,
       logoImage,
       showLineItemDetail: input.showLineItemDetail ?? false,
-      termsAndConditions: input.termsAndConditions === null ? "" : input.termsAndConditions ?? DEFAULT_TERMS,
+      includeCover: input.includeCover,
+      coverImage,
+      coverImageRef: input.coverImageRef,
+      // No placeholder terms (Dec 27): absent/null terms render no section.
+      termsAndConditions: input.termsAndConditions ?? "",
       scopeOfWork: input.scopeOfWork,
       assumptions: input.assumptions,
       exclusions: input.exclusions,
@@ -111,6 +130,8 @@ export class ProposalGeneratorService {
     const frozenCompanyName = frozenSnapshotTextState(input.verifiedSnapshot, "companyName", undefined);
     if (frozenCompanyName !== undefined) brand.companyName = frozenCompanyName ?? "";
     const logoImage = await loadOrganizationPdfLogo(input.orgId);
+    const coverImage = input.coverImage
+      ?? await loadCoverImageBytes(input.orgId, input.coverImageRef, proposal.projectId);
     // A caller-supplied schedule is the S102 frozen package (possibly []
     // for frozen-no-terms); only legacy/no-freeze renders read live terms.
     let paymentScheduleJson = input.paymentScheduleJson;
@@ -133,6 +154,9 @@ export class ProposalGeneratorService {
       verifiedSnapshot: input.verifiedSnapshot,
       paymentScheduleJson,
       paymentTermsNote,
+      includeCover: input.includeCover,
+      coverImage,
+      coverImageRef: input.coverImageRef,
     });
     return {
       buffer,
@@ -201,7 +225,7 @@ interface ProposalWithRelations {
 
 export async function renderEstimateProposalPdf(
   estimate: EstimateWithRelations,
-  opts: { brand: DocumentFrameBrand; showLineItemDetail: boolean; termsAndConditions: string; scopeOfWork?: string | null; assumptions?: string | null; exclusions?: string | null; timeline?: string | null; priceLow?: number | null; priceHigh?: number | null; finalPrice?: number | null; paymentScheduleJson?: unknown; paymentTermsNote?: string | null; logoImage?: Buffer | null; acceptance?: ProposalAcceptance; projectImages?: Buffer[] | null; verifiedSnapshot?: SendSnapshot }
+  opts: { brand: DocumentFrameBrand; showLineItemDetail: boolean; termsAndConditions: string; scopeOfWork?: string | null; assumptions?: string | null; exclusions?: string | null; timeline?: string | null; priceLow?: number | null; priceHigh?: number | null; finalPrice?: number | null; paymentScheduleJson?: unknown; paymentTermsNote?: string | null; logoImage?: Buffer | null; includeCover?: boolean; coverImage?: Buffer | null; coverImageRef?: CopperlineCoverImageRef | null; acceptance?: ProposalAcceptance; projectImages?: Buffer[] | null; verifiedSnapshot?: SendSnapshot }
 ): Promise<Buffer> {
   const PDFDocument = await loadPDFDocument();
   return new Promise((resolve, reject) => {
@@ -224,14 +248,18 @@ export async function renderEstimateProposalPdf(
     const snapshotLines = opts.verifiedSnapshot?.lines;
     const scopeLineItems = snapshotLines
       ? snapshotLines.map((li) => ({
-          description: li.label ? `${li.description} ${li.label}` : li.description,
+          // D2 once: the frozen claim tag is internal syntax; paper
+          // carries the verbatim D2 label only (Dec 27 pixel pass D3).
+          description: paperLineDescription(li.description, li.label),
           quantity: li.quantity,
           unitOfMeasure: li.unitOfMeasure,
           lineCost: li.lineCost,
         }))
       : estimate.lineItems;
 
-    drawHeader(doc, fonts, opts.brand, "Client Proposal", opts.logoImage);
+    if (!drawCoverPage(doc, fonts, opts.brand, estimate.project.name, opts)) {
+      drawHeader(doc, fonts, opts.brand, "Client Proposal", opts.logoImage);
+    }
     writeContactRail(doc, fonts, opts.brand);
     drawProjectMetaGrid(doc, fonts, {
       customerName: estimate.project.customer?.name ?? "Customer",
@@ -244,14 +272,19 @@ export async function renderEstimateProposalPdf(
     writeCaptionedProjectImage(doc, fonts, estimate.project, opts.projectImages);
     const priceRange = opts.finalPrice == null && (opts.priceLow != null || opts.priceHigh != null) ? formatPriceRange(opts.priceLow, opts.priceHigh) : null;
     const primaryPrice = opts.finalPrice != null ? formatCurrency(opts.finalPrice) : priceRange ?? "Pricing in progress";
-    const totalLabel = opts.verifiedSnapshot?.totalLabel;
     drawMoneyPanel(doc, fonts, {
       title: "Investment",
       primary: primaryPrice,
-      secondary: `${opts.finalPrice != null ? "Proposal price" : priceRange ? "Proposal price range" : "Lump-sum project price"}${totalLabel ? ` ${totalLabel}` : ""}`,
+      secondary: opts.finalPrice != null ? "Proposal price" : priceRange ? "Proposal price range" : "Lump-sum project price",
+      note: snapshotPriceNote(opts.verifiedSnapshot),
     });
     drawFinancialSummary(doc, fonts, [
-      { label: "SUBTOTAL", amount: summaryAmount(estimate.subtotalCost) },
+      // Subtotal foots to the displayed lines: subtotalCost is defined
+      // as the sum of line costs, so a stored subtotal that disagrees
+      // with the printed lines (stale row, edited-after-send snapshot)
+      // must not print a non-footing summary (Dec 27 pixel pass D3:
+      // lines $850.40 under a $900 subtotal).
+      { label: "SUBTOTAL", amount: summaryAmount(displayedLinesSubtotal(scopeLineItems) ?? estimate.subtotalCost) },
       // No estimate-level allowance or discount data exists: "—" rather
       // than an invented $0.00 (F9-G4).
       { label: "ALLOWANCE", amount: "—" },
@@ -263,13 +296,12 @@ export async function renderEstimateProposalPdf(
     writePhotoBlock(doc, fonts, opts.projectImages);
     // Selections and allowances live on proposals, not estimates: the
     // estimate path has no data for the section (F9-G3, project path only).
-    writeTextSection(doc, fonts, "Assumptions", opts.assumptions === null ? "" : opts.assumptions ?? "This proposal assumes currently documented site conditions and available access.");
-    writeTextSection(doc, fonts, "Exclusions", opts.exclusions === null ? "" : opts.exclusions ?? "Exclusions will be finalized before issue.");
-    writeTextSection(doc, fonts, "Estimated Timeline", opts.timeline === null ? "" : opts.timeline ?? "Scheduling to be confirmed after scope approval.");
+    if (opts.assumptions?.trim()) writeTextSection(doc, fonts, "Assumptions", opts.assumptions);
+    if (opts.exclusions?.trim()) writeTextSection(doc, fonts, "Exclusions", opts.exclusions);
+    if (opts.timeline?.trim()) writeTextSection(doc, fonts, "Estimated Timeline", opts.timeline);
     writePaymentScheduleSection(doc, fonts, opts.paymentScheduleJson, opts.paymentTermsNote);
     writeWarrantySection(doc, fonts, estimate.project.warrantyRecords);
     writeTextSection(doc, fonts, "Pricing Notes", "This estimate is presented as a client-facing proposal and may be refined if field conditions or selections change.");
-    writeTextSection(doc, fonts, "Terms & Conditions", opts.termsAndConditions);
     writeAcceptanceBlock(doc, fonts, opts.acceptance);
     drawTrustFooter(doc, fonts, opts.brand);
     stampPageNumbers(doc, fonts);
@@ -289,7 +321,7 @@ export async function renderProjectProposalPdf(
   proposal: ProposalWithRelations,
   brand: DocumentFrameBrand,
   logoImage?: Buffer | null,
-  opts?: { projectImages?: Buffer[] | null; verifiedSnapshot?: SendSnapshot; paymentScheduleJson?: unknown; paymentTermsNote?: string | null },
+  opts?: { projectImages?: Buffer[] | null; verifiedSnapshot?: SendSnapshot; paymentScheduleJson?: unknown; paymentTermsNote?: string | null; includeCover?: boolean; coverImage?: Buffer | null; coverImageRef?: CopperlineCoverImageRef | null },
 ): Promise<Buffer> {
   const PDFDocument = await loadPDFDocument();
   return new Promise((resolve, reject) => {
@@ -305,7 +337,9 @@ export async function renderProjectProposalPdf(
     // F9-G7: the brand header repeats on every page added after the first.
     repeatHeaderOnNewPages(doc, () => drawHeader(doc, fonts, brand, "Client Proposal Draft", logoImage));
 
-    drawHeader(doc, fonts, brand, "Client Proposal Draft", logoImage);
+    if (!drawCoverPage(doc, fonts, brand, proposal.project.name, { ...opts, logoImage })) {
+      drawHeader(doc, fonts, brand, "Client Proposal Draft", logoImage);
+    }
     writeContactRail(doc, fonts, brand);
     drawProjectMetaGrid(doc, fonts, {
       customerName: proposal.project.customer?.name ?? "Customer",
@@ -319,13 +353,21 @@ export async function renderProjectProposalPdf(
     drawMoneyPanel(doc, fonts, {
       title: "Investment Snapshot",
       primary: opts?.verifiedSnapshot ? snapshotPrimaryPrice(opts.verifiedSnapshot) : choosePrimaryPrice(proposal),
-      secondary: `${chooseSecondaryPrice(proposal)}${opts?.verifiedSnapshot?.totalLabel ? ` ${opts.verifiedSnapshot.totalLabel}` : ""}`,
+      secondary: chooseSecondaryPrice(proposal),
+      note: snapshotPriceNote(opts?.verifiedSnapshot),
     });
-    const allowanceTotal = (proposal.allowances ?? []).reduce((sum, item) => sum + (toNullableNumber(item.amount) ?? 0), 0);
-    const hasAllowances = (proposal.allowances ?? []).length > 0;
+    // A frozen snapshot wins entirely (send-path design §5): its
+    // allowances and lines render with their labels, not the live rows
+    // a post-send edit may have changed.
+    const snapshotAllowances = opts?.verifiedSnapshot?.allowances;
+    const allowanceRows = snapshotAllowances
+      ? snapshotAllowances.map((item) => ({ description: item.description, amount: item.amount, label: item.label }))
+      : (proposal.allowances ?? []).map((item) => ({ description: item.description, amount: item.amount, label: null }));
+    const allowanceTotal = allowanceRows.reduce((sum, item) => sum + (toNullableNumber(item.amount) ?? 0), 0);
+    const hasAllowances = allowanceRows.length > 0;
     drawFinancialSummary(doc, fonts, [
-      { label: "SUBTOTAL", amount: summaryAmount(proposal.estimate?.subtotalCost) },
-      { label: "ALLOWANCE", amount: hasAllowances ? formatDocumentCurrency(allowanceTotal) : "—" },
+      { label: "SUBTOTAL", amount: summaryAmount(displayedLinesSubtotal(proposal.estimate?.lineItems) ?? proposal.estimate?.subtotalCost) },
+      { label: "ALLOWANCE", amount: hasAllowances ? formatDocumentWholeDollars(allowanceTotal) : "—" },
       { label: "DISCOUNT", amount: "—" },
       { label: "TAX", amount: summaryAmount(proposal.estimate?.taxAmount) },
       {
@@ -345,15 +387,33 @@ export async function renderProjectProposalPdf(
     ]);
     // Frozen snapshot text wins over the live row (pages audit §5.3):
     // a post-send scope edit is invisible until a re-gated resend.
-    writeScopeSection(doc, fonts, frozenSnapshotTextState(opts?.verifiedSnapshot, "scopeOfWork", proposal.scopeOfWork), proposal.estimate?.lineItems ?? null, opts?.verifiedSnapshot?.showLineItemDetail ?? proposal.showLineItemDetail ?? false);
+    writeScopeSection(
+      doc,
+      fonts,
+      frozenSnapshotTextState(opts?.verifiedSnapshot, "scopeOfWork", proposal.scopeOfWork),
+      opts?.verifiedSnapshot
+        ? opts.verifiedSnapshot.lines.map((li) => ({
+            description: paperLineDescription(li.description, li.label),
+            quantity: li.quantity,
+            unitOfMeasure: li.unitOfMeasure,
+            lineCost: li.lineCost,
+          }))
+        : proposal.estimate?.lineItems ?? null,
+      opts?.verifiedSnapshot?.showLineItemDetail ?? proposal.showLineItemDetail ?? false,
+    );
     writePhotoBlock(doc, fonts, opts?.projectImages);
-    writeSelectionsAndAllowances(doc, fonts, proposal.selections ?? [], proposal.allowances ?? []);
-    writeTextSection(doc, fonts, "Assumptions", frozenTextOrDefault(opts?.verifiedSnapshot, "assumptions", proposal.assumptions, "This draft assumes currently documented site conditions and available access."));
-    writeTextSection(doc, fonts, "Exclusions", frozenTextOrDefault(opts?.verifiedSnapshot, "exclusions", proposal.exclusions, "Exclusions will be finalized before issue."));
-    writeTextSection(doc, fonts, "Estimated Timeline", frozenTextOrDefault(opts?.verifiedSnapshot, "timeline", proposal.timeline, "Scheduling to be confirmed after scope approval."));
+    writeSelectionsAndAllowances(doc, fonts, proposal.selections ?? [], allowanceRows);
+    // Frozen text wins; no placeholder defaults on paper (Dec 27).
+    const frozenAssumptions = frozenSnapshotTextState(opts?.verifiedSnapshot, "assumptions", proposal.assumptions);
+    if (frozenAssumptions?.trim()) writeTextSection(doc, fonts, "Assumptions", frozenAssumptions);
+    const frozenExclusions = frozenSnapshotTextState(opts?.verifiedSnapshot, "exclusions", proposal.exclusions);
+    if (frozenExclusions?.trim()) writeTextSection(doc, fonts, "Exclusions", frozenExclusions);
+    const frozenTimeline = frozenSnapshotTextState(opts?.verifiedSnapshot, "timeline", proposal.timeline);
+    if (frozenTimeline?.trim()) writeTextSection(doc, fonts, "Estimated Timeline", frozenTimeline);
     writePaymentScheduleSection(doc, fonts, opts?.paymentScheduleJson ?? proposal.paymentScheduleJson, opts?.paymentTermsNote);
     writeWarrantySection(doc, fonts, proposal.project.warrantyRecords);
-    writeTextSection(doc, fonts, "Terms & Conditions", frozenTextOrDefault(opts?.verifiedSnapshot, "termsAndConditions", proposal.termsAndConditions, DEFAULT_TERMS));
+    const frozenTerms = frozenSnapshotTextState(opts?.verifiedSnapshot, "termsAndConditions", proposal.termsAndConditions);
+    if (frozenTerms?.trim()) writeTextSection(doc, fonts, "Terms & Conditions", frozenTerms);
     writeAcceptanceBlock(doc, fonts, {
       signerName: proposal.signerName ?? null,
       signerEmail: proposal.signerEmail ?? null,
@@ -366,39 +426,94 @@ export async function renderProjectProposalPdf(
   });
 }
 
+/** Customer-paper line description: internal claim markers stripped,
+ *  the verbatim D2 label appended exactly once when owed. */
+function paperLineDescription(description: string, claimLabel: string | null | undefined): string {
+  const stripped = stripCopperlineClaimMarkers(description);
+  const owesD2 = stripped.owesD2 || copperlineD2Label(claimLabel) !== null;
+  const base = stripped.text || description.trim();
+  return owesD2 ? `${base} — ${copperlineD2Label("unverified")}` : base;
+}
+
+/** Sum of the displayed line costs in exact cents, or null when there
+ *  are no lines or any line cost is not a finite number. */
+function displayedLinesSubtotal(
+  lines: { lineCost: unknown }[] | null | undefined,
+): number | null {
+  if (!lines || lines.length === 0) return null;
+  let cents = 0;
+  for (const line of lines) {
+    const value = toNullableNumber(line.lineCost);
+    if (value === null || !Number.isFinite(value)) return null;
+    cents += Math.round(value * 100);
+  }
+  return cents / 100;
+}
+
 /** A summary row amount: a real number formats; a missing value is "—",
  *  never an invented $0.00. */
 function summaryAmount(value: unknown): string {
   const number = toNullableNumber(value);
-  return number === null ? "—" : formatDocumentCurrency(number);
+  return number === null ? "—" : formatDocumentWholeDollars(number);
+}
+
+/**
+ * A line description carrying its frozen claim tag plus, for
+ * unverified/stale claims, the verbatim D2 label — paper labels what
+ * the portal labels. No label on the claim = nothing invented.
+ */
+function withClaimLabel(description: string, label: string | null | undefined): string {
+  if (!label) return description;
+  const d2Label = copperlineD2Label(label);
+  return d2Label ? `${description} ${label} — ${d2Label}` : `${description} ${label}`;
+}
+
+/**
+ * The note under the money panel for a frozen snapshot price: the total
+ * claim tag and/or range tags, each with the verbatim D2 label when the
+ * claim is unverified/stale. Null when the snapshot carries no label.
+ */
+function snapshotPriceNote(snapshot: SendSnapshot | undefined): string | null {
+  if (!snapshot) return null;
+  const tags = [snapshot.totalLabel, snapshot.rangeLabels?.low, snapshot.rangeLabels?.high].filter(
+    (tag, index, all): tag is string => Boolean(tag) && all.indexOf(tag) === index,
+  );
+  if (tags.length === 0) return null;
+  // D2 once (Dec 27 D3): raw internal claim tags never print on paper;
+  // a D2-owing tag renders as the verbatim D2 label only.
+  const d2Label = tags.map((tag) => copperlineD2Label(tag)).find(Boolean);
+  if (d2Label) return d2Label;
+  const cleaned = tags.map((tag) => stripCopperlineClaimMarkers(tag).text).filter(Boolean);
+  return cleaned.length ? cleaned.join(" · ") : null;
+}
+
+/** Cover (default ON, Billy Dec 26) then page break; header listener draws page 2 header. */
+function drawCoverPage(doc: any, fonts: CopperlineFonts, brand: DocumentFrameBrand, jobName: string,
+  opts?: { includeCover?: boolean; coverImage?: Buffer | null; coverImageRef?: CopperlineCoverImageRef | null; logoImage?: Buffer | null }): boolean {
+  const drew = drawCopperlineCover(doc, fonts, {
+    // Precedence: explicit per-document input > org default
+    // (Brand Studio defaultCoverMode via getDocumentBrand) > ON.
+    includeCover: resolveIncludeCover(opts?.includeCover, brand),
+    jobName,
+    companyName: brand.companyName,
+    submittedByLines: [brand.addressLine1, brand.addressLine2, brand.phone, brand.email].filter(Boolean) as string[],
+    logoImage: opts?.logoImage,
+    coverImage: opts?.coverImage,
+    coverImageRef: opts?.coverImageRef,
+    accent: brand.colors.accent,
+  });
+  if (drew) doc.addPage();
+  return drew;
 }
 
 function drawHeader(doc: any, fonts: CopperlineFonts, brand: DocumentFrameBrand, title: string, logoImage?: Buffer | null) {
-  const { left, right } = bounds(doc);
-  const headerTop = 34;
-  const nameY = 54;
-  const taglineY = 58;
-  const nameOptions = { width: 300 };
-  const titleOptions = { characterSpacing: 1.4, width: 250 };
-  const taglineOptions = { width: 160, align: "right" as const };
-  const label = title.toUpperCase();
-  const titleY = nameY + doc.font(fonts.displayBold).fontSize(22).heightOfString(brand.companyName, nameOptions) + 4;
-  const titleBottom = titleY + doc.font(fonts.body).fontSize(11).heightOfString(label, titleOptions);
-  const taglineBottom = brand.tagline
-    ? taglineY + doc.fontSize(10).heightOfString(brand.tagline, taglineOptions)
-    : taglineY;
-  const headerBottom = Math.max(122, titleBottom + 18, taglineBottom + 18);
-
-  doc.save();
-  doc.roundedRect(left, headerTop, right - left, headerBottom - headerTop, 20).fill(brand.colors.primary);
-  doc.restore();
-  doc.fillColor("white").fontSize(22).font(fonts.displayBold).text(brand.companyName, left + 18, nameY, nameOptions);
-  doc.fontSize(11).font(fonts.body).fillColor(brand.colors.secondary).text(label, left + 18, titleY, titleOptions);
-  const hasLogo = drawValidatedPdfLogo(doc, logoImage, { x: right - 83, y: 49, width: 52, height: 52 });
-  if (!hasLogo && brand.tagline) doc.fillColor("white").fontSize(10).text(brand.tagline, right - 180, taglineY, taglineOptions);
-  doc.fillColor(BRAND.ink).font(fonts.body);
-  doc.x = left;
-  doc.y = headerBottom + 24;
+  drawCopperlinePrintHeader(doc, fonts, {
+    companyName: brand.companyName,
+    subtitle: title.toUpperCase(),
+    rightText: brand.tagline || null,
+    accent: brand.colors.accent,
+    logoImage,
+  });
 }
 
 function writeContactRail(doc: any, fonts: CopperlineFonts, brand: DocumentFrameBrand) {
@@ -445,7 +560,7 @@ function drawProjectMetaGrid(
   doc.moveDown(1.2);
 }
 
-function drawMoneyPanel(doc: any, fonts: CopperlineFonts, input: { title: string; primary: string; secondary: string }) {
+function drawMoneyPanel(doc: any, fonts: CopperlineFonts, input: { title: string; primary: string; secondary: string; note?: string | null }) {
   const { left, right } = bounds(doc);
   const y = doc.y;
   doc.save();
@@ -459,6 +574,13 @@ function drawMoneyPanel(doc: any, fonts: CopperlineFonts, input: { title: string
   doc.font(fonts.body).fontSize(10).fillColor(BRAND.muted).text(input.secondary, left + 16, y + 58);
   doc.fillColor(BRAND.ink);
   doc.y = y + 92;
+  if (input.note) {
+    // D2/claim note under the panel: wraps instead of overflowing the
+    // fixed-height panel, and the section below starts after it.
+    doc.font(fonts.body).fontSize(8.5).fillColor(BRAND.muted).text(input.note, left, doc.y, { width: right - left });
+    doc.fillColor(BRAND.ink);
+    doc.moveDown(0.8);
+  }
 }
 
 /**
@@ -477,12 +599,8 @@ function writeScopeSection(
   const narrative = normalizeLineBreaks(scopeOfWork ?? "").trim();
   const lines = lineItems ?? [];
   if (!narrative && lines.length === 0) {
-    // `null` is an explicitly frozen null scope: suppress the section
-    // instead of substituting placeholder text. `undefined` (draft /
-    // legacy snapshot) keeps the placeholder.
-    if (scopeOfWork !== null) {
-      writeTextSection(doc, fonts, "Scope of Work", "Scope of work to be finalized after field verification.");
-    }
+    // No supplied scope: omit the section rather than printing a
+    // placeholder on a customer document (Dec 27).
     return;
   }
   drawSectionHeading(doc, fonts, "Scope of Work", 40);
@@ -495,7 +613,7 @@ function writeScopeSection(
       doc,
       fonts,
       lines.map((li) => ({
-        description: li.description,
+        description: paperLineDescription(li.description, null),
         source: showLineItemDetail
           ? `${formatDocumentNumber(li.quantity)} ${li.unitOfMeasure} — ${formatDocumentCurrency(li.lineCost)}`
           : `${formatDocumentNumber(li.quantity)} ${li.unitOfMeasure}`,
@@ -564,7 +682,7 @@ function writeSelectionsAndAllowances(
   doc: any,
   fonts: CopperlineFonts,
   selections: { label: string; detail: string | null; status: string; dueDate: Date | null }[],
-  allowances: { description: string; amount: unknown }[],
+  allowances: { description: string; amount: unknown; label?: string | null }[],
 ) {
   if (selections.length === 0 && allowances.length === 0) return;
   drawSectionHeading(doc, fonts, "Selections and Allowances", 40);
@@ -579,27 +697,32 @@ function writeSelectionsAndAllowances(
     doc.moveDown(0.7);
   }
   for (const allowance of allowances) {
-    ensureSpace(doc, 24);
+    const description = withClaimLabel(allowance.description, allowance.label);
     const { left, right } = bounds(doc);
+    const descriptionHeight = doc
+      .font(fonts.body)
+      .fontSize(10)
+      .heightOfString(description, { width: (right - left) * 0.7 });
+    ensureSpace(doc, descriptionHeight + 8);
     const y = doc.y;
-    doc.font(fonts.body).fontSize(10).fillColor(BRAND.ink).text(allowance.description, left, y, { width: (right - left) * 0.7 });
+    doc.font(fonts.body).fontSize(10).fillColor(BRAND.ink).text(description, left, y, { width: (right - left) * 0.7 });
     doc
       .font(fonts.body)
       .fontSize(10)
       .fillColor(BRAND.ink)
-      .text(formatDocumentCurrency(allowance.amount), left, y, { align: "right", width: right - left });
-    doc.y = y + 18;
+      .text(formatDocumentWholeDollars(allowance.amount), left, y, { align: "right", width: right - left });
+    doc.y = y + descriptionHeight + 8;
   }
   doc.moveDown(0.6);
 }
 
 /** Warranty and next steps (proposal body `425:45338`): the project's
- *  warranty records when they exist; otherwise the same placeholder voice
- *  the proposal already uses for unfinished sections. */
+ *  warranty records when they exist; omitted entirely when none exist
+ *  (no placeholder section, Dec 27). */
 function writeWarrantySection(doc: any, fonts: CopperlineFonts, records?: WarrantyRecordForPdf[]) {
   const list = records ?? [];
   if (list.length === 0) {
-    writeTextSection(doc, fonts, "Warranty and Next Steps", "Warranty terms to be confirmed before proposal issue.");
+    // No warranty records: no placeholder warranty section (Dec 27).
     return;
   }
   drawSectionHeading(doc, fonts, "Warranty and Next Steps", 40);
@@ -614,20 +737,6 @@ function writeWarrantySection(doc: any, fonts: CopperlineFonts, records?: Warran
   }
 }
 
-/**
- * Project-path text section value: frozen null/blank suppresses the
- * section (empty content), an absent frozen field falls back to the
- * live value, and only an unset live value gets the default text.
- */
-function frozenTextOrDefault(
-  snapshot: SendSnapshot | null | undefined,
-  field: "assumptions" | "exclusions" | "timeline" | "termsAndConditions",
-  live: string | null,
-  defaultText: string,
-): string {
-  const state = frozenSnapshotTextState(snapshot, field, live);
-  return state === null ? "" : state ?? defaultText;
-}
 
 function writeTextSection(doc: any, fonts: CopperlineFonts, title: string, content: string) {
   const normalized = normalizeLineBreaks(content).trim();
@@ -657,9 +766,7 @@ function writePaymentScheduleSection(
   const note = paymentTermsNote?.trim() ? paymentTermsNote.trim() : null;
   const scheduleContent =
     paymentSchedule.length === 0
-      ? note
-        ? ""
-        : "Payment schedule to be finalized before proposal issue."
+      ? ""
       : paymentSchedule
           .map((item) => {
             const entry = item as {
@@ -749,7 +856,7 @@ function writeAcceptanceBlock(doc: any, fonts: CopperlineFonts, acceptance?: Pro
   doc.restore();
   doc.font(fonts.displayBold).fontSize(12).fillColor(BRAND.ink).text("Acceptance", left + 16, y + 14);
   doc.font(fonts.body).fontSize(10).fillColor(BRAND.muted).text(
-    "Signing below indicates acceptance of the scope, assumptions, exclusions, pricing structure, and terms described in this proposal.",
+    "Signing below indicates acceptance of the scope and pricing structure described in this proposal.",
     left + 16,
     y + 34,
     { width: right - left - 32, lineGap: 2 }
@@ -830,7 +937,12 @@ function toNullableNumber(value: unknown) {
   return null;
 }
 
+/**
+ * Headline proposal prices (final price, price range, frozen snapshot
+ * price): rounded whole dollars per Billy's Dec 21 proposal/portal
+ * rule. Line-item detail in the scope table stays cent-exact.
+ */
 function formatCurrency(value: number | null) {
   if (value === null || Number.isNaN(value)) return "Not set";
-  return formatDocumentCurrency(value);
+  return formatDocumentWholeDollars(value);
 }

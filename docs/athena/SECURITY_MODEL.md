@@ -608,3 +608,4 @@ As of 2026-12-27, the following draft PRs were `status:do-not-merge` — not mer
 | --- | --- |
 | #1629 | feat(athena): wire talk-through into workspace, dark, no discount bypass |
 | #1634 | fix(sec,perf): owner/admin money gates, brand URL schemes, list caps (lane5 quality) |
+Note (2026-12-24, issue #518 assembly advisory, dark): `POST /athena/assembly-advisory/takeoff-line` requires auth, org membership, and `crm.read`, loads the takeoff tenant-scoped behind databaseSession RLS, and is read-only — no install, mapping, pricing, estimate write, or customer-facing claim is possible from this surface; every suggestion carries the D2 label and `autoInstall`/`autoMap`/`autoApply: false`. Ships dark behind `ATHENA_ASSEMBLY_ADVISORY_ENABLED` (404 while off).
