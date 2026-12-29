@@ -16,9 +16,10 @@ function mockResponse() {
 }
 
 describe("parseTrustProxy", () => {
-  it("parses booleans, integers, and passthrough values", () => {
+  it("parses bounded values and fails closed on permissive ones", () => {
     expect(parseTrustProxy(undefined)).toBe(false);
-    expect(parseTrustProxy("true")).toBe(true);
+    // "true" trusts every hop (X-Forwarded-For spoofing) — rejected.
+    expect(parseTrustProxy("true")).toBe(false);
     expect(parseTrustProxy("false")).toBe(false);
     expect(parseTrustProxy("2")).toBe(2);
     expect(parseTrustProxy("loopback")).toBe("loopback");

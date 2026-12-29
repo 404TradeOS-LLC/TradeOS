@@ -1,19 +1,70 @@
 import { NextFunction, Request, Response } from "express";
 import { randomUUID } from "node:crypto";
+import { isIP } from "node:net";
 import { logInfo } from "../logging";
 import { emitJourneySignal } from "../slo";
+
+/**
+ * Parse TRUST_PROXY fail-closed (audit finding 6, 2026-12-27).
+ *
+ * Only an explicitly configured, bounded value is trusted:
+ *   - unset / "" / "false" / "0"        -> false (trust nothing; the
+ *     safe local/no-proxy default, X-Forwarded-For is ignored)
+ *   - integer hop count 1..10           -> that many hops ("1" is the
+ *     Vercel single-edge-hop value; see app/.env.example)
+ *   - "loopback" / "linklocal" / "uniquelocal" (comma list allowed)
+ *   - comma list of IP / CIDR entries with a non-zero prefix length
+ * Everything else — including "true" (trust every hop, which lets a
+ * client spoof X-Forwarded-For and evade IP rate limiting), a /0 CIDR
+ * (trust everyone), an implausible hop count, or unrecognized text —
+ * is rejected to false rather than passed through to Express, where a
+ * permissive or malformed value would either open the spoofing hole or
+ * throw inside proxy-addr at request time. server.ts logs a warning
+ * when a configured value is rejected this way.
+ */
+const TRUST_PROXY_NAMED_RANGES = new Set(["loopback", "linklocal", "uniquelocal"]);
+const TRUST_PROXY_MAX_HOPS = 10;
+
+function isBoundedTrustProxyEntry(entry: string): boolean {
+  if (TRUST_PROXY_NAMED_RANGES.has(entry)) return true;
+  const [address, prefix, ...rest] = entry.split("/");
+  if (rest.length > 0) return false;
+  const version = isIP(address);
+  if (version === 0) return false;
+  if (prefix === undefined) return true;
+  if (!/^\d+$/.test(prefix)) return false;
+  const prefixLength = Number(prefix);
+  // /0 trusts every address — the CIDR spelling of "true". Reject it.
+  return prefixLength >= 1 && prefixLength <= (version === 4 ? 32 : 128);
+}
 
 export function parseTrustProxy(raw: string | undefined): boolean | number | string {
   if (!raw || raw.trim().length === 0) return false;
 
   const normalized = raw.trim().toLowerCase();
-  if (normalized === "true") return true;
-  if (normalized === "false") return false;
+  if (normalized === "false" || normalized === "0") return false;
+  // "true" is deliberately NOT honored: see the fail-closed note above.
+  if (normalized === "true") return false;
 
-  const numeric = Number(raw);
-  if (Number.isInteger(numeric) && numeric >= 0) return numeric;
+  if (/^\d+$/.test(normalized)) {
+    const hops = Number(normalized);
+    return hops >= 1 && hops <= TRUST_PROXY_MAX_HOPS ? hops : false;
+  }
 
-  return raw.trim();
+  const entries = normalized.split(",").map((entry) => entry.trim()).filter(Boolean);
+  if (entries.length > 0 && entries.every(isBoundedTrustProxyEntry)) {
+    return entries.join(",");
+  }
+
+  return false;
+}
+
+/** True when TRUST_PROXY was configured but rejected by parseTrustProxy. */
+export function trustProxyConfigRejected(raw: string | undefined): boolean {
+  if (!raw || raw.trim().length === 0) return false;
+  const normalized = raw.trim().toLowerCase();
+  if (normalized === "false" || normalized === "0") return false;
+  return parseTrustProxy(raw) === false;
 }
 
 export function assignRequestId(req: Request, res: Response, next: NextFunction): void {

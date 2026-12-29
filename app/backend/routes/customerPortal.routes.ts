@@ -6,7 +6,7 @@ import { customerPortalDatabaseSession, requireCustomerPortalSession } from "../
 import { requireAuth } from "../middleware/auth";
 import { databaseSession } from "../middleware/databaseSession";
 import { asyncHandler } from "../middleware/asyncHandler";
-import { customerPortalRateLimit } from "../middleware/customerPortalRateLimit";
+import { customerPortalIpRateLimit, customerPortalRateLimit } from "../middleware/customerPortalRateLimit";
 
 // Same UUID path-param gate as jobs/expenses/crew-groups/invoices/proposals
 // routes (#1427): a malformed ID (e.g. /undefined) is a client error —
@@ -27,12 +27,12 @@ customerPortalRouter.param("id", uuidPathParam);
 // Redeem is the only endpoint that accepts the one-time raw magic-link value.
 // The browser-facing Next route immediately exchanges it for an HttpOnly
 // portal-session cookie.
-customerPortalRouter.post("/redeem", customerPortalRateLimit, asyncHandler(ctrl.redeem));
+customerPortalRouter.post("/redeem", customerPortalIpRateLimit, customerPortalRateLimit, asyncHandler(ctrl.redeem));
 
 // Staff may issue a customer-scoped link. Delivery remains a separate email
 // concern; this endpoint is also useful for controlled staging verification.
-customerPortalRouter.post("/access-tokens", customerPortalRateLimit, requireAuth, databaseSession, asyncHandler(ctrl.issue));
-customerPortalRouter.post("/access-tokens/:id/revoke", customerPortalRateLimit, requireAuth, databaseSession, asyncHandler(ctrl.revoke));
+customerPortalRouter.post("/access-tokens", customerPortalIpRateLimit, customerPortalRateLimit, requireAuth, databaseSession, asyncHandler(ctrl.issue));
+customerPortalRouter.post("/access-tokens/:id/revoke", customerPortalIpRateLimit, customerPortalRateLimit, requireAuth, databaseSession, asyncHandler(ctrl.revoke));
 
 // S103 pay runs OUTSIDE the request transaction: the attempt
 // reservation must commit before the Stripe call so a provider
@@ -40,6 +40,7 @@ customerPortalRouter.post("/access-tokens/:id/revoke", customerPortalRateLimit, 
 // own short portal transactions around the provider wait.
 customerPortalRouter.post(
   "/invoices/:id/pay",
+  customerPortalIpRateLimit,
   customerPortalRateLimit,
   requireCustomerPortalSession,
   asyncHandler(portalPaymentsController.pay),

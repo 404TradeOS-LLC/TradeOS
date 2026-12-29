@@ -59,7 +59,7 @@ jest.mock("../backend/middleware/customerPortal", () => ({
   requireCustomerPortalSession: passThrough,
   customerPortalDatabaseSession: passThrough,
 }));
-jest.mock("../backend/middleware/customerPortalRateLimit", () => ({ customerPortalRateLimit: passThrough }));
+jest.mock("../backend/middleware/customerPortalRateLimit", () => ({ customerPortalRateLimit: passThrough, customerPortalIpRateLimit: passThrough }));
 jest.mock("../backend/middleware/databaseSession", () => ({ databaseSession: passThrough }));
 jest.mock("../backend/middleware/projectCustomerScope", () => ({
   requireProjectCustomerScope: async (_req: Request, _res: Response, next: NextFunction) => next(),

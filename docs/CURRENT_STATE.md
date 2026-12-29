@@ -3319,3 +3319,18 @@ Note (2026-12-28, #1614): Today Day timeline time label no longer hard-clips in 
 S102 deposit + payment-schedule terms: design approved by Billy 2026-12-21 (D1–D9), implemented in PR #1604 (relational terms, frozen billing plan at acceptance, milestone billing, org defaults, due visibility; no payment collection — S103 owns portal self-pay, livemode fence untouched). Acceptance freezes the terms package actually shown to the customer; milestone amounts are frozen against invoice edits/sends, net of succeeded refunds, and change-order adjustments reconcile with the Option A billing ledger. The additive migration `20261224120000_add_payment_terms_billing_milestones` applies after merge (manifest 116, alongside the two other 20261224120000 migrations); staging live-RLS/browser evidence and Billy's same-day production-migration click follow merge. S102 is not DONE until that evidence lands.
 
 Note (2026-12-27, audit finding 14, dark): tool `confirmationPolicy` declarations (contextual/always on the mutating tools) were registry-validated but consulted by no text-channel gate, and every registered tool is risk `low`, so approval could never trigger. The declaration is now wired through `athena-permissions/policy.ts`, `athena-action-engine/engine.ts`, and `athena-tool-registry/{policy,dispatcher}.ts` behind `ATHENA_CONFIRMATION_POLICY_ENABLED` (default OFF). Off/absent preserves the armed no-approval behavior exactly (founder decision 2026-12-04); only explicit enablement makes contextual/always tools require a verified bound approval, failing closed on a missing/invalid declaration. Tool risk/confirmation declarations were not reclassified (voice channel already consults them). Nothing is enabled in any environment.
+## Auth/portal limiter keying — audit finding 6 (2026-12-27, draft held)
+
+Auth/TOTP and customer-portal rate limiters no longer key the tight
+budget (20/15min, unchanged) on client IP: it is per
+account/token/credential/session (SHA-256 hash only), so shared Vercel
+egress with `TRUST_PROXY` unset cannot lock all users out together. A
+coarse per-IP ceiling (default 200/15min,
+`AUTH_RATE_LIMIT_IP_MAX`/`CUSTOMER_PORTAL_RATE_LIMIT_IP_MAX`) still
+bounds guessing across distinct identities. `parseTrustProxy` fails
+closed: `"true"`, /0 CIDRs, hop counts over 10, and malformed values
+are rejected to `false` with a `trust_proxy.config_rejected` warning.
+Billy's remaining env click (not done by this lane, no production env
+change): set `TRUST_PROXY="1"` in Vercel Production + Preview for the
+backend project so the IP ceilings and IP logging use the real client
+IP. Draft + `status:do-not-merge`; no merge/deploy/enablement.
