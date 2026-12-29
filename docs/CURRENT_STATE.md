@@ -458,6 +458,20 @@ it). Keyed refund retries replay/reconcile the original refund row
 instead of reserving a second refund; S103 livemode fence unchanged.
 Draft held `status:do-not-merge`; migration staged only — not applied to
 staging or production, no merge/deploy while serving is paused.
+
+Tier-1 item 4 follow-up (2026-12-29, branch
+`fix/tier1-payment-idempotency-dec29`, draft held): the record-payment
+form's key was only the per-render server seed, and the action
+revalidates the detail page on failure/unconfirmed outcomes while React
+resets the uncontrolled form — so a retry submitted a regenerated key
+and could double-record an already-committed payment. The attempt key
+is now persisted in sessionStorage keyed by invoice
+(`web/src/lib/payment-idempotency.ts`, DES-10 proposal precedent),
+resolved into the hidden input on every render, held in-memory across
+revalidation, and protected from form reset; it rotates only on the
+confirmed success landing (`?paymentRecorded=1&key=…`, including the
+reconciled-unconfirmed path), which retires exactly the confirmed key.
+Web-only; no schema/API change. Not merged or deployed.
 ## Manual discount / stated total — Lane A (2026-12-26, local/unpushed, dark)
 
 Contractor-entered discount or stated pre-tax total in the estimate builder Price stage (Crowell pattern: 27h × $30 = $810 → Discount −$10.00 → $800.00), distinct from the Athena stated-total parser whose variance≠0 refusal (§12) is untouched. Fixed dollars off the pre-tax sell price in `recalculate()`; proposal/portal (whole-dollar)/PDF summary/send snapshot/invoice `Discount` line all foot. Guards refuse over-discount, negative, NaN/Infinity, and past-`Decimal(14,2)` values in controller + service. Additive migration `20261226210000_add_estimate_manual_discount`; entry dark behind `ESTIMATE_MANUAL_DISCOUNT_ENABLED` (default OFF), stored discount always foots, clearing always works. Built local/unpushed on `local/lane-a-stated-total-dec26`; not merged, not deployed, production entry still blocked by the serving pause.
