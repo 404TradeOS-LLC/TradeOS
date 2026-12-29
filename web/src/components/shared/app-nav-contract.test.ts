@@ -119,6 +119,9 @@ test("proxy matcher entries resolve to real routes", () => {
   for (const match of read("proxy.ts").matchAll(/"(\/[^"]+)"/g)) {
     const base = match[1].replace(/\/?:path\*$/, "");
     if (base.startsWith("/api/")) continue;
+    // The CSP catch-all matcher (negative-lookahead, #1616) is not a route
+    // prefix; it intentionally covers every page route.
+    if (base.startsWith("/(")) continue;
     assert.ok(
       resolves(base) ||
         routes.some((route) => `/${route.join("/")}`.startsWith(`${base}/`)),

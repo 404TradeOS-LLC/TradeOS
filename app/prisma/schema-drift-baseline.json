@@ -71,8 +71,6 @@
       "idx_costbook_research_candidates_org_status_created",
       "idx_costbook_workspace_events_org_created",
       "idx_costbook_workspace_events_workspace_created",
-      "idx_customers_org",
-      "idx_customers_org_deleted",
       "idx_divisions_org",
       "idx_divisions_org_active",
       "idx_estimates_org",
@@ -93,10 +91,8 @@
       "idx_site_visits_job_created",
       "idx_site_visits_project_created",
       "idx_subcategories_category_active",
-      "idx_subcontractors_org",
       "idx_supplier_price_updates_org_status_created",
       "idx_suppliers_name_trgm",
-      "idx_suppliers_org",
       "knowledge_document_passage_search_idx"
     ],
     "columns": [
