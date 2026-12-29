@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { Request } from "express";
 import { ipKeyGenerator } from "express-rate-limit";
+import { extractBearerToken } from "../auth/bearer";
 
 /**
  * Identity keying for the auth and customer-portal limiters (audit
@@ -63,21 +64,26 @@ export function authRateLimitKey(req: Request): string {
     const token = bodyString(req, field, 512);
     if (token) return hashKey("tok", token);
   }
-  const authorization = req.header("authorization");
-  if (authorization) return hashKey("cred", authorization);
+  // Normalize through the same parser requireAuth uses: scheme case and
+  // separator whitespace must not mint fresh buckets for one credential.
+  const bearer = extractBearerToken(req.header("authorization"));
+  if (bearer) return hashKey("cred", bearer);
   return ipFallbackKey(req);
 }
 
 /** Per-token/per-credential/per-session key for customer-portal routes. */
 export function customerPortalRateLimitKey(req: Request): string {
-  const token = bodyString(req, "token", 128);
-  if (token) return hashKey("tok", token);
-  const authorization = req.header("authorization");
-  if (authorization) return hashKey("cred", authorization);
-  const cookie = req.header("cookie");
-  if (cookie) return hashKey("sess", cookie);
+  // The portal session header is the credential requireCustomerPortalSession
+  // actually authenticates (e.g. /invoices/:id/pay) — it must win over
+  // unrelated Authorization/Cookie headers a caller can rotate freely.
   const portalSession = req.header("x-tradeos-portal-session");
   if (portalSession) return hashKey("sess", portalSession);
+  const token = bodyString(req, "token", 128);
+  if (token) return hashKey("tok", token);
+  const bearer = extractBearerToken(req.header("authorization"));
+  if (bearer) return hashKey("cred", bearer);
+  const cookie = req.header("cookie");
+  if (cookie) return hashKey("sess", cookie);
   const customerId = bodyString(req, "customerId", 64);
   if (customerId) return hashKey("cust", customerId);
   return ipFallbackKey(req);
