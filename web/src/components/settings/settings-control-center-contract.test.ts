@@ -236,13 +236,29 @@ test("the Athena settings panel derives draft status from the authenticated capa
   assert.match(source, /selectedSection\.id === "ai"[\s\S]*?<StatusGrid items=\{\[athenaDraftStatus\]\} \/>/);
 });
 
-test("Knowledge Engine shows unavailable controls without sample runtime statistics", async () => {
+test("Knowledge Engine shows live read-only counts without sample runtime statistics", async () => {
   const schema = await readSource("./settings-schema.tsx");
   const knowledge = schema.split('id: "knowledge-engine",')[1].split('id: "estimating",')[0];
+  const consoleSource = await readSource("./settings-console.tsx");
+  const panel = await readSource("./knowledge-engine-panel.tsx");
+  const statsClient = await readSource("../../lib/knowledge-engine-stats.ts");
 
   assert.doesNotMatch(knowledge, /sampleData: true|98\.7%|81%|Last sync 17 min ago|12,418 SKUs/);
   assert.doesNotMatch(knowledge, /key: "(embeddingsModel|cachePolicy)"/);
-  assert.match(knowledge, /label: "Knowledge diagnostics", value: "Unavailable"/);
+  // Embeddings/cache controls still do not exist; diagnostics are now
+  // the live panel, not an "Unavailable" scaffold.
+  assert.match(knowledge, /label: "Embeddings and cache controls", value: "Unavailable"/);
+  assert.doesNotMatch(knowledge, /label: "Knowledge diagnostics", value: "Unavailable"/);
+  assert.match(consoleSource, /selectedSection\.id === "knowledge-engine"[\s\S]*?<KnowledgeEnginePanel/);
+  assert.match(statsClient, /clientFetch<unknown>\("\/knowledge\/documents\/stats"\)/);
+  // Counts are measured, never hardcoded into the UI.
+  assert.doesNotMatch(panel, /9,?222|8,?080/);
+  assert.doesNotMatch(statsClient, /9,?222|8,?080/);
+  // A failed read is unavailable with a retry, never zeros; withdrawn
+  // material is stated as not visible rather than counted.
+  assert.match(panel, /Live counts are unavailable right now/);
+  assert.match(panel, /Withdrawn and unapproved material is not visible/);
+  assert.match(panel, /href="\/costbook\/references"/);
 });
 
 test("workspace administrators can reach existing Athena diagnostics and usage from Settings", async () => {
