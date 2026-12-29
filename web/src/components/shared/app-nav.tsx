@@ -197,14 +197,14 @@ function NavPill({
       aria-label={badgeCount > 0 ? `${link.label} — ${badgeCount} need attention` : undefined}
       onClick={onNavigate}
       className={cn(
-        "inline-flex min-h-10 items-center gap-2 rounded-lg border px-3 py-2 text-sm font-medium transition-all outline-none focus-visible:ring-3 focus-visible:ring-ring/50 active:scale-[0.97]",
+        "inline-flex min-h-11 items-center gap-2 rounded-lg border px-3 py-2 text-sm font-medium transition-all outline-none focus-visible:ring-3 focus-visible:ring-ring active:scale-[0.97]",
         active
           ? "border-primary/20 bg-primary/10 text-foreground shadow-[inset_0_1px_0_0_color-mix(in_oklch,var(--primary)_25%,transparent)]"
           : "border-transparent text-muted-foreground hover:border-border/80 hover:bg-background hover:text-foreground"
       )}
     >
       <span className="relative flex">
-        <Icon className={cn("size-4", active ? "text-primary" : "text-muted-foreground")} aria-hidden="true" />
+        <Icon className={cn("size-4", active ? "text-accent-foreground" : "text-muted-foreground")} aria-hidden="true" />
         <NavBadge count={badgeCount} />
       </span>
       <span>{link.label}</span>
@@ -336,7 +336,7 @@ export function AppNav({
       <div className="mx-auto flex w-full max-w-[96rem] flex-col px-4 sm:px-6 lg:px-8">
         <div className="flex min-h-16 items-center justify-between gap-3 py-3">
           <div className="flex min-w-0 items-center gap-3">
-            <Link href="/dashboard" className="flex min-w-0 items-center gap-3 rounded-lg outline-none focus-visible:ring-3 focus-visible:ring-ring/50">
+            <Link href="/dashboard" className="flex min-w-0 items-center gap-3 rounded-lg outline-none focus-visible:ring-3 focus-visible:ring-ring">
               <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-[#222426] p-2 shadow-(--elev-1)">
                 <MetalLogo variant="mark" className="size-full" />
               </span>
@@ -368,16 +368,17 @@ export function AppNav({
                 ref={headerMoreButtonRef}
                 type="button"
                 aria-label={mobileOpen ? "Close more menu" : "Open more menu"}
+                aria-haspopup="dialog"
                 aria-expanded={mobileOpen}
                 onClick={() => { setCreateOpen(false); setMoreSheetOpener("header"); setMobileOpen((value) => !value); }}
                 className={cn(
-                  "inline-flex min-h-10 items-center gap-2 rounded-lg border px-3 py-2 text-sm font-medium transition-all outline-none focus-visible:ring-3 focus-visible:ring-ring/50 active:scale-[0.97]",
+                  "inline-flex min-h-11 items-center gap-2 rounded-lg border px-3 py-2 text-sm font-medium transition-all outline-none focus-visible:ring-3 focus-visible:ring-ring active:scale-[0.97]",
                   mobileOpen
                     ? "border-primary/20 bg-primary/10 text-foreground shadow-[inset_0_1px_0_0_color-mix(in_oklch,var(--primary)_25%,transparent)]"
                     : "border-transparent text-muted-foreground hover:border-border/80 hover:bg-background hover:text-foreground"
                 )}
               >
-                <MoreHorizontal className={cn("size-4", mobileOpen ? "text-primary" : "text-muted-foreground")} aria-hidden="true" />
+                <MoreHorizontal className={cn("size-4", mobileOpen ? "text-accent-foreground" : "text-muted-foreground")} aria-hidden="true" />
                 <span>More</span>
               </button>
             </nav>
@@ -390,9 +391,9 @@ export function AppNav({
                 aria-label="Ask Athena"
                 aria-current={pathname === "/athena" ? "page" : undefined}
                 title="Ask Athena"
-                className="inline-flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-xl border border-primary/30 bg-primary/5 px-2.5 text-foreground outline-none transition-colors hover:bg-primary/10 focus-visible:ring-3 focus-visible:ring-ring/50 sm:px-3"
+                className="inline-flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-xl border border-primary/30 bg-primary/5 px-2.5 text-foreground outline-none transition-colors hover:bg-primary/10 focus-visible:ring-3 focus-visible:ring-ring sm:px-3"
               >
-                <Sparkles size={19} className="text-primary" aria-hidden="true" />
+                <Sparkles size={19} className="text-accent-foreground" aria-hidden="true" />
                 <span className="hidden text-sm font-semibold sm:inline">Ask Athena</span>
               </Link>
             ) : null}
@@ -437,10 +438,10 @@ export function AppNav({
       >
         <div className="mb-4 flex items-end justify-between gap-3">
           <div>
-            <p className="text-xs font-semibold uppercase tracking-[0.2em] text-copper">Create</p>
+            <p className="text-xs font-semibold uppercase tracking-[0.2em] text-accent-foreground">Create</p>
             <h2 className="mt-1 text-xl font-semibold text-foreground">What are you starting?</h2>
           </div>
-          <button type="button" onClick={() => setCreateOpen(false)} className="min-h-11 rounded-lg px-3 text-sm text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50">
+          <button type="button" onClick={() => setCreateOpen(false)} className="min-h-11 rounded-lg px-3 text-sm text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring">
             Close
           </button>
         </div>
@@ -460,7 +461,7 @@ export function AppNav({
                 href={option.href}
                 onClick={() => setCreateOpen(false)}
                 className={cn(
-                  "group flex min-h-14 items-center gap-3 rounded-xl border px-3 py-3 text-left outline-none transition-colors focus-visible:ring-3 focus-visible:ring-ring/50",
+                  "group flex min-h-14 items-center gap-3 rounded-xl border px-3 py-3 text-left outline-none transition-colors focus-visible:ring-3 focus-visible:ring-ring",
                   option.featured
                     ? "border-primary/40 bg-primary/10 text-foreground hover:bg-primary/15"
                     : "border-border/70 bg-background/70 text-foreground hover:bg-muted"
@@ -555,9 +556,10 @@ export function AppNav({
           ref={createButtonRef}
           type="button"
           aria-label={CREATE_LINK.label}
+          aria-haspopup="dialog"
           aria-expanded={createOpen}
           onClick={() => { setMobileOpen(false); setCreateOpen(true); }}
-          className="mx-1 flex size-12 shrink-0 items-center justify-center rounded-xl bg-primary text-primary-foreground shadow-(--elev-1) outline-none transition-transform focus-visible:ring-3 focus-visible:ring-ring/50 active:scale-95"
+          className="mx-1 flex size-12 shrink-0 items-center justify-center rounded-xl bg-primary text-primary-foreground shadow-(--elev-1) outline-none transition-transform focus-visible:ring-3 focus-visible:ring-ring active:scale-95"
         >
           <Plus className="size-5" aria-hidden="true" />
         </button>
@@ -568,10 +570,11 @@ export function AppNav({
           ref={dockMoreButtonRef}
           type="button"
           aria-label={mobileOpen ? "Close more menu" : "Open more menu"}
+          aria-haspopup="dialog"
           aria-expanded={mobileOpen}
           onClick={() => { setCreateOpen(false); setMoreSheetOpener("dock"); setMobileOpen((value) => !value); }}
           className={cn(
-            "flex min-h-11 min-w-11 flex-col items-center justify-center gap-0.5 rounded-xl px-2 py-1.5 text-[11px] font-medium transition-all outline-none focus-visible:ring-3 focus-visible:ring-ring/50 active:scale-95",
+            "flex min-h-11 min-w-11 flex-col items-center justify-center gap-0.5 rounded-xl px-2 py-1.5 text-[11px] font-medium transition-all outline-none focus-visible:ring-3 focus-visible:ring-ring active:scale-95",
             mobileOpen ? "bg-primary/10 text-accent-foreground" : "text-muted-foreground hover:bg-muted hover:text-foreground"
           )}
         >
@@ -596,8 +599,8 @@ function DockLink({ link, pathname, badgeCount = 0 }: { link: NavLink; pathname:
       aria-current={active ? "page" : undefined}
       aria-label={badgeCount > 0 ? `${link.shortLabel} — ${badgeCount} need attention` : undefined}
       className={cn(
-        "flex min-h-11 min-w-11 flex-col items-center justify-center gap-0.5 rounded-xl px-2 py-1.5 text-[11px] font-medium transition-all outline-none focus-visible:ring-3 focus-visible:ring-ring/50 active:scale-95",
-        // text-accent-foreground, not text-primary/text-copper: copper itself
+        "flex min-h-11 min-w-11 flex-col items-center justify-center gap-0.5 rounded-xl px-2 py-1.5 text-[11px] font-medium transition-all outline-none focus-visible:ring-3 focus-visible:ring-ring active:scale-95",
+        // text-accent-foreground, not copper-as-text: copper itself
         // is only 3.74:1 as text on this surface (fails WCAG AA's 4.5:1) -
         // accent-foreground is a darker copper shade chosen to pass as text
         // while staying in the same brand-copper family. bg-primary/10 stays

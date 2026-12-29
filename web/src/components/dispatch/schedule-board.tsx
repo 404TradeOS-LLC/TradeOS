@@ -141,7 +141,7 @@ function ScheduleJobCard({
 
       <div className="mt-3 flex flex-wrap items-center gap-1.5">
         {span ? (
-          <span className="inline-flex items-center rounded-full border border-primary/40 bg-primary/10 px-2 py-0.5 text-xs font-medium text-primary">
+          <span className="inline-flex items-center rounded-full border border-primary/40 bg-primary/10 px-2 py-0.5 text-xs font-medium text-accent-foreground">
             {span}
           </span>
         ) : null}
@@ -193,7 +193,7 @@ function ScheduleTaskCard({ task }: { task: OrganizationProjectTask }) {
         {task.assignedTo ? <span className="text-muted-foreground">{task.assignedTo}</span> : null}
         <Link
           href={`/projects/${task.projectId}`}
-          className="font-medium text-primary hover:underline"
+          className="font-medium text-accent-foreground hover:underline"
         >
           Open project
         </Link>
@@ -232,14 +232,14 @@ function ScheduleSiteVisitCard({
         <span className="text-foreground">{formatScheduleInZone(visit.scheduledAt, timezone)}</span>
         <Link
           href={`/projects/${visit.projectId}?tab=site-visits`}
-          className="font-medium text-primary hover:underline"
+          className="font-medium text-accent-foreground hover:underline"
         >
           Open project
         </Link>
         {visit.jobId ? (
           <Link
             href={`/projects/${visit.projectId}/jobs/${visit.jobId}`}
-            className="font-medium text-primary hover:underline"
+            className="font-medium text-accent-foreground hover:underline"
           >
             Open job
           </Link>
@@ -314,7 +314,7 @@ export function ScheduleBoard({
             <p className="text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">Planning tray</p>
             <h2 id="unscheduled-heading" className="mt-1 font-heading text-lg font-semibold">Unscheduled</h2>
           </div>
-          <span className="text-sm font-semibold text-primary">{unscheduledTotal}</span>
+          <span className="text-sm font-semibold text-accent-foreground">{unscheduledTotal}</span>
         </div>
         <p className="mt-1 text-sm text-muted-foreground">Real Jobs waiting for a schedule slot.</p>
 

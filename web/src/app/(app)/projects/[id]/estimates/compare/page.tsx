@@ -143,12 +143,12 @@ export default async function EstimateComparePage({
                   <table className="min-w-full text-left text-sm">
                     <thead>
                       <tr className="border-b border-border/70 text-xs uppercase tracking-[0.18em] text-muted-foreground">
-                        <th className="px-3 py-2">Description</th>
-                        <th className="px-3 py-2">Baseline qty</th>
-                        <th className="px-3 py-2">Baseline cost</th>
-                        <th className="px-3 py-2">Compare qty</th>
-                        <th className="px-3 py-2">Compare cost</th>
-                        <th className="px-3 py-2">Delta</th>
+                        <th scope="col" className="px-3 py-2">Description</th>
+                        <th scope="col" className="px-3 py-2">Baseline qty</th>
+                        <th scope="col" className="px-3 py-2">Baseline cost</th>
+                        <th scope="col" className="px-3 py-2">Compare qty</th>
+                        <th scope="col" className="px-3 py-2">Compare cost</th>
+                        <th scope="col" className="px-3 py-2">Delta</th>
                       </tr>
                     </thead>
                     <tbody>

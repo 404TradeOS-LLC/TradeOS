@@ -73,7 +73,7 @@ function PipelineCard({
         </p>
       ) : null}
       {project.status === "awarded" ? (
-        <p className="mt-2 text-xs font-medium text-primary">Open awarded Project</p>
+        <p className="mt-2 text-xs font-medium text-accent-foreground">Open awarded Project</p>
       ) : proposal ? (
         <p className="mt-2 text-xs text-muted-foreground">
           Proposal {proposal.status}{proposal.amount != null ? ` · ${new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 }).format(proposal.amount)}` : ""}
@@ -145,7 +145,7 @@ export function CrmOverview({
                 <Link
                   key={task.id}
                   href={`/projects/${task.projectId}?tab=tasks`}
-                  className="grid gap-1 rounded-xl border border-border/70 bg-background/70 px-3 py-3 outline-none hover:bg-muted/40 focus-visible:ring-3 focus-visible:ring-ring/50 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center"
+                  className="grid gap-1 rounded-xl border border-border/70 bg-background/70 px-3 py-3 outline-none hover:bg-muted/40 focus-visible:ring-3 focus-visible:ring-ring sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center"
                 >
                   <div className="min-w-0">
                     <p className="truncate text-sm font-medium">{task.title}</p>
@@ -203,7 +203,7 @@ export function CrmOverview({
                   {stageProjects.length === 0 ? <p className="rounded-lg border border-dashed border-border/70 px-2 py-4 text-center text-xs text-muted-foreground">Nothing here</p> : null}
                   {stageProjects.length > 5 ? (
                     <details className="rounded-lg border border-border/70 bg-background/70 p-2">
-                      <summary className="cursor-pointer text-xs font-medium text-primary">Show {stageProjects.length - 5} more</summary>
+                      <summary className="cursor-pointer text-xs font-medium text-accent-foreground">Show {stageProjects.length - 5} more</summary>
                       <div className="mt-2 grid gap-2">
                         {stageProjects.slice(5).map((project) => (
                           <PipelineCard

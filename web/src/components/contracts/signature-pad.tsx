@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 
 interface SignaturePadProps {
@@ -10,6 +10,7 @@ interface SignaturePadProps {
 
 export function SignaturePad({ inputName, onSignatureChange }: SignaturePadProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const instructionsId = useId();
   const [hasSignature, setHasSignature] = useState(false);
   const [signatureValue, setSignatureValue] = useState("");
 
@@ -72,7 +73,21 @@ export function SignaturePad({ inputName, onSignatureChange }: SignaturePadProps
 
   return (
     <div className="space-y-3">
-      <canvas ref={canvasRef} width={560} height={180} className="w-full rounded-xl border border-border/70 bg-white" />
+      <p id={instructionsId} className="text-sm text-muted-foreground">
+        Draw your signature in the box using touch, mouse, or stylus.
+      </p>
+      <canvas
+        ref={canvasRef}
+        width={560}
+        height={180}
+        role="img"
+        aria-label={hasSignature ? "Signature pad, signature drawn" : "Signature pad, blank"}
+        aria-describedby={instructionsId}
+        className="w-full touch-none rounded-xl border border-border/70 bg-white"
+      />
+      <p role="status" aria-live="polite" className="sr-only">
+        {hasSignature ? "Signature captured." : "No signature drawn yet."}
+      </p>
       <input type="hidden" name={inputName} value={hasSignature ? signatureValue : ""} readOnly />
       <div className="flex justify-end">
         <Button

@@ -12,6 +12,6 @@ test("PageHeader ancestor and back navigation links expose a visible keyboard fo
   assert.equal(links.length, 2, "breadcrumb and back links must both retain a focus indicator");
   for (const link of links) {
     assert.ok(link.includes("focus-visible:ring-3"), "focus must not rely only on text color");
-    assert.ok(link.includes("focus-visible:ring-ring/50"));
+    assert.ok(link.includes("focus-visible:ring-ring"));
   }
 });

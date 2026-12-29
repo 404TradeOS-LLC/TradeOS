@@ -159,7 +159,7 @@ export async function ProjectWorkspace({
                     aria-label="Lifecycle status"
                     name="status"
                     defaultValue={project.status}
-                    className="h-10 rounded-md border border-input bg-background px-3 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
+                    className="h-10 rounded-md border border-input bg-background px-3 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring"
                   >
                     {/* Only offer transitions the backend accepts (current
                         status plus valid next states). Offering every status

@@ -50,7 +50,7 @@ function EstimateRow({ estimate }: { estimate: EstimateQueueItem }) {
       className="group grid gap-3 border-b border-border/60 px-4 py-4 transition-colors last:border-b-0 hover:bg-muted/30 md:grid-cols-[minmax(0,1fr)_auto_auto] md:items-center"
     >
       <div className="min-w-0">
-        <p className="truncate font-medium text-foreground group-hover:text-copper">{estimate.projectName}</p>
+        <p className="truncate font-medium text-foreground group-hover:text-accent-foreground">{estimate.projectName}</p>
         <p className="mt-1 truncate text-sm text-muted-foreground">{estimate.customerName ?? "No customer linked"} · Updated {new Date(estimate.updatedAt).toLocaleDateString()}</p>
       </div>
       <StatusBadge status={estimate.status} />
@@ -124,7 +124,7 @@ export default async function EstimatesPage({
       </nav>
 
       {loadError ? (
-        <div role="alert" className="border border-warning/40 bg-warning/10 px-4 py-3 text-sm text-warning-foreground">{loadError}</div>
+        <div role="alert" className="border border-warning/40 bg-warning/10 px-4 py-3 text-sm text-warning">{loadError}</div>
       ) : estimates.length === 0 ? (
         <EmptyState
           icon={FileText}

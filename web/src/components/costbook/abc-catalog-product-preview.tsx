@@ -27,7 +27,7 @@ export function AbcCatalogProductPreview({ product }: { product: AbcCatalogProdu
         aria-label={"Show ABC catalog details for " + (product.name || product.itemNumber)}
       >
         <div className="flex items-start justify-between gap-3">
-          <PackageSearch className="mt-0.5 size-5 shrink-0 text-primary" aria-hidden="true" />
+          <PackageSearch className="mt-0.5 size-5 shrink-0 text-accent-foreground" aria-hidden="true" />
           <span className="rounded-md border border-border px-2 py-1 text-xs text-muted-foreground">Unpriced</span>
         </div>
         <h2 className="mt-3 text-base font-semibold leading-6 text-foreground">
@@ -47,7 +47,7 @@ export function AbcCatalogProductPreview({ product }: { product: AbcCatalogProdu
 
       <div className="border-t border-border/70 px-4 pb-4 pt-4">
         <div className="flex items-start gap-2 text-xs leading-5 text-muted-foreground">
-          <ShieldCheck className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden="true" />
+          <ShieldCheck className="mt-0.5 size-4 shrink-0 text-accent-foreground" aria-hidden="true" />
           <p>Verified ABC Supply sandbox catalog listing. This opens instantly without another API request.
             Additional item-level specifications can be restricted by ABC and are not implied by this listing.</p>
         </div>
@@ -81,7 +81,7 @@ export function AbcCatalogProductPreview({ product }: { product: AbcCatalogProdu
           <p>Customer-specific price: <strong className="text-foreground">Not authorized or requested</strong>.
             Branch eligibility is not physical inventory, and no Material or Estimate line has been created.</p>
           <p>To authorize ABC account and branch pricing, visit{" "}
-            <Link href="/settings" className="font-semibold text-primary underline underline-offset-4">Settings → Costbook</Link>.
+            <Link href="/settings" className="font-semibold text-accent-foreground underline underline-offset-4">Settings → Costbook</Link>.
             TradeOS&apos;s existing price probe is still limited to approved pilot SKUs.</p>
         </div>
       </div>

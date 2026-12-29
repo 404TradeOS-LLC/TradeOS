@@ -175,7 +175,7 @@ function statePresentation(state: AthenaKernelState) {
     case "partially_succeeded":
       return { label: "Partially complete", icon: AlertTriangle, className: "border-warning/30 bg-warning/10 text-warning" };
     case "needs_clarification":
-      return { label: "Needs one answer", icon: Sparkles, className: "border-primary/30 bg-primary/10 text-primary" };
+      return { label: "Needs one answer", icon: Sparkles, className: "border-primary/30 bg-primary/10 text-accent-foreground" };
     case "awaiting_approval":
       return { label: "Confirmation required", icon: AlertTriangle, className: "border-warning/30 bg-warning/10 text-warning" };
     case "degraded":
@@ -232,7 +232,7 @@ function ResultCard({
   return (
     <article className="rounded-2xl border border-border/70 bg-card p-4 sm:p-5">
       <div className="flex flex-wrap items-center gap-2">
-        <span className="text-xs font-semibold uppercase tracking-[0.16em] text-primary">✦ Understanding</span>
+        <span className="text-xs font-semibold uppercase tracking-[0.16em] text-accent-foreground">✦ Understanding</span>
         <span className={cn("inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-medium", presentation.className)}>
           <StateIcon className="size-3.5" aria-hidden="true" />
           {presentation.label}
@@ -721,7 +721,7 @@ export function AthenaWorkspace({
       {!compact ? (
       <header className="flex flex-wrap items-end justify-between gap-4 border-b border-border/70 pb-5">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-[0.2em] text-primary">Athena</p>
+          <p className="text-xs font-semibold uppercase tracking-[0.2em] text-accent-foreground">Athena</p>
           <h1 className="mt-1 font-heading text-2xl font-semibold tracking-tight sm:text-3xl">Work with the context TradeOS already knows.</h1>
           <p className="mt-2 max-w-2xl text-sm leading-6 text-muted-foreground">
             Ask from the whole business or attach a TradeOS record. Athena should resolve toward real work, drafts, recommendations, or explicit next actions.
@@ -918,7 +918,7 @@ export function AthenaWorkspace({
           <div className={cn("grid content-start gap-4 p-4 sm:p-5", compact ? "min-h-0" : "min-h-[28rem]", sheetMode && "flex-1")} aria-live="polite">
             {turns.length === 0 ? (
               compact ? null : <div className="flex min-h-72 flex-col items-center justify-center rounded-2xl border border-dashed border-border/70 bg-muted/20 px-5 text-center">
-                <div className="flex size-11 items-center justify-center rounded-xl bg-primary/10 text-primary">
+                <div className="flex size-11 items-center justify-center rounded-xl bg-primary/10 text-accent-foreground">
                   <Sparkles className="size-5" aria-hidden="true" />
                 </div>
                 <h3 className="mt-4 font-heading text-lg font-semibold">Start with the work, not AI settings.</h3>

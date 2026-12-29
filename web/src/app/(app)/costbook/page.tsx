@@ -167,7 +167,7 @@ export default async function CostbookPage({ searchParams }: { searchParams: Pro
                       href={`/costbook?area=${area.id}`}
                       aria-current={active ? "page" : undefined}
                       className={cn(
-                        "flex min-w-fit items-center gap-2 border-b-2 px-3 py-3 text-sm font-medium outline-none transition focus-visible:ring-3 focus-visible:ring-ring/50",
+                        "flex min-w-fit items-center gap-2 border-b-2 px-3 py-3 text-sm font-medium outline-none transition focus-visible:ring-3 focus-visible:ring-ring",
                         active
                           ? "border-primary text-foreground"
                           : "border-transparent text-muted-foreground hover:text-foreground"
@@ -193,12 +193,12 @@ export default async function CostbookPage({ searchParams }: { searchParams: Pro
                     name="q"
                     defaultValue={query.q}
                     placeholder={selectedArea.searchPlaceholder}
-                    className="h-11 w-full rounded-xl border border-input bg-background pl-10 pr-3 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
+                    className="h-11 w-full rounded-xl border border-input bg-background pl-10 pr-3 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring"
                   />
                 </label>
                 <button
                   type="submit"
-                  className="h-11 rounded-xl bg-primary px-4 text-sm font-medium text-primary-foreground hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+                  className="h-11 rounded-xl bg-primary px-4 text-sm font-medium text-primary-foreground hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring"
                 >
                   Search {selectedArea.label}
                 </button>
@@ -336,7 +336,7 @@ function AdminLink({
   icon?: typeof Boxes;
 }) {
   return (
-    <Link href={href} className="rounded-xl border border-border/70 p-3 outline-none transition hover:bg-muted/30 focus-visible:ring-3 focus-visible:ring-ring/50">
+    <Link href={href} className="rounded-xl border border-border/70 p-3 outline-none transition hover:bg-muted/30 focus-visible:ring-3 focus-visible:ring-ring">
       <Icon className="size-4 text-muted-foreground" aria-hidden="true" />
       <p className="mt-2 text-sm font-medium text-foreground">{label}</p>
       <p className="mt-1 text-xs text-muted-foreground">{description}</p>

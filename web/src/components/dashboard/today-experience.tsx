@@ -122,7 +122,7 @@ function AttentionRow({ item, onOpen }: { item: TodayAttentionItem; onOpen: (ite
 function WorkRow({ item, onOpen, timeZone, showDate = false }: { item: TodayWorkItem; onOpen: (item: Selection) => void; timeZone: string; showDate?: boolean }) {
   return <li><button type="button" className="today-work-row" onClick={() => onOpen({ ...item, action: item.kind === "task" ? "Open task workspace" : "Open work", source: item.kind })}>
     <time className="w-20 shrink-0 text-xs text-muted-foreground">{showDate && item.start ? <span className="mb-1 block font-medium text-accent-foreground">{localDate(item.start, timeZone)}</span> : null}{localTime(item.start, timeZone)}</time>
-    <span className={cn("today-record-icon", item.kind === "task" ? "text-warning bg-warning/10" : "text-primary bg-primary/10")}>{item.kind === "task" ? <ClipboardList size={18} /> : item.kind === "visit" ? <MapPin size={18} /> : <BriefcaseBusiness size={18} />}</span>
+    <span className={cn("today-record-icon", item.kind === "task" ? "text-warning bg-warning/10" : "text-accent-foreground bg-primary/10")}>{item.kind === "task" ? <ClipboardList size={18} /> : item.kind === "visit" ? <MapPin size={18} /> : <BriefcaseBusiness size={18} />}</span>
     <span className="min-w-0 flex-1"><span className="block text-sm font-medium">{item.title}</span><span className="mt-1 block text-xs leading-5 text-muted-foreground">{item.context}</span><span className="text-xs text-muted-foreground">{item.assignee || "Unassigned"} · {item.status.replaceAll("_", " ")}</span></span><ChevronRight className="shrink-0 text-muted-foreground" size={16} />
   </button></li>;
 }

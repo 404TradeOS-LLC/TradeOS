@@ -66,7 +66,7 @@ export function StaffProposalAcceptanceForm({
         />
       </div>
       <div className="flex flex-col gap-2">
-        <Label>Drawn signature</Label>
+        <p className="text-sm leading-none font-medium">Drawn signature</p>
         <SignaturePad inputName="signatureDataUrl" onSignatureChange={setHasSignature} />
       </div>
       <label className="flex items-start gap-2 text-sm">

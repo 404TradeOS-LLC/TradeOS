@@ -165,7 +165,7 @@ export default async function FieldPage({
   return (
     <div className="mx-auto grid w-full max-w-4xl gap-4 pb-28 sm:gap-5 min-[1900px]:pb-6">
       <header className="grid gap-1">
-        <p className="text-xs font-semibold uppercase tracking-[0.18em] text-copper">Field day</p>
+        <p className="text-xs font-semibold uppercase tracking-[0.18em] text-accent-foreground">Field day</p>
         <div className="flex items-end justify-between gap-3">
           <div className="min-w-0">
             <h1 className="font-heading text-2xl font-semibold tracking-tight sm:text-3xl">
@@ -195,13 +195,13 @@ export default async function FieldPage({
       ) : null}
 
       {loadError && selectedJob ? (
-        <p className="rounded-xl border border-warning/30 bg-warning/10 px-4 py-3 text-sm text-warning-foreground" role="status">
+        <p className="rounded-xl border border-warning/30 bg-warning/10 px-4 py-3 text-sm text-warning" role="status">
           Today’s assigned job list couldn’t load. You’re viewing the assigned job you opened directly.
         </p>
       ) : null}
 
       {selectedOutsideToday ? (
-        <p className="rounded-xl border border-info/30 bg-info/10 px-4 py-3 text-sm text-info-foreground" role="status">
+        <p className="rounded-xl border border-info/30 bg-info/10 px-4 py-3 text-sm text-info" role="status">
           This assigned job is outside today’s list. You’re viewing it because it was opened directly.
         </p>
       ) : null}

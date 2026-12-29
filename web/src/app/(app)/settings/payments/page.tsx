@@ -79,7 +79,7 @@ export default async function PaymentsSettingsPage({
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
               <CardTitle className="flex items-center gap-2">
-                <CreditCard className="size-5 text-primary" aria-hidden="true" />
+                <CreditCard className="size-5 text-accent-foreground" aria-hidden="true" />
                 Online payment account
               </CardTitle>
               <CardDescription>
