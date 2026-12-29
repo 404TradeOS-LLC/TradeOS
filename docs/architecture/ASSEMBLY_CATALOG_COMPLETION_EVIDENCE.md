@@ -1,10 +1,11 @@
 ---
 status: partial
 owner: costbook
-last_verified: 2026-11-23
+last_verified: 2026-12-24
 source_of_truth: true
 related_docs:
   - docs/architecture/ASSEMBLY_CATALOG_IMPLEMENTATION.md
+  - docs/architecture/ASSEMBLY_CATALOG_COVERAGE_MATRIX.md
   - docs/modules/cost-book.md
   - docs/API_REFERENCE.md
   - docs/CURRENT_STATE.md
@@ -28,13 +29,18 @@ related_code:
 # Assembly Catalog — Completion Evidence (PR #517 and later)
 
 Status: PARTIAL — the #517 starter slice is complete and evidenced below; the
-expanded 107-recipe catalog is merged and tested but its release gates (notably
-authenticated browser evidence and a reviewed coverage-gap statement) remain
-open under issue #518. This document was PR #517-only until the 2026-11-23
-refresh; the sections after the #517 record cover #520, #771, #773, #774,
-#1018, #1035, and #1036.
+expanded 107-recipe catalog is merged, tested, and now **107/107 installable**
+(#1464, 2026-12-18), with its NAHB phase × CSI coverage matrix published in
+`docs/architecture/ASSEMBLY_CATALOG_COVERAGE_MATRIX.md` (2026-12-24) and NAHB
+phase 6000 decided out of scope for v1. The remaining release gate is
+authenticated browser evidence (issue #518 S5), still open. This document was
+PR #517-only until the 2026-11-23 refresh; the sections after the #517 record
+cover #520, #771, #773, #774, #1018, #1035, #1036, #1037, #1091, and #1464.
+Refreshed 2026-12-24 against `origin/main` at `2e0b3f224`; claims below were
+re-verified against that tree, and superseded 2026-11-23 statements are marked
+as such rather than silently rewritten.
 
-## Shipped outcome (current, 2026-11-23 at main `255bbc41`)
+## Shipped outcome (current, 2026-12-24 at main `2e0b3f224`)
 
 The Assembly Catalog is a contractor-facing residential system of **107
 templates** (14 reviewed starters + 88 research recipes + 2 kitchen-gap + 3
@@ -43,10 +49,13 @@ MasterFormat classification. Estimators browse the catalog, map every recipe
 slot to their organization's active Cost Items, and install real, tenant-scoped
 `Assembly`/`AssemblyItem` records. The catalog carries no embedded prices, no
 second pricing engine, and no schema/migration/RLS/request-session changes
-beyond the original #517 slice. **105 templates are installable; 2 are
-install-blocked** on unregistered evidence sources SRC-0049/SRC-0050 (see
-"Known limitations and follow-up"). Catalog version served by the API:
-`2026.09.1+research88+kitchen2+openings3`.
+beyond the original #517 slice. **All 107 templates are installable; 0 are
+install-blocked** (the last two source blocks were resolved 2026-12-18 in
+#1464 — see below; this supersedes the 2026-11-23 "105 installable, 2
+blocked" statement). NAHB phase 6000 (Completion and Inspection) has zero
+recipes and is **out of scope for v1** by recorded founder decision. Catalog
+version served by the API: `2026.09.1+research88+kitchen2+openings3`.
+Coverage counts: `docs/architecture/ASSEMBLY_CATALOG_COVERAGE_MATRIX.md`.
 
 ## Post-#517 merge evidence
 
@@ -83,21 +92,51 @@ install-blocked** on unregistered evidence sources SRC-0049/SRC-0050 (see
   applied at pricing time through the existing `getUnitCost` path; recipe
   quantities are never rewritten; child assemblies resolve with their own
   overrides; editable after install via PATCH (`null` clears).
+- **#1037 — Bulk mapping reuse, issue #518 S9 (merged 2026-11-23, `6be8966e`).**
+  Mapping suggestions reuse a tenant's prior slot mappings across recipes
+  (`app/modules/assemblies-database/mappingReuse.ts`); suggestion-only, no
+  template-count or install-contract change. Was "in flight" at the
+  2026-11-23 refresh; now merged.
+- **#1091 — Installed-template recipe versions + reviewed upgrades, issue
+  #518 (merged 2026-11-26, `05e49a517`).** Per-recipe integer versions from
+  `recipeHistory.json` (107 recipes, all currently version 1), installed
+  origin/version tracking (migration
+  `20261125150000_version_installed_assembly_recipes`), and a review-diff
+  upgrade flow that carries compatible mappings forward and blocks on
+  unverified components. Rollout risks are recorded in
+  `ASSEMBLY_CATALOG_IMPLEMENTATION.md` ("Post-merge follow-up risks") and
+  `docs/architecture/PR1091_MERGE_VALIDATION.md`; staging acceptance was still
+  owed at that writing — do not read this entry as staging/production proof.
+- **#1464 — Last two source-blocked recipes resolved, issue #518 (merged
+  2026-12-18, `e1fd323ee`).** Billy's call: SRC-0050 registered as the NKBA
+  Kitchen Planning Guidelines he confirmed (unblocking
+  `tradeos:demo-cabinet-kitchen-base-wall`), and the SRC-0049 citation on
+  `tradeos:demo-roofing-shingle-tearoff-2layers` dropped at his direction —
+  that recipe cites SRC-0001/0002/0003 only, and SRC-0049 stays unregistered
+  and uncited rather than asserting an unconfirmed source. Result: **107/107
+  installable**, pinned by `app/tests/assembly-starter-catalog.test.ts`
+  (blocked list equals `[]`). The fail-closed 422 guard on `blockingReasons`
+  remains for future registry drift.
 
 ## Verification evidence (current catalog)
 
 - Catalog invariants are pinned by `app/tests/assembly-starter-catalog.test.ts`
   (14 starters; 88 research + 14 + 2 + 3 = 107 expanded; unique ids/codes;
-  exact 2-item blocked list with SRC-0049/SRC-0050; pinned starter quantities
-  and compatibility metadata by version) and
-  `app/tests/costbook-tradeos-assemblies.test.ts` (88 assemblies, 71 registered
-  sources, no hardcoded selling prices, cabinet-tier rule).
+  blocked list empty since #1464; pinned starter quantities and compatibility
+  metadata by version), `app/tests/costbook-tradeos-assemblies.test.ts`
+  (88 assemblies, no hardcoded selling prices, cabinet-tier rule), and
+  `app/tests/costbook-nahb-phases.test.ts` (research phase counts
+  13/11/10/16/38, phase 6000 pinned at 0). Coverage matrix derived from
+  source 2026-12-24: see `ASSEMBLY_CATALOG_COVERAGE_MATRIX.md` (it also
+  corrects the 2026-11-23 CSI-08 undercount: 6, not 5).
 - Live RLS coverage: `app/tests/costbook-assemblies.rls.integration.ts` — 6
   live tests (read-only visibility, denied writes, owner composition,
   cross-org rejection, atomic install, foreign-mapping rollback).
 - Full-suite gate counts from the 2026-11-06 issue reconciliation (3,054 backend
   tests green at that time) were **not re-run in the 2026-11-22 read-only S11
-  slice**; re-verify counts when this refresh lands as a PR.
+  slice, nor in this 2026-12-24 documentation refresh** (zero-deploy prep:
+  counts above were derived from source and pinned tests were read, not
+  executed). Re-verify by running the suites when this refresh lands as a PR.
 
 ## Checks blocked or not run
 
@@ -107,7 +146,8 @@ install-blocked** on unregistered evidence sources SRC-0049/SRC-0050 (see
 - Authenticated rendered-browser verification (desktop/mobile) was not run for
   #517; no disposable authenticated tenant/browser fixture was available in
   this workspace. No deployment or production behavior was tested or claimed.
-- **Still not run (2026-11-23):** authenticated owner/admin + read-only browser
+- **Still not run (re-verified open 2026-12-24; first recorded 2026-11-23):**
+  authenticated owner/admin + read-only browser
   evidence at 1440px and 390px for the expanded catalog. The evidence workflow
   (`.github/workflows/assembly-catalog-browser-evidence.yml`) exists, but 7/7
   runs failed as of the 2026-11-21 triage (latest 2026-10-11); no successful run
@@ -125,22 +165,29 @@ install-blocked** on unregistered evidence sources SRC-0049/SRC-0050 (see
   unreviewed (`reviewedOn: ""`); the UI labels them "research review required."
 - Supplied pricing datasets were not decomposed into invented assembly
   prices; the catalog remains price-free by design.
-- Two recipes remain install-blocked (SRC-0049/SRC-0050) pending Billy's word
-  on their intended sources.
-- NAHB phase 6000 (Completion and Inspection) has zero recipes; whether it is
-  in scope is an open founder question (S11 assessment, 2026-11-22).
+- ~~Two recipes remain install-blocked (SRC-0049/SRC-0050)~~ — resolved
+  2026-12-18 (#1464, Billy's call); 107/107 installable.
+- ~~NAHB phase 6000 scope is an open founder question~~ — decided: phase 6000
+  is **out of scope for v1** (recorded founder decision, issue #518); its zero
+  recipes are intentional. See the coverage matrix doc.
 - `reviewedOn` / `regionalBasis` are served by the API but not rendered in the
-  catalog UI (verified 2026-11-23).
+  catalog UI (verified 2026-11-23; re-verified still absent from
+  `web/src/components/costbook/assembly-catalog.tsx` on main `2e0b3f224`,
+  2026-12-24). A provenance-UI fix exists in local #518 prep work, not on main.
 - CSI division 04 (Masonry) is used by 2 recipes but missing from the
-  `CSI_DIVISIONS` constant; trade-family strings have near-duplicate
-  case/spacing variants ("Finish carpentry" vs "Finish Carpentry",
-  "Sitework" vs "Site Work"). Both found in the S11 review, 2026-11-22.
+  `CSI_DIVISIONS` constant on main `2e0b3f224` (re-verified 2026-12-24; a fix
+  exists in the same local prep work, not on main); trade-family strings have
+  near-duplicate case/spacing variants ("Finish carpentry" vs "Finish
+  Carpentry", "Sitework" vs "Site Work"), also re-verified 2026-12-24. Both
+  found in the S11 review, 2026-11-22.
 - Outstanding follow-up: authenticated owner/admin and read-only browser
-  evidence at desktop and 390px mobile widths (S5); installed-template
-  version tracking and upgrade/diff workflow (S2/S3 — requires migration);
+  evidence at desktop and 390px mobile widths (S5 — the largest open gate);
   estimate-line recipe/version/mapping snapshots (S4); source/provenance
   policy doc (S6); per-trade-family fixture matrix (S11 §3 of the assessment
-  proposes the matrix; tests not yet written).
+  proposes the matrix; tests not yet written); takeoff-record connection
+  (S8b, gated on S065 + S4); CSI-04 constant + provenance UI landing from prep.
+  Installed-template version tracking and upgrade/diff workflow (formerly
+  S2/S3) shipped in #1091.
 - Note: `docs/CURRENT_STATE.md` described the 107 templates as "proposed, not
   merged" — stale since #771/#773/#774 merged in October 2026; corrected in
   the same PR as this refresh (2026-11-23).
