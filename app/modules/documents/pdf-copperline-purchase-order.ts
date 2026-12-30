@@ -40,7 +40,6 @@
 import { loadPDFDocument } from "./pdfkit-loader";
 import {
   formatDocumentDate,
-  formatDocumentNumber,
   formatDocumentStatus,
 } from "./format";
 import {
@@ -128,23 +127,36 @@ export interface PurchaseOrderInput {
   notes?: string | null;
 }
 
+/** Numeric unit price, or null when absent/blank/non-finite (never $0). */
+function parseUnitPrice(value: number | string | null | undefined): number | null {
+  if (value == null) return null;
+  // Number("") and Number(" ") are 0 — a blank price is absent, not free.
+  if (typeof value === "string" && value.trim() === "") return null;
+  const numeric = Number(value);
+  return Number.isFinite(numeric) ? numeric : null;
+}
+
+/** Quantity display at supplied precision (0.125 stays 0.125, not 0.13). */
+function formatQuantity(value: number): string {
+  return new Intl.NumberFormat("en-US", { maximumFractionDigits: 6 }).format(value);
+}
+
 /** Line amount in integer cents, or null when not fully priced. */
 function lineAmountCents(line: PurchaseOrderLine): number | null {
   const supplied = parseMoneyToCents(line.lineAmount);
   if (supplied !== null) return supplied;
   // Multiply at full precision, round once to cents: sub-cent unit prices
   // (e.g. per-pound material) must not lose precision before the multiply.
-  const unitPrice = line.unitPrice == null ? null : Number(line.unitPrice);
-  if (unitPrice === null || !Number.isFinite(unitPrice)) return null;
+  const unitPrice = parseUnitPrice(line.unitPrice);
+  if (unitPrice === null) return null;
   if (line.quantity == null || !Number.isFinite(line.quantity)) return null;
   return Math.round(line.quantity * unitPrice * 100);
 }
 
 /** Unit price display: cent-exact, keeping sub-cent precision when supplied. */
 function formatUnitPrice(value: number | string | null | undefined): string {
-  if (value == null) return "—";
-  const numeric = Number(value);
-  if (!Number.isFinite(numeric)) return "—";
+  const numeric = parseUnitPrice(value);
+  if (numeric === null) return "—";
   const cents = Math.round(numeric * 100);
   if (Math.abs(numeric * 100 - cents) < 1e-9) return formatCents(cents);
   return new Intl.NumberFormat("en-US", {
@@ -384,7 +396,7 @@ export function renderPurchaseOrderPdf(
         let rowBottom = doc.y;
         doc.font(fonts.body).fontSize(10)
           .text(line.quantity == null ? "—"
-            : `${formatDocumentNumber(line.quantity)}${line.unitOfMeasure ? ` ${line.unitOfMeasure}` : ""}`,
+            : `${formatQuantity(line.quantity)}${line.unitOfMeasure ? ` ${line.unitOfMeasure}` : ""}`,
             left + 240, y, { width: 70 });
         rowBottom = Math.max(rowBottom, doc.y);
         doc.text(formatUnitPrice(line.unitPrice), left + 320, y, { width: 80 });
