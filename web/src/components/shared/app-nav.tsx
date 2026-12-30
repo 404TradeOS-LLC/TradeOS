@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -238,6 +238,23 @@ export function AppNav({
   dispatchAttentionCount?: number | null;
 }) {
   const pathname = usePathname();
+  // Field offline (dark): purge cached field days (customer
+  // names/addresses) from this device before sign-out completes.
+  // Queued photos stay count-only for their account. Bounded wait so
+  // a wedged IndexedDB can never block signing out.
+  const purgeFieldCacheThenSignOut = (event: FormEvent<HTMLFormElement>) => {
+    const form = event.currentTarget;
+    if (form.dataset.fieldCachePurged === "true") return;
+    event.preventDefault();
+    form.dataset.fieldCachePurged = "true";
+    const purge = import("@/lib/field-photo-queue")
+      .then((mod) => mod.purgeAllFieldDayCachesIfPresent())
+      .catch(() => undefined);
+    void Promise.race([
+      purge,
+      new Promise((resolve) => setTimeout(resolve, 800)),
+    ]).then(() => form.requestSubmit());
+  };
   const [mobileOpen, setMobileOpen] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   // Which More button opened the sheet ("dock" below 1900px, "header" at
@@ -418,7 +435,7 @@ export function AppNav({
               )}
             </div>
 
-            <form action={logoutAction} className="hidden 2xl:block">
+            <form action={logoutAction} onSubmit={purgeFieldCacheThenSignOut} className="hidden 2xl:block">
               <Button type="submit" variant="outline" size="sm">
                 Sign out
               </Button>
@@ -528,7 +545,7 @@ export function AppNav({
             </div>
             <WhatsNewPopover />
             <ThemeToggle />
-            <form action={logoutAction}>
+            <form action={logoutAction} onSubmit={purgeFieldCacheThenSignOut}>
               <Button type="submit" variant="outline" size="sm">
                 Sign out
               </Button>

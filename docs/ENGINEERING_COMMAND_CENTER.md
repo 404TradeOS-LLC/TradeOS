@@ -52,6 +52,9 @@ related_code:
 
 # TradeOS Engineering Command Center
 
+S096/S098 DONE (2026-12-30): integration batch PR #1789 merged as squash `0e613cb1f`; retained nightly/RC run (S096) and retained staging s098 run + dispatcher-fixture provisioning (S098) are post-hoc certification, recorded in `docs/SPRINT_BACKLOG.md`.
+
+
 S096 update (2026-12-30, lane D): scheduled full-regression evidence implemented — nightly cron + release-candidate dispatch with exact-SHA identity guard, identity/app-unit/integration-RLS/migration/browser/web jobs, redacted diagnostics + run manifests (`scripts/s096-regression.mjs`), stale artifacts fail, flaky ownership explicit, read-only/no secrets/no production mutation. DONE on merge (merged=DONE); first retained nightly/RC run is post-hoc certification. Contract: `docs/testing/S096_SCHEDULED_FULL_REGRESSION.md`.
 S098 update (2026-12-30, lane D): multi-role multi-viewport contractor evidence implemented as bounded `s098` beta-evidence scenario (owner/admin/dispatcher/technician/customer matrix, console/network + credential scan + tenant denial, validator-gated; dispatcher fixture unprovisioned = exact gap, retained staging run post-hoc). DONE flip follows merge (merged=DONE). Contract: `docs/testing/S098_MULTI_ROLE_EVIDENCE.md`.
 
@@ -860,3 +863,5 @@ Note (2026-12-28, governance split from Train C batch 5): sprint status reconcil
 Note (2026-12-29, integration C-M4): #1631 enable stack merged dark via integration batch; flags OFF, leads dark, staging proof post-merge, production click remains Billy's. Nothing enabled or sent.
 
 Note (2026-12-29, Tier 2 batch C, held draft): #1731/#1732 late-bot P2 fixes (backup restore listing root, ABC delta total reconciliation, conflict-safe note dedupe, outbox flush retry timer, recipe provenance locking) are prepared as a held draft; no merge, dispatch, enablement, or send.
+
+Note (2026-12-30, S097): the bounded `s097` customer portal Beta Evidence scenario (draft PR #1621, prepared 2026-12-23) was rebuilt onto current main and merged dark — operator-triggered, staging-only, exact SHA correlation, delivery-dispatch/expiry-passage legs gap-exact, raw portal token never in artifacts. S097 is `IN_REVIEW`, not DONE: the retained full `s097` staging PASS at the exact promoted SHA is still owed, behind the S094 evidence order; S094 remains sole READY. Nothing sent or enabled; beta posture unchanged: founder dogfooding only.

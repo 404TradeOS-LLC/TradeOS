@@ -17,6 +17,7 @@ import {
 } from "./lib/evidence-artifacts.mjs";
 import { isAcceptedS052AdminRole } from "./lib/s052-admin-role.mjs";
 import { assessGapRecords } from "./lib/s081-pricing-policy.mjs";
+import { assessGapRecords as assessS097GapRecords } from "./lib/s097-portal.mjs";
 import { assessGapRecords as assessS102GapRecords } from "./lib/s102-payment-terms.mjs";
 import { INSTANCE_COLD_GAP, assessVerdicts } from "./lib/s094-performance.mjs";
 import { CHECKS as S098_CHECKS, ROLE_MATRIX as S098_ROLE_MATRIX, assessReport as assessS098Report } from "./lib/s098-multi-role.mjs";
@@ -91,6 +92,7 @@ const s076SloEvidence = await readJsonIfPresent(path.join(outDir, "s076-slo-repo
 const s077OperatorEvidence = await readJsonIfPresent(path.join(outDir, "s077-operator-report.json"));
 const s081PricingPolicyEvidence = await readJsonIfPresent(path.join(outDir, "s081-pricing-policy-report.json"));
 const s094PerformanceEvidence = await readJsonIfPresent(path.join(outDir, "s094-performance-report.json"));
+const s097PortalEvidence = await readJsonIfPresent(path.join(outDir, "s097-portal-report.json"));
 const s102PaymentTermsEvidence = await readJsonIfPresent(path.join(outDir, "s102-payment-terms-report.json"));
 const s098MultiRoleEvidence = await readJsonIfPresent(path.join(outDir, "s098-multi-role-report.json"));
 
@@ -128,7 +130,7 @@ const isolationResult = isolation?.result === "PASS" ? "PASS" : "FAIL";
 const artifactResult = validation.ok ? "PASS" : "FAIL";
 
 const scenarioFailures = [];
-if (!["canonical", "s052", "s053", "s054", "s055", "s056", "s057", "s058", "s060", "s061", "s062", "s063", "s064", "s065", "s066", "s067", "s076", "s077", "s081", "s094", "s098", "s102", "beta_pdf"].includes(scenario)) scenarioFailures.push("unknown evidence scenario");
+if (!["canonical", "s052", "s053", "s054", "s055", "s056", "s057", "s058", "s060", "s061", "s062", "s063", "s064", "s065", "s066", "s067", "s076", "s077", "s081", "s094", "s097", "s098", "s102", "beta_pdf"].includes(scenario)) scenarioFailures.push("unknown evidence scenario");
 if (scenario === "beta_pdf") {
   for (const [name, report] of [["target", target], ["authentication", auth], ["tenant isolation", isolation]]) {
     if (!expectedRunId || report?.runId !== expectedRunId) scenarioFailures.push(`${name}: stale or missing run identity`);
@@ -1207,6 +1209,49 @@ const boundedScenarioGates = {
         ),
     ).flatMap((entry) => entry.viewports.map((name) => [name, "09x", `s098-${entry.role}`])),
   },
+  s097: {
+    label: "S097",
+    shaMessage: "deployment identity: S097 certification requires exact SHA correlation",
+    evidence: s097PortalEvidence,
+    reportFile: "s097-portal-report.json",
+    staleMessage: "portal evidence: S097 customer portal report is stale or belongs to another run",
+    passMessage: "portal evidence: S097 customer portal beta evidence report did not pass",
+    checkPrefix: "portal evidence: S097 check",
+    // Cross-tenant/wrong-role denial is proven inside the scenario
+    // (foreign owner + technician fixtures); canonical capture + tenant
+    // isolation still run and must pass overall.
+    probes: [],
+    checks: [
+      "stagingTargetVerified",
+      "ownerIdentityVerified",
+      "technicianIdentityVerified",
+      "foreignOwnerIdentityVerified",
+      "estimateFinalizedCentExact",
+      "proposalsSentCentExact",
+      "portalIssuanceContract",
+      "portalRedemptionAndSessionScope",
+      "portalProposalReviewSameAmounts",
+      "portalProposalAcceptDecision",
+      "portalProposalDeclineDecision",
+      "contractCreatedCentExact",
+      "portalContractSignature",
+      "signReplayRefused409",
+      "invoiceIssuedCentExact",
+      "portalInvoiceViewPaymentHandoff",
+      "portalInvoicePage1440",
+      "portalInvoicePage390",
+      "replayRedemptionDenied",
+      "revokeBeforeRedemptionDenied",
+      "technicianPortalWriteForbidden403",
+      "unauthenticatedDenied401",
+      "foreignPortalRecordsDenied",
+      "revokeAfterRedemptionKillsSession",
+      "observabilityGapsRecorded",
+    ],
+    screenshots: [
+      ...["1440", "390"].map((name) => [name, "09zd", "s097-portal-invoice"]),
+    ],
+  },
   s102: {
     label: "S102",
     shaMessage: "deployment identity: S102 certification requires exact SHA correlation",
@@ -1405,6 +1450,17 @@ if (boundedScenarioGates[scenario]) {
       scenarioFailures.push(`multi-role evidence: S098 ${problem}`);
     }
   }
+  if (scenario === "s097") {
+    // Exact gap records for legs no HTTP caller can observe in one run
+    // (delivery dispatch, expiry passage); reuse the scenario's own
+    // assessment so softened/unknown records cannot pass.
+    for (const problem of assessS097GapRecords(
+      s097PortalEvidence?.gaps ?? [],
+      s097PortalEvidence?.legs ?? {},
+    )) {
+      scenarioFailures.push(`portal evidence: S097 ${problem}`);
+    }
+  }
   if (scenario === "s102") {
     // Exact gap records for legs main cannot support; no gap for an
     // exercised leg (the contract-PDF leg is probed live). Reuse the
@@ -1515,6 +1571,7 @@ const metadata = {
     s077OperatorEvidence: scenario === "s077" ? (s077OperatorEvidence?.result ?? "FAIL") : null,
     s081PricingPolicyEvidence: scenario === "s081" ? (s081PricingPolicyEvidence?.result ?? "FAIL") : null,
     s094PerformanceEvidence: scenario === "s094" ? (s094PerformanceEvidence?.result ?? "FAIL") : null,
+    s097PortalEvidence: scenario === "s097" ? (s097PortalEvidence?.result ?? "FAIL") : null,
     s102PaymentTermsEvidence: scenario === "s102" ? (s102PaymentTermsEvidence?.result ?? "FAIL") : null,
     s098MultiRoleEvidence: scenario === "s098" ? (s098MultiRoleEvidence?.result ?? "FAIL") : null,
     viewports: Object.fromEntries(viewports.map((viewport) => [viewport.width, viewportResult(viewport.name)])),

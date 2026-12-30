@@ -21,6 +21,15 @@ related_docs:
   secrets, no production mutation. S096 DONE on merge
   (merged=DONE); first retained nightly/RC run post-hoc. S098 next
   in lane D. Details: `docs/testing/S096_SCHEDULED_FULL_REGRESSION.md`.
+## S096 + S098 DONE — integration batch merged (2026-12-30, lane D)
+
+- PR #1789 merged squash `0e613cb1f` (S096 #1784 + S098 #1786,
+  both green exact-head, superseded/closed with containment).
+  S096/S098 DONE (merged=DONE); post-hoc owed: first retained
+  nightly/RC run, retained staging s098 run, dispatcher fixture
+  provisioning (Billy) for the dispatcher leg. Render staging
+  sync + root 200 verification follows in lane D report.
+
 ## S098 multi-role evidence implemented (2026-12-30, lane D)
 
 - Bounded `s098` beta-evidence scenario: owner/admin/dispatcher/
@@ -66,6 +75,21 @@ evidence-order queues as blockers). Those sections remain history.
   2027-01-23, Render free staging live behind `main` (re-verify the
   serving SHA before claiming it serves `main`); beta posture
   unchanged: founder dogfooding only.
+## S097 scenario merged dark — 2026-12-30
+
+- PR #1621 (S097 customer portal beta evidence, prepared 2026-12-23,
+  draft/conflicting) was rebuilt onto current main and merges dark with
+  this change: bounded `s097` Beta Evidence scenario registered
+  (operator-triggered, staging-only, exact SHA correlation, existing
+  S056 technician + foreign-owner fixtures, no new secret),
+  delivery-dispatch and expiry-passage legs gap-exact, raw portal token
+  never in artifacts. Dependencies S054/S055/S058/S059/S074 are DONE.
+- S097 is `IN_REVIEW`, not DONE and not promoted: S094 remains sole
+  READY, and the retained full `s097` staging PASS at the exact
+  promoted SHA remains the DONE gate behind the S094 evidence order.
+  Merging the scenario is not evidence; nothing was sent or enabled.
+  First retained run may surface scenario-script defects — repair the
+  script, never weaken assertions.
 
 ## Governance reconciliation — merge trains complete, Render staging live (2026-12-29)
 

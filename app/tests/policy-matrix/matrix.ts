@@ -1212,6 +1212,18 @@ export const POLICY_MATRIX: TableDeclaration[] = [
     },
   },
   {
+    table: "field_sync_records",
+    rls: true,
+    forceRls: true,
+    policies: [
+      { name: "field_sync_records_insert_policy", cmd: "INSERT", permissive: "PERMISSIVE", roles: ["public"] },
+      { name: "field_sync_records_office_update_policy", cmd: "UPDATE", permissive: "PERMISSIVE", roles: ["public"] },
+      { name: "field_sync_records_select_policy", cmd: "SELECT", permissive: "PERMISSIVE", roles: ["public"] },
+    ],
+    coverage: "pending",
+    pendingReason: "Field offline receipt/office-review surface (dark, Dec 30); policy inventory declared, behavioral cells pending — tenant isolation covered in app/tests/rls.integration.ts field-sync cases.",
+  },
+  {
     table: "invoice_deliveries",
     rls: true,
     forceRls: true,
