@@ -131,7 +131,24 @@ describe("purchase order renderer (dark)", () => {
       ...opts,
       terms: { showPlaceholder: true },
     });
-    expect(extractPdfText(placeholder)).toContain("Placeholder");
+    const placeholderText = extractPdfText(placeholder);
+    expect(placeholderText).toContain("Placeholder");
+    // Placeholder is not configured terms: no vendor instruction prints.
+    expect(placeholderText).not.toContain("packing slips");
+  });
+
+  it("sub-cent unit price multiplies at full precision, rounds once to cents", async () => {
+    const pdf = await renderPurchaseOrderPdf(
+      {
+        ...base,
+        taxAmount: 0, freightAmount: 0, discountAmount: 0,
+        lines: [{ description: "Demo bulk material", quantity: 100, unitOfMeasure: "lb", unitPrice: 0.4375 }],
+      },
+      opts,
+    );
+    const text = extractPdfText(pdf);
+    expect(text).toContain("$0.4375"); // unit price at supplied precision
+    expect(text).toContain("$43.75"); // 100 × 0.4375, not 100 × $0.44
   });
 
   it("SVG logo bytes fall back without throwing (#870)", async () => {
