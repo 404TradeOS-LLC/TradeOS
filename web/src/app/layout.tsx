@@ -5,6 +5,7 @@ import { Providers } from "./providers";
 import { THEME_INIT_SCRIPT } from "@/lib/theme";
 import { cspMode } from "@/lib/csp";
 import { SpeedInsights } from "@vercel/speed-insights/next";
+import { ibmPlexMono, inter, spaceGrotesk } from "./fonts";
 
 export const metadata: Metadata = {
   title: "TradeOS",
@@ -39,7 +40,10 @@ export default async function RootLayout({
       ? undefined
       : ((await headers()).get("x-nonce") ?? undefined);
   return (
-    <html lang="en" className="h-full antialiased">
+    <html
+      lang="en"
+      className={`h-full antialiased ${inter.variable} ${spaceGrotesk.variable} ${ibmPlexMono.variable}`}
+    >
       <head>
         {/* Sets .dark before first paint from the stored preference, so
             switching themes never flashes the wrong one on load. */}
