@@ -574,7 +574,8 @@ Evidence: readiness/documentation PR #494 merged as `0b6f98ad309df62ff729d7303d1
 
 ### S050 — Launch stabilization and next roadmap
 
-Status: PLANNED
+Status: DONE
+Evidence: PR #1785 merged 2026-12-30 as squash `56f8814f1` (launch decision packet, HOLD continuation, no GO claimed); merged=DONE per Billy 2026-12-30 13:42 EST rule, certification post-hoc.
 Dependencies: S048, S049
 Objective: Triage beta findings, stabilize launch-critical defects, and produce the next evidence-backed roadmap.
 Acceptance: launch decision, known-risk register, and successor backlog approved.
@@ -849,7 +850,8 @@ Implementation status (2026-11-24): implementation branch `feat/s069-closeout-wa
 
 ### S070 — Cross-workflow state continuity
 
-Status: PLANNED
+Status: DONE
+Evidence: PR #1785 merged 2026-12-30 as squash `56f8814f1` (canonical status-label source, presentation only); merged=DONE per Billy 2026-12-30 13:42 EST rule, certification post-hoc.
 Dependencies: S061, S063, S066, S067, S068, S069
 Objective: Eliminate stale counts, dead-end returns, and conflicting labels across Today, CRM, Projects, Estimates, Dispatch, Field, Portal, and financial surfaces.
 Acceptance: canonical statuses, breadcrumbs/back behavior, notifications/refreshes, and destination links remain coherent after every certified mutation.
@@ -1091,7 +1093,8 @@ Required implementation validation: focused registry/scenario tests (percentile 
 
 ### S095 — Accessibility certification
 
-Status: PLANNED
+Status: DONE
+Evidence: PR #1783 merged 2026-12-30 (slices #1625, #1776, #1783); merged=DONE per Billy 2026-12-30 13:42 EST rule, manual keyboard/screen-reader evidence post-hoc.
 Implementation note (2026-12-30): the automatable remainder is merged in slices — static guard baseline #1625, audit slice #1776 (`b5c284441`, accessible names, error alerts, guard rules), and the remainder slice (nested-`<main>` removal, labelled Brand Studio nav with 44px targets, named hidden file input, `role="status"` loading/Saved announcements, decorative spinner icons hidden from assistive tech, guard extended to unnamed controls generally, nav/iframe/dialog names, icon-only links, positive tabIndex, zoom-disable, and component-level `<main>`). Status stays `PLANNED` only because dependency S070 is still `PLANNED` (no sprint is DONE ahead of a non-DONE dependency); on S070 reaching DONE, S095 flips to DONE under merged=done with manual keyboard/screen-reader evidence at 1440/768/390 as post-hoc certification, not a gate.
 Dependencies: S061, S062, S063, S064, S065, S066, S067, S068, S069, S070
 Objective: Certify keyboard, focus, semantics, contrast, zoom/reflow, reduced motion, and error messaging across release-critical staff and customer workflows.
@@ -1107,8 +1110,8 @@ Evidence: PR #1789 merged 2026-12-30 as squash `0e613cb1f` (integration batch of
 
 ### S097 — Customer portal beta evidence
 
-Status: READY
-Promotion (2026-12-30, merged=done): dependencies S054/S055/S058/S059/S074 are DONE and S094 is DONE, so S097 is the sole READY sprint. PR #1621 (`feat/s097-customer-portal-beta-evidence`, head `5ffa1ee10`) is being rebased/rebuilt onto current `main` by its lane; it merges only on the merge bar, then S097 is DONE on merge with the retained staging `s097` run as post-hoc certification.
+Status: DONE
+Evidence: PR #1621 merged 2026-12-30 as squash `a34fc901b` (bounded s097 customer-portal beta evidence scenario, staging-only, nothing sent/enabled); merged=DONE per Billy 2026-12-30 13:42 EST rule, retained staging s097 run post-hoc certification.
 Dependencies: S054, S055, S058, S059, S074
 Objective: Produce the retained end-to-end customer portal evidence explicitly absent from the current beta suite.
 Acceptance: issuance/delivery, redemption, proposal decision, contract signature, invoice view/payment handoff, expiry, replay, revocation, and cross-tenant denial pass in one isolated run.
@@ -1190,3 +1193,5 @@ Protected boundary: S064 must preserve explicit reviewed writes through Estimate
 ## Next Eligible Sprint
 
 S055 is `DONE` (2026-12-22; retained full non-production `s055` Beta Evidence run 50990812058 PASSED on staging `88d3c81e`; see S055 Evidence). S066 is `DONE` (2026-12-22; retained full `s066` run 50986259447 PASSED on staging `7dd167a4`; see S066 Evidence). S067 is `DONE` (2026-12-22; retained full `s067` run 50997208519 PASSED on staging `08b356fc`, after run 50996185161 capture flake; see S067 Evidence). S069 is `DONE` (2026-12-22; retained `s069` run 50998709424 PASS, 12 viewports / 19 cases / 2 contract-named BLOCKED, on staging `08b356fc`; see S069 Evidence). S060 is `DONE` (2026-12-22; retained full non-production `s060` Beta Evidence run 51102904519 PASSED 29/29 on staging `10352069`; see S060 Evidence). S065 is `DONE` (2026-12-22; retained full non-production `s065` Beta Evidence run 51231358501 PASSED on staging `719fed86`; see S065 Evidence). S076 is `DONE` (2026-12-23; retained full non-production `s076` Beta Evidence run 51287476172 PASSED on staging `7fb64911`; see S076 Evidence). S077 is `DONE` (2026-12-23; retained full non-production `s077` Beta Evidence run 51303449186 PASSED Overall on staging `19b67d57` with five gap-exact not-exercised records; production migration + production flag remain Billy's clicks; see S077 Evidence). S081 is `DONE` (2026-12-23; retained full non-production `s081` Beta Evidence run 51391296361 PASSED Overall on staging `2099044a` with one gap-exact not-exercised record, `prior-suggestion-not-restorable`; production migration approval remains Billy's click; see S081 Evidence). S094 is the sole `READY` sprint (promoted 2026-12-23; dependencies S052/S053/S054/S055/S056/S057/S058/S059/S060/S076 DONE) — auto-start applies, and do not implement any other `PLANNED` sprint without its own promotion. S061 remains `IN_REVIEW`: its release-certification prerequisite S060 is now DONE, but per the S062/S063 precedent it flips only on its own retained structural evidence (see S061 note). S058 is `DONE` (2026-12-21; run 50906718544, staging `977d6053`). S064 is `DONE` (2026-12-21; run 50910693241, staging `977d6053`). S054 is `DONE` (2026-12-21; run 50747217800, 27/27, staging `d1614bf2`). S053 is `DONE` (2026-12-20; run 50698075151). S057 is `DONE` (2026-12-20; run 50688110226, 30/30). S056 is `DONE` (2026-12-19; run 50551630512, 20/20). S052 and S059 are `DONE` (2026-12-18); both outside-beta evidence gates are closed and the beta GO decision remains Billy's (founder dogfooding only until he reopens it). S074 is `DONE` (2026-12-20; CI-generated secret rotation + retained synthetic staging proof PASS). S068 is `DONE` (2026-12-21; run 50751075881 PASS on staging `d1614bf2`). S048 is `IN_REVIEW` (founder confirmations approved 2026-12-21; remaining gaps: passing rc-smoke dispatch plus the explicit PENDING release-evidence rows in the execution record). S097/S102 are dependency-eligible but higher-numbered and remain `PLANNED` behind sole-READY S094 (S097 next in backlog order; prior records naming S097 next behind S081 overlooked S094, whose last dependency S076 reached DONE 2026-12-23 — corrected here); S046 depends on BLOCKED S039/S045; S050 on `IN_REVIEW` S048; S070 on `IN_REVIEW` S061/S063; S089 is `PARTLY DONE` awaiting Billy's remainder-scoping call; S078-S080, S082, S085, S088, S090, and S091 are `BLOCKED`; the rest have unmet `Dependencies:`. Update 2026-12-30 (merged=done): S048, S061, S062, S063, S094, S102, and S103 are DONE on merged evidence with post-hoc certification owed; S097 is the sole `READY` sprint (PR #1621 being rebased/rebuilt onto current `main`, merges only on the merge bar, DONE on merge); chain next as dependencies clear: S070 → S050 → S101 → S095 → S096 → S098; S089 stays `PARTLY DONE`; hard-gate `BLOCKED` sprints stay blocked.
+
+Update 2026-12-30 (S097 merged): S097 DONE via PR #1621 merged `a34fc901b`; S050/S070/S095 DONE on merged evidence. No numbered sprint is `READY` — remaining PLANNED sprints wait on BLOCKED dependencies.
