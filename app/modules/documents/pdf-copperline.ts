@@ -622,6 +622,13 @@ export function isCopperlineCoverImageRef(v: unknown): v is CopperlineCoverImage
 export interface CopperlineCover {
   /** Billy Dec 26: keep the cover, option to leave it out. Default ON. */
   includeCover?: boolean;
+  /**
+   * Small document-type label above the job name (Billy Dec 30, D7):
+   * e.g. "Proposal", "Selections Sign-Off". Covers previously named
+   * only the job/company, so PDFs in a customer's downloads folder
+   * were indistinguishable. Absent = no label (legacy callers).
+   */
+  documentType?: string | null;
   jobName: string;
   jobNumber?: string | null;
   companyName: string;
@@ -660,6 +667,14 @@ export function drawCopperlineCover(doc: any, fonts: CopperlineFonts, cover: Cop
   });
   if (!drewPicture) drawHouseSketch(doc, left, y, width, panelH, copperlineAccentOrDefault(cover.accent).accent);
   y += panelH + 48;
+  const documentType = cover.documentType?.trim();
+  if (documentType) {
+    // D7: small accent type label, same voice as the print-header
+    // subtitle, centered above the job name.
+    doc.font(fonts.body).fontSize(11)
+      .fillColor(readableAccentTitleColor(cover.accent ?? COPPERLINE_COPPER))
+      .text(documentType.toUpperCase(), left, y - 26, { width, align: "center", characterSpacing: 1.4 });
+  }
   doc.font(fonts.displayBold).fontSize(19).fillColor(COPPERLINE_INK)
     .text(cover.jobName, left, y, { width, align: "center" });
   y = doc.y + 20;

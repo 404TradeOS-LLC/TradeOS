@@ -37,11 +37,18 @@
  * hardcoded (in particular no source-estimate/Riverside wording): terms
  * render only when configured text is supplied, or when a caller
  * explicitly enables the labelled placeholder (synthetic/demo use). The
- * estimator block renders only when an estimator is supplied, or the
- * labelled placeholder is explicitly enabled. Source of either (Settings
- * vs signed-in user vs per-document) is Billy's open decision.
+ * estimator block follows the D10 hybrid (Billy Dec 30): frozen at
+ * issue > per-document override > Settings default, name + mobile +
+ * email under the "Estimator" label; absent everywhere renders nothing
+ * unless the labelled placeholder is explicitly enabled.
  */
 import { loadPDFDocument } from "./pdfkit-loader";
+import {
+  documentEstimatorLines,
+  resolveDocumentEstimator,
+  type DocumentEstimator,
+  type DocumentEstimatorInput,
+} from "./estimator";
 import {
   formatDocumentCurrency,
   formatDocumentDate,
@@ -89,11 +96,9 @@ export interface CopperlineTermsConfig {
   showPlaceholder?: boolean;
 }
 
-export interface CopperlineEstimator {
-  name: string;
-  phone?: string | null;
-  email?: string | null;
-}
+/** @deprecated Use DocumentEstimator (name + mobile + email); `phone`
+ * remains accepted as the mobile alias for existing callers. */
+export type CopperlineEstimator = DocumentEstimator;
 
 export interface CopperlineRemainingOptions {
   brand: CopperlineRemainingBrand;
@@ -105,8 +110,15 @@ export interface CopperlineRemainingOptions {
   coverImage?: Buffer | null;
   coverImageRef?: CopperlineCoverImageRef | null;
   terms?: CopperlineTermsConfig | null;
-  /** Estimator block; absent = omitted unless placeholder enabled. */
-  estimator?: CopperlineEstimator | null;
+  /**
+   * D10 estimator hybrid: per-document override (null suppresses the
+   * Settings default), frozen-at-issue value (outranks both), and the
+   * Settings default. Absent everywhere = omitted unless the labelled
+   * placeholder is explicitly enabled (synthetic/demo only).
+   */
+  estimator?: DocumentEstimatorInput;
+  frozenEstimator?: DocumentEstimatorInput;
+  estimatorDefault?: DocumentEstimatorInput;
   showEstimatorPlaceholder?: boolean;
 }
 
@@ -124,17 +136,25 @@ export function resolveCopperlineTerms(
   return terms?.showPlaceholder ? COPPERLINE_TERMS_PLACEHOLDER : null;
 }
 
-/** Estimator lines to render, or null. Supplied estimator only, else gated placeholder. */
+/** Estimator lines to render, or null. Hybrid resolution
+ * (frozen > override > Settings default); an explicit null layer
+ * suppresses even the placeholder. Else the gated placeholder. */
 export function resolveCopperlineEstimatorLines(
-  opts: Pick<CopperlineRemainingOptions, "estimator" | "showEstimatorPlaceholder">,
+  opts: Pick<
+    CopperlineRemainingOptions,
+    "estimator" | "frozenEstimator" | "estimatorDefault" | "showEstimatorPlaceholder"
+  >,
 ): string[] | null {
-  const name = opts.estimator?.name?.trim();
-  if (name) {
-    return [name, opts.estimator?.phone?.trim(), opts.estimator?.email?.trim()].filter(
-      (line): line is string => Boolean(line),
-    );
-  }
-  return opts.showEstimatorPlaceholder ? [COPPERLINE_ESTIMATOR_PLACEHOLDER] : null;
+  const lines = documentEstimatorLines(resolveDocumentEstimator({
+    frozen: opts.frozenEstimator,
+    override: opts.estimator,
+    settingsDefault: opts.estimatorDefault,
+  }));
+  if (lines) return lines;
+  const suppressed = opts.frozenEstimator === null || opts.estimator === null;
+  return !suppressed && opts.showEstimatorPlaceholder
+    ? [COPPERLINE_ESTIMATOR_PLACEHOLDER]
+    : null;
 }
 
 type Disposition = "included" | "removed";
@@ -268,7 +288,13 @@ function drawTitleRow(
 
 function drawParagraph(doc: any, fonts: CopperlineFonts, text: string, muted = false): void {
   const { left, right } = bounds(doc);
-  ensureSpace(doc, 28);
+  // Measured keep: reserve the paragraph's real height (+ moveDown),
+  // not a fixed 28pt — the fixed reserve stranded the Selections
+  // estimator email on its own page (D5, Dec 29 doc 06 p3) even when
+  // the line itself fit. Long paragraphs still flow across pages via
+  // PDFKit's own line wrapping when taller than a page.
+  const height = doc.font(fonts.body).fontSize(10).heightOfString(text, { width: right - left });
+  ensureSpace(doc, Math.min(height + 6, 28));
   doc.font(fonts.body).fontSize(10)
     .fillColor(muted ? COPPERLINE_MUTED : COPPERLINE_INK)
     .text(text, left, doc.y, { width: right - left });
@@ -386,6 +412,25 @@ function drawEstimatorAndTerms(
 ): void {
   const estimatorLines = resolveCopperlineEstimatorLines(opts);
   if (estimatorLines) {
+    // D5 keep-together (Billy Dec 30): reserve the whole estimator
+    // block — heading plus every line — before drawing any of it, so
+    // the block never splits across a page break and strands the
+    // email alone under the next page's header (Dec 29 doc 06 p3).
+    const { left, right } = bounds(doc);
+    // Reserve the block's measured height exactly (heading title +
+    // its 0.35/0.55 moveDowns; each line + its 0.5 moveDown). A padded
+    // reserve pushed the whole block to a sparse page 3 on the doc 06
+    // fixture even though the drawn block fit page 2.
+    doc.font(fonts.displayBold).fontSize(12);
+    const headingHeight =
+      doc.heightOfString("Estimator") + 0.9 * doc.currentLineHeight();
+    doc.font(fonts.body).fontSize(10);
+    const lineGap = 0.5 * doc.currentLineHeight();
+    const linesHeight = estimatorLines.reduce(
+      (sum, line) => sum + doc.heightOfString(line, { width: right - left }) + lineGap,
+      0,
+    );
+    ensureSpace(doc, headingHeight + linesHeight);
     drawSectionHeading(doc, fonts, "Estimator", 24, opts.brand.accent);
     for (const line of estimatorLines) drawParagraph(doc, fonts, line);
   }
@@ -400,6 +445,7 @@ async function renderRemainingDoc(
   opts: CopperlineRemainingOptions,
   title: string,
   subtitle: string,
+  documentType: string,
   input: RemainingDocBase,
   coverDefault: boolean,
   drawBody: (doc: any, fonts: CopperlineFonts, accent: CopperlineAccent) => void,
@@ -417,6 +463,7 @@ async function renderRemainingDoc(
     // cover page never carries the print header.
     const drewCover = drawCopperlineCover(doc, fonts, {
       includeCover: opts.includeCover ?? coverDefault,
+      documentType,
       jobName: input.projectName,
       jobNumber: input.id ?? null,
       companyName: opts.brand.companyName,
@@ -466,7 +513,7 @@ export function renderSelectionsSignOffPdf(
     items.reduce((sum, i) => sum + (i.allowanceAmount ?? 0), 0) +
     allowances.reduce((sum, a) => sum + (a.amount ?? 0), 0);
   const hasAllowance = items.some((i) => i.allowanceAmount != null) || allowances.length > 0;
-  return renderRemainingDoc(opts, "Selections Sign-off", "SELECTIONS", input, true, (doc, fonts, accent) => {
+  return renderRemainingDoc(opts, "Selections Sign-off", "SELECTIONS", "Selections Sign-Off", input, true, (doc, fonts, accent) => {
     const { left, right } = bounds(doc);
     drawParagraph(
       doc, fonts,
@@ -541,7 +588,7 @@ export function renderProjectSchedulePdf(
   opts: CopperlineRemainingOptions,
 ): Promise<Buffer> {
   const milestones = visible(input.milestones);
-  return renderRemainingDoc(opts, "Project Schedule", "PROJECT SCHEDULE", input, true, (doc, fonts, accent) => {
+  return renderRemainingDoc(opts, "Project Schedule", "PROJECT SCHEDULE", "Project Schedule", input, true, (doc, fonts, accent) => {
     const { left, right } = bounds(doc);
     drawParagraph(doc, fonts,
       "Planned sequence for this project. Dates marked to be confirmed are not yet scheduled.", true);
@@ -602,7 +649,7 @@ export function renderChangeOrderPdf(
   const total = lines.reduce((sum, line) => sum + (lineTotal(line) ?? 0), 0);
   const hasTotal = lines.length > 0 && lines.every((line) => lineTotal(line) != null);
   const title = input.coNumber != null ? `Change Order #${input.coNumber}` : "Change Order";
-  return renderRemainingDoc(opts, title, "CHANGE ORDER", input, false, (doc, fonts, accent) => {
+  return renderRemainingDoc(opts, title, "CHANGE ORDER", "Change Order", input, false, (doc, fonts, accent) => {
     const { left, right } = bounds(doc);
     drawSectionHeading(doc, fonts, "Change", 24, accent.accent);
     drawParagraph(doc, fonts, input.description);

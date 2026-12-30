@@ -77,7 +77,7 @@ in-app acceptance evidence.
 
 ### Copperline contract sections — F9 (2026-12-04, branch `feat/f9-pdf-fidelity`)
 
-The contract PDF now renders the Copperline document sections (DES-10 F9) with embedded Space Grotesk + Inter: a title row with status, a 4-item metadata grid (Project / Customer / Contract Date / Agreed Amount), a Datum Navigation stage line (`Created → Pending signature → Signed`, or `→ Voided`), Scope beside a fixed-height Financial panel, Terms stacked above the Customer-action panel (stacked, not side columns, because terms text can run for pages), and two side-by-side signature blocks (contractor + customer) guarded by a no-split `ensureSpace` check. The header repeats on later pages and every page is stamped `PAGE 01 / 03`. Pinned by `app/tests/documents.pdf.test.ts` (Copperline contract sections) and `app/tests/pdf-copperline.test.ts`.
+The contract PDF now renders the Copperline document sections (DES-10 F9) with embedded Space Grotesk + Inter: a title row with status, a 4-item metadata grid (Project / Customer / Contract Date / Agreed Amount), Scope beside a fixed-height Financial panel, Terms stacked above the Customer-action panel (stacked, not side columns, because terms text can run for pages), and two side-by-side signature blocks (contractor + customer) guarded by a no-split `ensureSpace` check. The header repeats on later pages and every page is stamped `PAGE 01 / 03`. Pinned by `app/tests/documents.pdf.test.ts` (Copperline contract sections) and `app/tests/pdf-copperline.test.ts`. The former Datum Navigation stage line (`Created → Pending signature → Signed`) was dropped Dec 30, 2026 (Billy pixel decision D9: internal workflow language does not belong on a customer document); the title-row status still shows where the contract stands.
 
 ## Executed-agreement integrity
 
@@ -117,7 +117,7 @@ requests fail closed.
 ## Tests
 
 - `app/tests/contracts.service.test.ts`
-- `app/tests/documents.pdf.test.ts` — F9 Copperline contract sections (title row/status, metadata grid, datum navigation, scope + financial, customer action, two signature blocks, header repeat + page numbers)
+- `app/tests/documents.pdf.test.ts` — F9 Copperline contract sections (title row/status, metadata grid, scope + financial (stage line dropped, D9 Dec 30), customer action, two signature blocks, header repeat + page numbers)
 - `app/tests/pdf-copperline.test.ts` — shared Copperline table/summary/fonts
 - `app/tests/invoice-contract-history.migration.test.ts`
 - `app/tests/documents.branding.test.ts` — canonical organization-brand resolution and safe fallback/color behavior
@@ -168,4 +168,6 @@ As of 2026-12-27, the following draft PRs were `status:do-not-merge` — not mer
 | Draft PR | Title |
 | --- | --- |
 | #1641 | feat(documents): Copperline print/style/remaining + Brand Studio document settings (dark) |
-Draft note (2026-12-27, Copperline pixel-pass defects, stacked on #1669, status:do-not-merge): proposal/contract PDFs omit placeholder terms/payment-schedule sections when unsupplied, proposal subtotal foots to displayed lines, D2 label prints once, invoice PDFs drop raw UUID with Progress/Final titles. Not merged/deployed/enabled.
+Draft note (2026-12-27, Copperline pixel-pass defects, stacked on #1669, status:do-not-merge): proposal/contract PDFs omit placeholder terms/payment-schedule sections when unsupplied, proposal subtotal foots to displayed lines, D2 label prints once, invoice PDFs drop raw UUID with Progress/Final titles. Merged dark; not enabled.
+
+Note (2026-12-30, D10 estimator hybrid, merged via integration batch): contract creation freezes the estimator (proposal's frozen send estimator wins, else current Settings default) into `snapshotJson`; contract PDF renders the frozen value over live Settings. Merged dark; not enabled.

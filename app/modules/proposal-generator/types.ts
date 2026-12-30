@@ -1,5 +1,6 @@
 import type { SendSnapshot } from "../proposals/sendClaims";
 import type { CopperlineCoverImageRef } from "../documents/pdf-copperline";
+import type { DocumentEstimatorInput } from "../documents/estimator";
 
 export interface ProposalAcceptance {
   signerName: string | null;
@@ -32,6 +33,10 @@ export interface GenerateProposalInput {
   paymentScheduleJson?: unknown;
   paymentTermsNote?: string | null;
   acceptance?: ProposalAcceptance;
+  /** D10 per-document estimator override: null suppresses the Settings
+   * default; undefined inherits it. A frozen send-snapshot estimator
+   * outranks both. */
+  estimator?: DocumentEstimatorInput;
   /**
    * Send-path design §2: the frozen verified amounts + labels from the
    * proposal's last gated transition. When present the PDF renders the
@@ -55,6 +60,8 @@ export interface GenerateProjectProposalInput {
   includeCover?: boolean;
   coverImage?: Buffer | null;
   coverImageRef?: CopperlineCoverImageRef | null;
+  /** D10 per-document estimator override (see GenerateProposalInput). */
+  estimator?: DocumentEstimatorInput;
 }
 
 export interface ProposalDocument {

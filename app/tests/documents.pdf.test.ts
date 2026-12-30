@@ -292,7 +292,7 @@ describe("Copperline invoice and contract sections (F9)", () => {
     expect(text).toMatch(/PAGE 01 \/ 0\d/);
   });
 
-  it("renders the contract title row with status, metadata grid, datum navigation, scope + financial, customer action and two signature blocks", async () => {
+  it("renders the contract title row with status, metadata grid, scope + financial, customer action and two signature blocks (no stage line, D9 Dec 30)", async () => {
     const pdf = await renderContractPdf(
       {
         status: "signed",
@@ -315,8 +315,9 @@ describe("Copperline invoice and contract sections (F9)", () => {
     expect(text).toContain("AGREED AMOUNT");
     expect(text).toContain("$8,500");
     expect(text).not.toContain("$8,500.00");
-    expect(text).toContain("Created");
-    expect(text).toContain("Pending signature");
+    // D9 (Billy Dec 30): internal stage line dropped from the customer document.
+    expect(text).not.toContain("Pending signature");
+    expect(text).not.toContain("Created →");
     expect(text).toContain("Scope of work");
     expect(text).toContain("FINANCIAL");
     expect(text).toContain("Agreed amount");

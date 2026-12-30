@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import type { ResolvedDocumentEstimator } from "./estimator";
 import path from "node:path";
 
 export interface DocumentFrameBrand {
@@ -37,6 +38,10 @@ export interface DocumentFrameBrand {
    * Per-document explicit `includeCover` still wins. */
   includeCoverDefault?: boolean;
   defaultCoverMode?: string;
+  /** Organization Settings estimator default (D10 hybrid, lowest layer).
+   * Per-document override and frozen-at-issue snapshot outrank it;
+   * null/absent = no estimator block unless a higher layer supplies one. */
+  estimatorDefault?: ResolvedDocumentEstimator | null;
 }
 
 export interface DocumentFrameContext {
