@@ -22,7 +22,7 @@ import { ATHENA_REVIEW_NOTES_KEY, makeAthenaReviewNotes } from "@/lib/athena-est
 import { AthenaConfirmationCard, type SaveJobNoteResult } from "./athena-confirmation-card";
 import { AthenaDictation, type AthenaDictationProvenance } from "./athena-dictation";
 import { prepareAthenaPhoto } from "@/lib/athena-photo";
-import { AthenaContextUsed } from "./athena-context-used";
+import { AthenaContextUsed, AthenaTrustRail } from "./athena-context-used";
 import { AthenaTalkthroughReview } from "./athena-talkthrough-review";
 import {
   sendTalkthroughTurns,
@@ -85,6 +85,12 @@ interface AthenaWorkspaceProps {
   /** ESTIMATE_MANUAL_DISCOUNT_ENABLED: while false, "make it $800"
    *  from chat is refused server-side exactly like the builder. */
   manualDiscountEnabled?: boolean;
+  /** Trust rail (Figma 289:2 right rail), server capability
+   *  ATHENA_TRUST_RAIL_ENABLED, default OFF: while false the workspace
+   *  keeps the two-column layout, Context used in the left rail, and
+   *  the static Trust card; while true the right rail renders CONTEXT
+   *  USED / TRUST / NOT IN THIS RESPONSE from response metadata only. */
+  trustRailEnabled?: boolean;
 }
 
 interface ConversationTurn {
@@ -329,6 +335,7 @@ export function AthenaWorkspace({
   startHere,
   talkthroughEnabled = false,
   manualDiscountEnabled = false,
+  trustRailEnabled = false,
 }: AthenaWorkspaceProps) {
   const router = useRouter();
   const [draft, setDraft] = useState("");
@@ -717,7 +724,7 @@ export function AthenaWorkspace({
   };
 
   return (
-    <div className={cn("mx-auto w-full", sheetMode ? "flex flex-1 flex-col" : "grid", compact ? "max-w-none gap-3" : "max-w-5xl gap-5")}>
+    <div className={cn("mx-auto w-full", sheetMode ? "flex flex-1 flex-col" : "grid", compact ? "max-w-none gap-3" : trustRailEnabled ? "max-w-7xl gap-5" : "max-w-5xl gap-5")}>
       {!compact ? (
       <header className="flex flex-wrap items-end justify-between gap-4 border-b border-border/70 pb-5">
         <div>
@@ -779,7 +786,7 @@ export function AthenaWorkspace({
         </section>
       ) : null}
 
-      <div className={cn(sheetMode ? "flex flex-1 flex-col" : "grid gap-4", !compact && "xl:grid-cols-[220px_minmax(0,1fr)]")}>
+      <div className={cn(sheetMode ? "flex flex-1 flex-col" : "grid gap-4", !compact && (trustRailEnabled ? "xl:grid-cols-[220px_minmax(0,1fr)_260px]" : "xl:grid-cols-[220px_minmax(0,1fr)]"))}>
         {!compact ? <aside className="grid content-start gap-4">
           {transport.conversationsEnabled ? (
           <section aria-label="Conversations" className="rounded-2xl border border-border/70 bg-card p-4">
@@ -838,7 +845,7 @@ export function AthenaWorkspace({
                   <p className="mt-0.5 text-xs text-muted-foreground">{row.detail}</p>
                 </div>
               ))}
-              <AthenaContextUsed result={latestResult} />
+              {!trustRailEnabled ? <AthenaContextUsed result={latestResult} /> : null}
             </div>
             {hasRecordScope(selectedScope) ? (
               <p className="mt-3 text-xs leading-5 text-muted-foreground">
@@ -1248,10 +1255,12 @@ export function AthenaWorkspace({
           </form>
         </section>
 
-        {!compact ? <aside className="grid content-start gap-4">
+        {!compact ? <aside aria-label={trustRailEnabled ? "Response context and trust" : undefined} className="grid content-start gap-4">
           <section className="rounded-2xl border border-border/70 bg-card p-4">
-            <p className="text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">Trust</p>
-            <div className="mt-4 grid gap-3">
+            {trustRailEnabled ? <AthenaTrustRail result={latestResult} /> : (
+              <p className="text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">Trust</p>
+            )}
+            <div className={cn("mt-4 grid gap-3", trustRailEnabled && "border-t border-border/70 pt-3")}>
               <div>
                 <p className="text-sm font-medium">Selected scope</p>
                 <p className="mt-0.5 text-xs leading-5 text-muted-foreground">{scopeLabel(selectedScope)} request context is sent to the kernel.</p>

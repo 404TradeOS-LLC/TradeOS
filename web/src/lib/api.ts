@@ -201,6 +201,7 @@ export interface AthenaCapabilities {
     talkthroughEstimateEnabled?: boolean;
     manualDiscountEnabled?: boolean;
     webResearchEnabled?: boolean;
+    trustRailEnabled?: boolean;
   };
 }
 
