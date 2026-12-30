@@ -1035,6 +1035,27 @@ correlation. S102 is not DONE until a retained full staging run passes at
 the exact staging SHA (promotion order behind S094/S097 is a governance
 call recorded separately).
 
+## S098 certification scenario
+
+The `s098` scenario certifies multi-role multi-viewport contractor
+handoffs in one correlated run on the synthetic TEST Org (staging
+only, exact SHA correlation): owner (1440/768), admin (1440/1024),
+dispatcher/office (1440/768), technician (768/390), and customer
+portal (1440/390) cells on one seeded synthetic project, each with a
+business assertion, responsive screenshot, and retained
+console/network failure lists (empty on pass), plus foreign-tenant
+denial, unauthenticated 401, and a credential scan over the
+serialized report. It reuses the smoke owner, S052 admin, S056
+technician, and foreign-owner fixtures. No dispatcher fixture is
+provisioned today, so without `BETA_RC_S098_DISPATCHER_EMAIL`/
+`_PASSWORD` secrets the dispatcher cells are recorded verbatim as
+the exact `dispatcher-fixture-not-provisioned` gap in
+`s098-multi-role-report.json`, never substituted; provisioning the
+fixture retires the gap. The validator fails closed on a
+missing/stale report, any named check not passing, inexact gaps,
+missing screenshots, or missing SHA correlation. See
+`docs/testing/S098_MULTI_ROLE_EVIDENCE.md`.
+
 ## Viewports
 
 | Name | Size |

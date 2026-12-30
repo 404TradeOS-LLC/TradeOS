@@ -21,6 +21,15 @@ related_docs:
   secrets, no production mutation. S096 DONE on merge
   (merged=DONE); first retained nightly/RC run post-hoc. S098 next
   in lane D. Details: `docs/testing/S096_SCHEDULED_FULL_REGRESSION.md`.
+## S098 multi-role evidence implemented (2026-12-30, lane D)
+
+- Bounded `s098` beta-evidence scenario: owner/admin/dispatcher/
+  technician/customer matrix at supported viewports, one correlated
+  staging run, console/network + credential scan + tenant denial,
+  validator-gated. Dispatcher fixture unprovisioned — exact gap
+  recorded until Billy provisions it; retained run post-hoc.
+  DONE flip follows merge (merged=DONE). Details:
+  `docs/testing/S098_MULTI_ROLE_EVIDENCE.md`.
 
 ## Sprint gates removed — merged = DONE; S097 READY (2026-12-30)
 
