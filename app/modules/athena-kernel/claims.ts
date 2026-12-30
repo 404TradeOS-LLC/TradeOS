@@ -57,6 +57,7 @@ import {
   DOCUMENT_RECHECK_DAYS,
   documentHasKnownEffectiveStart,
   documentRecheckExpiresAt,
+  isElectricalTransitionPassage,
   type DocumentAuthorityKind,
 } from "../knowledge-runtime/documentSearch";
 import type {
@@ -1271,7 +1272,10 @@ function buildClaimsFromSection(
               ttlMs: DOCUMENT_RECHECK_DAYS[row.authorityKind] * 24 * 60 * 60 * 1000,
               ...(expiresAt !== null ? { expiresAt } : {}),
               ...(asOfDate !== undefined ? { asOfDate } : {}),
-              provenanceStatus: row.sourceCheckedAt ? "documented" : "unverified-legacy",
+              provenanceStatus:
+                row.sourceCheckedAt && !isElectricalTransitionPassage(row, now)
+                  ? "documented"
+                  : "unverified-legacy",
               orgId: null,
             },
           ],

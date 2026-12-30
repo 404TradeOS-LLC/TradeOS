@@ -7,6 +7,8 @@ import {
   freshnessForPassage,
   documentRecheckExpiresAt,
   isSupersededPlumbingPassage,
+  isElectricalTransitionPassage,
+  ELECTRICAL_TRANSITION_LABEL,
   type DocumentPassageRow,
 } from "../modules/knowledge-runtime/documentSearch";
 
@@ -109,5 +111,41 @@ describe("plumbing corpus stale labelling (LSA #26-128)", () => {
     const building = plumbingRow({ title: "675 IAC 13-2.6-29 - Chapter 29; plumbing systems" });
     expect(isSupersededPlumbingPassage(building)).toBe(false);
     expect(freshnessForPassage(building, NOW).status).toBe("current");
+  });
+});
+
+describe("electrical transition-verify labelling (Billy 2026-12-30)", () => {
+  const electricalRow = (overrides: Partial<DocumentPassageRow> = {}) =>
+    plumbingRow({
+      title: "675 IAC 17-1.9-1 - Indiana Electrical Code",
+      edition: "2026 Indiana Electrical Code",
+      effectiveFrom: "2026-11-22",
+      tradeTags: ["electrical"],
+      applicabilityTags: ["electrical"],
+      ...overrides,
+    });
+
+  it("labels new-edition corpus transition-verify, never Current, before 2027-05-17", () => {
+    const freshness = freshnessForPassage(electricalRow(), NOW);
+    expect(freshness.status).toBe("unverified");
+    expect(freshness.label).toBe(ELECTRICAL_TRANSITION_LABEL);
+    expect(freshness.label).toContain("2009 Indiana Electrical Code governs until 2027-05-17");
+    expect(freshness.lastVerified).toBe("2026-12-03");
+  });
+
+  it("applies normal freshness on/after 2027-05-17 (stale by recheck clock)", () => {
+    const after = new Date("2027-05-17T12:00:00Z");
+    expect(isElectricalTransitionPassage(electricalRow(), after)).toBe(false);
+    expect(freshnessForPassage(electricalRow(), after).status).toBe("stale");
+  });
+
+  it("does not touch pre-Register electrical or non-electrical rules", () => {
+    expect(isElectricalTransitionPassage(electricalRow({ effectiveFrom: "2009-01-01" }), NOW)).toBe(false);
+    expect(isElectricalTransitionPassage(plumbingRow(), NOW)).toBe(false);
+  });
+
+  it("keeps the normal recheck clock (claim gate is provenance, not expiry)", () => {
+    const fresh = electricalRow({ sourceCheckedAt: "2027-05-01T00:00:00.000Z" });
+    expect(documentRecheckExpiresAt(fresh)).toBe("2027-05-31T00:00:00.000Z");
   });
 });
