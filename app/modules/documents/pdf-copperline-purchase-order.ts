@@ -141,16 +141,49 @@ function formatQuantity(value: number): string {
   return new Intl.NumberFormat("en-US", { maximumFractionDigits: 6 }).format(value);
 }
 
+/** Exact decimal parts of a finite number/string, or null when unparseable. */
+function decimalParts(value: number | string): { digits: bigint; scale: number } | null {
+  const text = String(value).trim();
+  const match = /^([+-]?)(\d*)(?:\.(\d*))?(?:[eE]([+-]?\d+))?$/.exec(text);
+  if (!match || (match[2] === "" && !match[3])) return null;
+  const fraction = match[3] ?? "";
+  let digits = BigInt((match[2] || "0") + fraction);
+  let scale = fraction.length - Number(match[4] ?? 0);
+  if (scale < 0) {
+    digits *= 10n ** BigInt(-scale);
+    scale = 0;
+  }
+  return { digits: match[1] === "-" ? -digits : digits, scale };
+}
+
+/**
+ * quantity × unitPrice in integer cents, decimal-safe: binary floats put
+ * exact half-cents below the boundary (0.5 × $0.29 = 14.4999…¢ → $0.14,
+ * not $0.15), so multiply BigInt-scaled decimals and round half-up once.
+ */
+function quantityTimesPriceCents(quantity: number, unitPrice: number | string): number | null {
+  const q = decimalParts(quantity);
+  const p = decimalParts(unitPrice);
+  if (!q || !p) return null;
+  const product = q.digits * p.digits; // dollars × 10^(q.scale + p.scale)
+  const scale = q.scale + p.scale;
+  if (scale <= 2) return Number(product * 10n ** BigInt(2 - scale));
+  const divisor = 10n ** BigInt(scale - 2);
+  const negative = product < 0n;
+  const abs = negative ? -product : product;
+  const cents = (abs + divisor / 2n) / divisor;
+  return Number(negative ? -cents : cents);
+}
+
 /** Line amount in integer cents, or null when not fully priced. */
 function lineAmountCents(line: PurchaseOrderLine): number | null {
   const supplied = parseMoneyToCents(line.lineAmount);
   if (supplied !== null) return supplied;
   // Multiply at full precision, round once to cents: sub-cent unit prices
   // (e.g. per-pound material) must not lose precision before the multiply.
-  const unitPrice = parseUnitPrice(line.unitPrice);
-  if (unitPrice === null) return null;
+  if (parseUnitPrice(line.unitPrice) === null) return null;
   if (line.quantity == null || !Number.isFinite(line.quantity)) return null;
-  return Math.round(line.quantity * unitPrice * 100);
+  return quantityTimesPriceCents(line.quantity, line.unitPrice as number | string);
 }
 
 /** Unit price display: cent-exact, keeping sub-cent precision when supplied. */

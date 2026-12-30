@@ -170,6 +170,28 @@ describe("purchase order renderer (dark)", () => {
     expect(text).toContain("$12.50"); // 0.125 × 100
   });
 
+  it("half-cent line amounts round decimal-safely, not by binary float", async () => {
+    const pdf = await renderPurchaseOrderPdf(
+      {
+        ...base,
+        taxAmount: null, freightAmount: null, discountAmount: null,
+        lines: [
+          // 0.5 × 0.29 = $0.145 exactly → $0.15 (float gives 14.4999…¢).
+          { description: "Demo half-cent line", quantity: 0.5, unitOfMeasure: "ea", unitPrice: 0.29 },
+          // 3 × 1.005 = $3.015 exactly → $3.02 (float gives $3.01).
+          { description: "Demo sub-cent line", quantity: 3, unitOfMeasure: "ea", unitPrice: "1.005" },
+        ],
+      },
+      opts,
+    );
+    const text = extractPdfText(pdf);
+    expect(text).toContain("$0.15");
+    expect(text).toContain("$3.02");
+    expect(text).toContain("$3.17"); // subtotal = exact sum of rounded lines
+    expect(text).not.toContain("$0.14");
+    expect(text).not.toContain("$3.01");
+  });
+
   it("SVG logo bytes fall back without throwing (#870)", async () => {
     const pdf = await renderPurchaseOrderPdf(base, { ...opts, logoImage: svg });
     expect(extractPdfText(pdf)).toContain("Purchase Order #1042");
