@@ -2097,3 +2097,5 @@ Note (2026-12-28, Athena honesty lane, held draft): Costbook lookup/recommend-pr
 Note (2026-12-29, Tier 2 batch C, held draft): job-note dedupe insert is conflict-safe (`createMany` skipDuplicates + read-back with the existing replay scope check), so a concurrent flush returns the recorded note (200) instead of erroring on an aborted transaction; first flush stays 201, reused-id mismatch stays 409. No route or payload shape changes; offline queue remains dark.
 
 > Dark-gate clearance fixes #1756 (2026-12-29, rebased 2026-12-30): not enabled, flags OFF; enablement gated on staging proof and Billy's word per feature.
+
+Note (2026-12-30, D10 estimator hybrid, held draft): organization Settings PATCH accepts optional `estimatorName` / `estimatorMobile` / `estimatorEmail` (length-capped, omitted keys preserved) as the document estimator default. No new routes; document PDFs resolve frozen-at-issue > per-document override > Settings default. Nothing enabled or sent.
