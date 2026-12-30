@@ -12,7 +12,7 @@ Figma engineering-spec board inspected: `[SPEC] Core Workflow Engineering Handof
 
 | Figma contract | Production seam | Classification | Rule |
 | --- | --- | --- | --- |
-| ControlDock | `web/src/components/shared/app-nav.tsx` | IMPLEMENTED / BEHAVIORAL MATCH | Keep Today · Dispatch · Create · Work · More and real attention counts only. |
+| ControlDock | `web/src/components/shared/app-nav.tsx` | IMPLEMENTED / BEHAVIORAL MATCH | Keep Today · Schedule · Create · Work · More and real attention counts only. (Slot 2 was renamed Dispatch → Schedule Dec 27, #1672, one name across nav/dock/page/Create; route stays `/dispatch`. Figma dock frames still reading "Dispatch" are stale canon — do not rename the code back.) |
 | StickyTaskAction | Estimate mobile action pattern; `web/src/components/field/field-job-actions.tsx` | IMPLEMENTED AS PATTERN | Do not create another generic bottom-action system without proven reuse pressure. |
 | EmptyState | `web/src/components/ui/empty-state.tsx` | IMPLEMENTED | Genuine loaded-data absence only. |
 | loading/error/restricted taxonomy | `web/src/components/ui/feedback-state.tsx` plus route boundaries | IMPLEMENTED / ROLLING OUT | Keep empty, failure, permission, degraded and not-found distinct. |

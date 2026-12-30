@@ -57,14 +57,19 @@
 }
 
 :root {
-  /* Keep the named font variables stable without making production builds
-     depend on external Google Fonts availability. Installed fonts are used
-     when present; otherwise the stacks fall back to platform-native faces. */
-  --font-inter: "Inter", "Avenir Next", "Segoe UI", system-ui, sans-serif;
+  /* Canonical faces (Inter / Space Grotesk / IBM Plex Mono) are loaded by
+     next/font in src/app/fonts.ts and exposed as --font-*-loaded on <html>;
+     each stack below prepends the loaded face, then the named family (for
+     surfaces rendered without the root layout classes, or a locally
+     installed copy), then platform-native fallbacks. next/font self-hosts
+     the files at build time — no runtime Google request — at the cost of
+     one build-time fetch (see fonts.ts). The other named families are
+     Brand Studio options only and stay unloaded system-fallback stacks. */
+  --font-inter: var(--font-inter-loaded, "Inter"), "Avenir Next", "Segoe UI", system-ui, sans-serif;
   --font-ibm-plex-sans: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
-  --font-ibm-plex-mono: "IBM Plex Mono", "SFMono-Regular", "SF Mono", "Consolas", monospace;
+  --font-ibm-plex-mono: var(--font-ibm-plex-mono-loaded, "IBM Plex Mono"), "SFMono-Regular", "SF Mono", "Consolas", monospace;
   --font-manrope: "Manrope", "Avenir Next", "Segoe UI", system-ui, sans-serif;
-  --font-space-grotesk: "Space Grotesk", "Avenir Next", "Segoe UI", system-ui, sans-serif;
+  --font-space-grotesk: var(--font-space-grotesk-loaded, "Space Grotesk"), "Avenir Next", "Segoe UI", system-ui, sans-serif;
   --font-cormorant-garamond: "Cormorant Garamond", "Iowan Old Style", "Palatino Linotype", georgia, serif;
   --font-dm-sans: "DM Sans", "Avenir Next", "Segoe UI", system-ui, sans-serif;
   --font-oswald: "Oswald", "Arial Narrow", "Roboto Condensed", sans-serif;

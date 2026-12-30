@@ -95,7 +95,7 @@ component tests use synthetic transport and do not certify real authentication.
   Today priority `urgent` → Urgent, `high` → Needs action, and `medium` → Review; do not infer
   alerts from unavailable source data or replace its source-workspace action with a new mutation.
 - **`AppNav`** (`app-nav.tsx`) — shared navigation with desktop sections, the
-  mobile Control Dock (Today, Dispatch, Create, Work, More), and the command-palette
+  mobile Control Dock (Today, Schedule, Create, Work, More — slot 2 renamed from Dispatch Dec 27, #1672; route stays `/dispatch`), and the command-palette
   trigger. This is the only nav owner — don't add a second one.
 - **`DashboardPanel`** (`components/dashboard/dashboard-panel.tsx`) — the standard shell for
   owner-dashboard sections that need the same card/header/body rhythm. Prefer it over
