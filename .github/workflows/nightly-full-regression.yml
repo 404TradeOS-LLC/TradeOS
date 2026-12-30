@@ -1,22 +1,43 @@
 name: Nightly full regression
 
 # S096 scheduled full-regression evidence. Operating rules:
-# - Read-only: contents:read, no production mutation, no deploy. A
-#   failure is a signal for the normal PR queue, never an auto-repair.
-# - Diagnostics: each job tees its test log and uploads it keyed by
-#   run id + attempt, retained 14 days. Run-scoped names mean a stale
-#   artifact can never stand in for this run; the step summary records
-#   the exact head SHA.
+# - Read-only: contents:read, no secrets, no production mutation, no
+#   deploy. A failure is a signal for the normal PR queue, never an
+#   auto-repair. Contract: docs/testing/S096_SCHEDULED_FULL_REGRESSION.md
+#   and scripts/s096-regression.mjs (validateWorkflow pins this file).
+# - Cadence + RC trigger: nightly cron, or workflow_dispatch with
+#   trigger_reason=release-candidate and expected_sha pinned to the
+#   exact candidate head. The identity job fails closed when an RC
+#   run's expected_sha is missing or differs from github.sha, so a
+#   stale candidate can never pass as this run.
+# - Diagnostics: each job tees its log, redacts it (credential shapes,
+#   URL credentials, emails), writes a run manifest (job, conclusion,
+#   sha, run id/attempt, trigger, flaky owner), verifies the manifest
+#   is not stale, and uploads only the redacted log + manifest keyed
+#   by run id + attempt, retained 14 days.
 # - Flaky ownership: a nightly failure that passes on rerun is owned
 #   by the lane that last touched the failing suite and gets a tracked
-#   issue with the run link. Rerun-until-green without recording the
-#   flake is not a pass.
+#   issue with the run link (owner recorded per job in the manifest).
+#   Rerun-until-green without recording the flake is not a pass.
 # - Timeouts bound a hung job well below the 360-minute default.
 
 on:
   schedule:
     - cron: "47 7 * * *"
   workflow_dispatch:
+    inputs:
+      trigger_reason:
+        description: nightly cadence or release-candidate evidence
+        required: true
+        default: nightly
+        type: choice
+        options:
+          - nightly
+          - release-candidate
+      expected_sha:
+        description: Exact candidate head SHA (required for release-candidate)
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -26,13 +47,41 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  identity:
+    name: S096 run identity guard
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+      - name: Verify trigger identity (stale RC cannot pass)
+        env:
+          TRIGGER_REASON: ${{ inputs.trigger_reason || 'nightly' }}
+          EXPECTED_SHA: ${{ inputs.expected_sha }}
+        run: |
+          node scripts/s096-regression.mjs --check-workflow .github/workflows/nightly-full-regression.yml
+          if [ "$TRIGGER_REASON" = "release-candidate" ] && [ -z "$EXPECTED_SHA" ]; then
+            echo "release-candidate trigger requires expected_sha" >&2; exit 1
+          fi
+          if [ -n "$EXPECTED_SHA" ] && [ "$EXPECTED_SHA" != "${{ github.sha }}" ]; then
+            echo "stale candidate: expected_sha does not match this run head" >&2; exit 1
+          fi
+          echo "S096 identity trigger=$TRIGGER_REASON head ${{ github.sha }} run ${{ github.run_id }} attempt ${{ github.run_attempt }}" >> "$GITHUB_STEP_SUMMARY"
+
   app-unit:
     name: Nightly app unit tests
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    needs: identity
     defaults:
       run:
         working-directory: app
+    env:
+      S096_TRIGGER: ${{ inputs.trigger_reason || 'nightly' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -42,18 +91,27 @@ jobs:
           node-version: "24"
           cache: npm
           cache-dependency-path: app/package-lock.json
-      - run: npm ci
-      - name: Run app unit tests
+      - name: Run app-unit evidence
         run: |
           set -o pipefail
           mkdir -p ../nightly-logs
-          npm test 2>&1 | tee ../nightly-logs/app-unit.log
-      - name: Upload app unit log
+          { npm ci
+          npm test ; } 2>&1 | tee ../nightly-logs/app-unit.log
+      - name: Redact log and write manifest
+        if: always()
+        run: |
+          mkdir -p ../nightly-logs
+          node ../scripts/s096-regression.mjs --redact ../nightly-logs/app-unit.log ../nightly-logs/app-unit.redacted.log
+          node ../scripts/s096-regression.mjs --manifest app-unit ${{ job.status }} ../nightly-logs/app-unit.manifest.json
+          node ../scripts/s096-regression.mjs --check-manifest ../nightly-logs/app-unit.manifest.json ${{ github.sha }} ${{ github.run_id }} ${{ github.run_attempt }}
+      - name: Upload redacted app-unit diagnostics
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: nightly-app-unit-${{ github.run_id }}-${{ github.run_attempt }}
-          path: nightly-logs/app-unit.log
+          path: |
+            nightly-logs/app-unit.redacted.log
+            nightly-logs/app-unit.manifest.json
           if-no-files-found: warn
           retention-days: 14
       - name: Record run identity
@@ -64,9 +122,12 @@ jobs:
     name: Nightly PostgreSQL integration/RLS
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    needs: identity
     defaults:
       run:
         working-directory: app
+    env:
+      S096_TRIGGER: ${{ inputs.trigger_reason || 'nightly' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -78,31 +139,133 @@ jobs:
           cache: npm
           cache-dependency-path: app/package-lock.json
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends postgresql-client
-      - run: npm ci
-      - name: Run PostgreSQL integration/RLS tests
+      - name: Run app-integration evidence
         run: |
           set -o pipefail
           mkdir -p ../nightly-logs
-          npm run test:integration 2>&1 | tee ../nightly-logs/app-integration.log
-      - name: Upload integration log
+          { npm ci
+          npm run test:integration ; } 2>&1 | tee ../nightly-logs/app-integration.log
+      - name: Redact log and write manifest
+        if: always()
+        run: |
+          mkdir -p ../nightly-logs
+          node ../scripts/s096-regression.mjs --redact ../nightly-logs/app-integration.log ../nightly-logs/app-integration.redacted.log
+          node ../scripts/s096-regression.mjs --manifest app-integration ${{ job.status }} ../nightly-logs/app-integration.manifest.json
+          node ../scripts/s096-regression.mjs --check-manifest ../nightly-logs/app-integration.manifest.json ${{ github.sha }} ${{ github.run_id }} ${{ github.run_attempt }}
+      - name: Upload redacted app-integration diagnostics
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: nightly-app-integration-${{ github.run_id }}-${{ github.run_attempt }}
-          path: nightly-logs/app-integration.log
+          path: |
+            nightly-logs/app-integration.redacted.log
+            nightly-logs/app-integration.manifest.json
           if-no-files-found: warn
           retention-days: 14
       - name: Record run identity
         if: always()
         run: echo "nightly app-integration head ${{ github.sha }} run ${{ github.run_id }} attempt ${{ github.run_attempt }}" >> "$GITHUB_STEP_SUMMARY"
 
+  migration:
+    name: Nightly migration and RLS contract checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    needs: identity
+    env:
+      S096_TRIGGER: ${{ inputs.trigger_reason || 'nightly' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - name: Run migration evidence
+        run: |
+          set -o pipefail
+          mkdir -p nightly-logs
+          { npm ci
+          npm run s072:manifest:check
+          npm run s072:contract:check
+          npm run s073:rls:check ; } 2>&1 | tee nightly-logs/migration.log
+      - name: Redact log and write manifest
+        if: always()
+        run: |
+          mkdir -p nightly-logs
+          node scripts/s096-regression.mjs --redact nightly-logs/migration.log nightly-logs/migration.redacted.log
+          node scripts/s096-regression.mjs --manifest migration ${{ job.status }} nightly-logs/migration.manifest.json
+          node scripts/s096-regression.mjs --check-manifest nightly-logs/migration.manifest.json ${{ github.sha }} ${{ github.run_id }} ${{ github.run_attempt }}
+      - name: Upload redacted migration diagnostics
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nightly-migration-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            nightly-logs/migration.redacted.log
+            nightly-logs/migration.manifest.json
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Record run identity
+        if: always()
+        run: echo "nightly migration head ${{ github.sha }} run ${{ github.run_id }} attempt ${{ github.run_attempt }}" >> "$GITHUB_STEP_SUMMARY"
+
+  browser:
+    name: Nightly browser and accessibility evidence checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    needs: identity
+    env:
+      S096_TRIGGER: ${{ inputs.trigger_reason || 'nightly' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - name: Run browser evidence
+        run: |
+          set -o pipefail
+          mkdir -p nightly-logs
+          { npm ci
+          npm run a11y:check
+          npm run test:e2e:guards
+          npm run test:e2e:list ; } 2>&1 | tee nightly-logs/browser.log
+      - name: Redact log and write manifest
+        if: always()
+        run: |
+          mkdir -p nightly-logs
+          node scripts/s096-regression.mjs --redact nightly-logs/browser.log nightly-logs/browser.redacted.log
+          node scripts/s096-regression.mjs --manifest browser ${{ job.status }} nightly-logs/browser.manifest.json
+          node scripts/s096-regression.mjs --check-manifest nightly-logs/browser.manifest.json ${{ github.sha }} ${{ github.run_id }} ${{ github.run_attempt }}
+      - name: Upload redacted browser diagnostics
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nightly-browser-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            nightly-logs/browser.redacted.log
+            nightly-logs/browser.manifest.json
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Record run identity
+        if: always()
+        run: echo "nightly browser head ${{ github.sha }} run ${{ github.run_id }} attempt ${{ github.run_attempt }}" >> "$GITHUB_STEP_SUMMARY"
+
   web:
     name: Nightly web unit tests
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    needs: identity
     defaults:
       run:
         working-directory: web
+    env:
+      S096_TRIGGER: ${{ inputs.trigger_reason || 'nightly' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -112,18 +275,27 @@ jobs:
           node-version: "24"
           cache: npm
           cache-dependency-path: web/package-lock.json
-      - run: npm ci
-      - name: Run web unit tests
+      - name: Run web evidence
         run: |
           set -o pipefail
           mkdir -p ../nightly-logs
-          npm test 2>&1 | tee ../nightly-logs/web.log
-      - name: Upload web log
+          { npm ci
+          npm test ; } 2>&1 | tee ../nightly-logs/web.log
+      - name: Redact log and write manifest
+        if: always()
+        run: |
+          mkdir -p ../nightly-logs
+          node ../scripts/s096-regression.mjs --redact ../nightly-logs/web.log ../nightly-logs/web.redacted.log
+          node ../scripts/s096-regression.mjs --manifest web ${{ job.status }} ../nightly-logs/web.manifest.json
+          node ../scripts/s096-regression.mjs --check-manifest ../nightly-logs/web.manifest.json ${{ github.sha }} ${{ github.run_id }} ${{ github.run_attempt }}
+      - name: Upload redacted web diagnostics
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: nightly-web-${{ github.run_id }}-${{ github.run_attempt }}
-          path: nightly-logs/web.log
+          path: |
+            nightly-logs/web.redacted.log
+            nightly-logs/web.manifest.json
           if-no-files-found: warn
           retention-days: 14
       - name: Record run identity
