@@ -141,16 +141,40 @@ function formatQuantity(value: number): string {
   return new Intl.NumberFormat("en-US", { maximumFractionDigits: 6 }).format(value);
 }
 
+/** Exact decimal as scaled integer: value = coeff / 10^scale. */
+function parseDecimal(value: number | string): { coeff: bigint; scale: number } | null {
+  const match = /^([+-]?)(\d*)(?:\.(\d*))?(?:[eE]([+-]?\d+))?$/.exec(String(value).trim());
+  if (!match || (match[2] === "" && !match[3])) return null;
+  const digits = (match[2] + (match[3] ?? "")).replace(/^0+(?=\d)/, "");
+  let coeff = BigInt(digits || "0");
+  if (match[1] === "-") coeff = -coeff;
+  const scale = (match[3]?.length ?? 0) - Number(match[4] ?? 0);
+  return scale >= 0
+    ? { coeff, scale }
+    : { coeff: coeff * 10n ** BigInt(-scale), scale: 0 };
+}
+
 /** Line amount in integer cents, or null when not fully priced. */
 function lineAmountCents(line: PurchaseOrderLine): number | null {
   const supplied = parseMoneyToCents(line.lineAmount);
   if (supplied !== null) return supplied;
   // Multiply at full precision, round once to cents: sub-cent unit prices
   // (e.g. per-pound material) must not lose precision before the multiply.
-  const unitPrice = parseUnitPrice(line.unitPrice);
-  if (unitPrice === null) return null;
+  // Decimal-safe (scaled BigInt): float 0.5 × 2.01 × 100 is 100.4999… and
+  // would round a true half-cent down to $1.00 instead of $1.01.
+  if (parseUnitPrice(line.unitPrice) === null) return null;
   if (line.quantity == null || !Number.isFinite(line.quantity)) return null;
-  return Math.round(line.quantity * unitPrice * 100);
+  const quantity = parseDecimal(line.quantity);
+  const unitPrice = parseDecimal(line.unitPrice as number | string);
+  if (!quantity || !unitPrice) return null;
+  const product = quantity.coeff * unitPrice.coeff * 100n;
+  const divisor = 10n ** BigInt(quantity.scale + unitPrice.scale);
+  const quotient = product / divisor;
+  const remainder = product % divisor;
+  const rounded = (remainder < 0n ? -remainder : remainder) * 2n >= divisor
+    ? quotient + (product < 0n ? -1n : 1n)
+    : quotient;
+  return Number(rounded);
 }
 
 /** Unit price display: cent-exact, keeping sub-cent precision when supplied. */

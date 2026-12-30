@@ -151,6 +151,21 @@ describe("purchase order renderer (dark)", () => {
     expect(text).toContain("$43.75"); // 100 × 0.4375, not 100 × $0.44
   });
 
+  it("half-cent computed amount rounds decimal-safely, not by float drift", async () => {
+    const pdf = await renderPurchaseOrderPdf(
+      {
+        ...base,
+        taxAmount: 0, freightAmount: 0, discountAmount: 0,
+        // 0.5 × 2.01 = 1.005 → $1.01; float math gives 100.4999… cents → $1.00.
+        lines: [{ description: "Demo half-cent line", quantity: 0.5, unitOfMeasure: "ea", unitPrice: "2.01" }],
+      },
+      opts,
+    );
+    const text = extractPdfText(pdf);
+    expect(text).toContain("$1.01");
+    expect(text).not.toContain("$1.00");
+  });
+
   it("blank unit price is absent, never $0; quantity keeps supplied precision", async () => {
     const pdf = await renderPurchaseOrderPdf(
       {
