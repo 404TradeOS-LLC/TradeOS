@@ -1,10 +1,12 @@
 "use server";
 
+import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { issueCustomerPortalAccessToken } from "@/lib/api";
 import { customerPortalApiFetch } from "@/lib/customer-portal-session";
 import { actionErrorMessage, logActionError } from "@/lib/action-errors";
+import { resolvePublicRedirectOrigin } from "@/lib/proxy-origin";
 import { getSessionToken } from "@/lib/session";
 
 export type CustomerPortalLinkActionState = {
@@ -20,7 +22,17 @@ export async function issueCustomerPortalLinkAction(customerId: string): Promise
 
   try {
     const issued = await issueCustomerPortalAccessToken(token, customerId);
-    const link = `/customer-portal/access?token=${encodeURIComponent(issued.token)}`;
+    const requestHeaders = await headers();
+    // Copied/shared by the contractor: must be absolute with the public
+    // origin, never a relative path or the internal localhost origin.
+    const publicOrigin = resolvePublicRedirectOrigin("https://localhost/customer-portal/access", {
+      forwardedHost: requestHeaders.get("x-forwarded-host"),
+      forwardedProto: requestHeaders.get("x-forwarded-proto"),
+    });
+    if (!publicOrigin) {
+      return { error: "Customer portal links are temporarily unavailable: no public app URL is configured." };
+    }
+    const link = `${publicOrigin}/customer-portal/access?token=${encodeURIComponent(issued.token)}`;
     return { link, expiresAt: issued.expiresAt };
   } catch (error) {
     return {
