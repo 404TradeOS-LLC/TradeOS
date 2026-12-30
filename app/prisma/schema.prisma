@@ -126,6 +126,8 @@ model Organization {
   portalPaymentAttempts PortalPaymentAttempt[]
   paymentRefunds PaymentRefund[]
   paymentDisputes PaymentDispute[]
+  fieldSyncRecords FieldSyncRecord[]
+  projectFiles ProjectFile[]
 
   @@map("organizations")
 }
@@ -306,6 +308,8 @@ model AppUser {
   notifications Notification[]
   attachments   Attachment[]
   comments      Comment[]
+  fieldSyncRecordsSubmitted FieldSyncRecord[] @relation("FieldSyncSubmittedBy")
+  fieldSyncRecordsReviewed FieldSyncRecord[] @relation("FieldSyncReviewedBy")
   savedViews    SavedView[]
   recentItems   RecentItem[]
   tourStates     UserTourState[]
@@ -1211,6 +1215,7 @@ model Project {
   contracts    Contract[]
   siteVisits   SiteVisit[]
   projectFiles ProjectFile[]
+  fieldSyncRecords FieldSyncRecord[]
   tasks        ProjectTask[]
   punchItems   PunchItem[]
   closeouts    ProjectCloseout[]
@@ -1951,6 +1956,7 @@ model Job {
   createdBy      AppUser        @relation("JobCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
   completedBy    AppUser?       @relation("JobCompletedBy", fields: [completedById], references: [id], onDelete: SetNull)
   assignments    JobAssignment[]
+  fieldSyncRecords FieldSyncRecord[]
   crewAssignments JobCrewAssignment[]
   equipmentLinks JobEquipment[]
   tasks          ProjectTask[]
@@ -2278,6 +2284,14 @@ model JobEquipment {
 
 model ProjectFile {
   id          String   @id @default(uuid())
+  // Field offline photo queue (dark, 2026-12-30): org scope + client
+  // mutation dedupe + content hash for photos captured on-device and
+  // flushed later. Null for every online upload; orgId backfilled from
+  // the parent project by the migration. Unique (orgId,
+  // clientMutationId) makes a replayed flush land exactly once.
+  orgId            String? @map("org_id")
+  clientMutationId String? @map("client_mutation_id")
+  contentHash      String? @map("content_hash")
   projectId   String   @map("project_id")
   fileType    String   @map("file_type")
   fileUrl     String   @map("file_url")
@@ -2286,9 +2300,56 @@ model ProjectFile {
   createdAt   DateTime @default(now()) @map("created_at")
 
   project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  organization Organization? @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  fieldSyncRecord FieldSyncRecord?
 
   @@index([projectId, fileType])
+  @@unique([orgId, clientMutationId])
   @@map("project_files")
+}
+
+// Field offline sync receipt / office-review record (dark, 2026-12-30,
+// FIELD_JOBS_FIELD_TARGET_ENABLED + FIELD_SYNC_RECEIPT_ENABLED, never
+// production). One row per queued field capture the server has seen:
+// the receipt that dedupes replays on (orgId, clientMutationId) with
+// content-hash verification, and — when the link target moved while
+// the device was offline (job completed/cancelled/archived) — the
+// parked record the office reviews instead of anything overwriting.
+// Photos are evidence: discard requires a reason, is audit-logged via
+// activity events, and never deletes the stored photo.
+model FieldSyncRecord {
+  id               String    @id @default(uuid())
+  orgId            String    @map("org_id")
+  submittedById    String    @map("submitted_by_id")
+  clientMutationId String    @map("client_mutation_id")
+  kind             String
+  projectId        String    @map("project_id")
+  jobId            String?   @map("job_id")
+  projectFileId    String?   @unique @map("project_file_id")
+  label            String
+  contentHash      String    @map("content_hash")
+  byteSize         Int       @map("byte_size")
+  mimeType         String    @map("mime_type")
+  // accepted | parked | applied | discarded
+  status           String    @default("accepted")
+  parkedReason     String?   @map("parked_reason")
+  queuedAt         DateTime  @map("queued_at")
+  reviewedById     String?   @map("reviewed_by_id")
+  reviewedAt       DateTime? @map("reviewed_at")
+  discardReason    String?   @map("discard_reason")
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @default(now()) @updatedAt @map("updated_at")
+
+  organization Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  submittedBy  AppUser      @relation("FieldSyncSubmittedBy", fields: [submittedById], references: [id], onDelete: Restrict)
+  reviewedBy   AppUser?     @relation("FieldSyncReviewedBy", fields: [reviewedById], references: [id], onDelete: SetNull)
+  project      Project      @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  job          Job?         @relation(fields: [jobId], references: [id], onDelete: SetNull)
+  projectFile  ProjectFile? @relation(fields: [projectFileId], references: [id], onDelete: SetNull)
+
+  @@unique([orgId, clientMutationId])
+  @@index([orgId, status, createdAt])
+  @@map("field_sync_records")
 }
 
 model Invoice {

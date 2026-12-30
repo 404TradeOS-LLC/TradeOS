@@ -20,7 +20,7 @@ staging evidence at all: on the staging path the resolver no longer
 consults the variable — it is set but updated only out-of-band (no workflow
 sets it), and a stale value used to fail every staging push before any live
 check ran. The variable is still consulted, as defence in depth, when
-`require_sha_correlation` is set (`s052`, `s053`, `s054`, `s055`, `s056`, `s057`, `s058`, `s060`, `s061`, `s062`, `s063`, `s064`, `s065`, `s066`, `s067`, `s076`, `s077`, `beta_pdf`): if it is
+`require_sha_correlation` is set (`s052`, `s053`, `s054`, `s055`, `s056`, `s057`, `s058`, `s060`, `s061`, `s062`, `s063`, `s064`, `s065`, `s066`, `s067`, `s076`, `s077`, `s081`, `s094`, `s097`, `s102`, `beta_pdf`): if it is
 supplied there and conflicts, the resolver still refuses it.
 `rc-target.json` records `shaCorrelationSource=live-staging-web-api`. Preview correlation retains its
 existing configured-metadata path. This is live configuration/source binding,
@@ -1002,6 +1002,24 @@ numerically or with the surface's own currency formatter, locators are scoped
 and counted before clicking, and record ids come from URLs/API responses.
 None of these sprints is DONE until a retained full non-production run of its
 scenario passes every check at the exact staging SHA.
+
+## S097 certification scenario
+
+The `s097` scenario certifies the customer portal end-to-end on the
+synthetic TEST Org (staging only, exact SHA correlation): staff
+portal-link issuance (exact contract, 7-day expiry), browser redemption,
+session scope, portal proposal accept/decline decisions, contract
+signature, invoice view/payment handoff (viewed marking, balance truth,
+PDF, rendered page at 1440/390), replay and revocation denial (before
+and after redemption), technician and unauthenticated denial, and
+cross-tenant denial against run-seeded foreign proposal/contract/invoice
+records, reusing the S056 technician and foreign-owner fixtures (no new
+secret). Legs no HTTP caller can observe in one run (S074 delivery
+dispatch, access-token and session expiry passage) are recorded verbatim
+as gap records in `s097-portal-report.json` and the validator fails a
+report that drops them. See `docs/testing/S097_PORTAL_EVIDENCE.md`.
+S097 is not DONE until a retained full staging run passes at the exact
+staging SHA; merging the scenario is not evidence.
 
 ## S102 certification scenario
 

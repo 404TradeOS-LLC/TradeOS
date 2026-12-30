@@ -864,3 +864,5 @@ Note (2026-12-28, governance split from Train C batch 5): sprint status reconcil
 Note (2026-12-29, integration C-M4): #1631 enable stack merged dark via integration batch; flags OFF, leads dark, staging proof post-merge, production click remains Billy's. Nothing enabled or sent.
 
 Note (2026-12-29, Tier 2 batch C, held draft): #1731/#1732 late-bot P2 fixes (backup restore listing root, ABC delta total reconciliation, conflict-safe note dedupe, outbox flush retry timer, recipe provenance locking) are prepared as a held draft; no merge, dispatch, enablement, or send.
+
+Note (2026-12-30, S097): the bounded `s097` customer portal Beta Evidence scenario (draft PR #1621, prepared 2026-12-23) was rebuilt onto current main and merged dark — operator-triggered, staging-only, exact SHA correlation, delivery-dispatch/expiry-passage legs gap-exact, raw portal token never in artifacts. S097 is `IN_REVIEW`, not DONE: the retained full `s097` staging PASS at the exact promoted SHA is still owed, behind the S094 evidence order; S094 remains sole READY. Nothing sent or enabled; beta posture unchanged: founder dogfooding only.
