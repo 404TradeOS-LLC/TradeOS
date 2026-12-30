@@ -100,6 +100,26 @@ related_code:
   - .github/workflows/verify-repository.yml
 ---
 
+## Canonical fonts loaded via next/font — implemented on branch, draft held PR #1761 (2026-12-29)
+
+Branch `figma-gap-fix-dec29` (draft PR #1761, `status:do-not-merge`)
+closes the Dec 29 Figma gap lane C typography gap: Space Grotesk
+(headings), Inter (UI), and IBM Plex Mono (money/IDs) were named in
+`globals.css` stacks but never loaded, so most viewers got system
+fallbacks. `web/src/app/fonts.ts` loads them with `next/font/google`
+(latin, `display: swap`; variable Inter/Space Grotesk preloaded,
+mono 400/500/600 not preloaded), the root layout exposes
+`--font-*-loaded` variables, and the existing stacks prepend them.
+All three families are OFL 1.1; files are self-hosted at build time
+(no runtime Google request, CSP `font-src 'self'` unchanged) at the
+cost of one build-time Google Fonts fetch — reversing the previous
+deliberate no-build-dependency stance, recorded in `fonts.ts` for
+Billy's call. Dock label investigated in the same lane and NOT
+renamed to Figma's "Dispatch": "Schedule" is the Dec 27 one-name
+decision (#1672); the Figma dock frames are stale canon, and the
+three living docs still instructing "Dispatch" now say Schedule.
+Not merged, not deployed; staging pixel-accept owed before merge.
+
 ## Portal link display absolute origin (2026-12-29)
 
 Issued customer-portal links now display absolute with the public

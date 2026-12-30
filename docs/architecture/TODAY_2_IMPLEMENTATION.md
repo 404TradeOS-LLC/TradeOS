@@ -28,7 +28,7 @@ Authored test coverage includes bounded draft parsing/expiration, UI/form integr
 | Today’s Work | Daily assigned jobs and manager-visible tasks, filters, schedule timeline and separate upcoming organization-week jobs |
 | Mobile | Responsive CSS compositions at mobile/tablet/desktop breakpoints, safe-area dock spacing, native contextual dialog, theme controls |
 | Context workspace | Record context, responsible party, due date, source destination and existing canonical mutation/history workspace |
-| Control Dock | Today / Dispatch / Create / Work / More at all widths; task creation reuses Project selector → existing Task form |
+| Control Dock | Today / Schedule / Create / Work / More at all widths (slot 2 renamed from Dispatch Dec 27, #1672; route stays `/dispatch`); task creation reuses Project selector → existing Task form |
 | Athena | Existing capability-gated AthenaWorkspace and server-policy kernel path with contextual page scope; no direct client-side business writes |
 | States | Loading route, permission/access unavailable, filtered empty, source partial/failure, offline status, stale snapshot and manual/periodic refresh |
 
