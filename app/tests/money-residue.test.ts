@@ -193,3 +193,18 @@ describe("parseReceiptOcrText provider-free improvements (Dec 30)", () => {
     expect(draft.warnings.join(" ")).toMatch(/largest amount/);
   });
 });
+
+describe("parseReceiptOcrText bot-review regressions (PR #1778)", () => {
+  it("split-tender footers do not overwrite the purchase total", () => {
+    const draft = parseReceiptOcrText("Store\nTotal 100.00\nCash Total 40.00\nCard Total 60.00");
+    expect(draft.totalCents).toBe(10000);
+  });
+  it("a trailing tax rate is not the tax amount", () => {
+    const draft = parseReceiptOcrText("Store\nSubtotal 40.00\nSales Tax $2.80 (7.00%)\nTotal 42.80");
+    expect(draft.taxCents).toBe(280);
+  });
+  it("a merchant name containing 'Store' is still the vendor", () => {
+    const draft = parseReceiptOcrText("The Container Store\n12/02/2026\nTOTAL 42.80\nVISA ****1234");
+    expect(draft.vendor).toBe("The Container Store");
+  });
+});

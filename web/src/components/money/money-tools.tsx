@@ -24,6 +24,7 @@ export function MoneyCsvImportTool() {
     previewMoneyCsvAction, {},
   );
   const [csvText, setCsvText] = useState("");
+  const [visibleRows, setVisibleRows] = useState(100);
   const fileRef = useRef<HTMLInputElement>(null);
   const preview = state.preview;
 
@@ -94,7 +95,7 @@ export function MoneyCsvImportTool() {
                 </tr>
               </thead>
               <tbody>
-                {preview.rows.slice(0, 100).map((row) => (
+                {preview.rows.slice(0, visibleRows).map((row) => (
                   <tr key={row.line} className="border-b border-border/40 last:border-b-0">
                     <td className="py-2 pr-3 whitespace-nowrap">{row.date ?? "—"}</td>
                     <td className="py-2 pr-3">
@@ -112,10 +113,16 @@ export function MoneyCsvImportTool() {
               </tbody>
             </table>
           </div>
-          {preview.rows.length > 100 ? (
-            <p className="text-sm text-muted-foreground">
-              Showing the first 100 of {preview.rows.length} rows.
-            </p>
+          {preview.rows.length > visibleRows ? (
+            <div className="flex items-center gap-3">
+              <p className="text-sm text-muted-foreground">
+                Showing {visibleRows} of {preview.rows.length} rows.
+              </p>
+              <Button type="button" variant="outline"
+                onClick={() => setVisibleRows((count) => count + 200)}>
+                Show more rows
+              </Button>
+            </div>
           ) : null}
         </div>
       ) : null}

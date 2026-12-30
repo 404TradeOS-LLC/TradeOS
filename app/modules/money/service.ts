@@ -211,7 +211,10 @@ function normalizeOcrMoney(line: string): string {
 
 function moneyMatches(line: string): number[] {
   const out: number[] = [];
-  for (const match of normalizeOcrMoney(line).matchAll(MONEY_RE_G)) {
+  const normalized = normalizeOcrMoney(line);
+  for (const match of normalized.matchAll(MONEY_RE_G)) {
+    // A rate is not money: "Sales Tax $2.80 (7.00%)" taxes 2.80, not 7.00.
+    if (normalized[(match.index ?? 0) + match[0].length] === "%") continue;
     const cents = Math.round(Number(match[2].replace(/,/g, "")) * 100);
     if (Number.isSafeInteger(cents)) out.push(match[1] === "-" ? -cents : cents);
   }
@@ -295,7 +298,7 @@ export function parseReceiptOcrText(ocrText: string): ReceiptIntakeDraftDTO {
     // Savings/discount/change footers ("Total savings 5.00") are not the
     // amount paid; never let them overwrite the payable total.
     else if (
-      !/\b(savings?|discount|change|tendered|points?)\b/i.test(line) &&
+      !/\b(savings?|discount|change|tendered|cash|card|points?)\b/i.test(line) &&
       /\b(grand\s{1,3}total|total\s{1,3}due|amount\s{1,3}due|balance\s{1,3}due|amount\s{1,3}paid|total\s{1,3}usd|total)\b/i.test(line)
     ) {
       totalCents = cents;
@@ -339,7 +342,8 @@ export function parseReceiptOcrText(ocrText: string): ReceiptIntakeDraftDTO {
 
   const vendorLine = lines.find(
     (l) => !MONEY_RE.test(normalizeOcrMoney(l)) &&
-      !/\b(total|tax|subtotal|receipt|invoice|thank|welcome|store|tel|phone|www\.|http)\b/i.test(l) &&
+      !/\b(total|tax|subtotal|receipt|invoice|thank|welcome)\b/i.test(l) &&
+      !/^(store|tel|phone|www\.|https?:)/i.test(l) &&
       !/^\d{1,6}\s+\w+\s+(st|street|ave|avenue|rd|road|blvd|dr|drive|ln|lane)\b/i.test(l) &&
       !/\b\d{3}[-.]\d{3}[-.]\d{4}\b/.test(l) &&
       parseReceiptDate(l) === null,
