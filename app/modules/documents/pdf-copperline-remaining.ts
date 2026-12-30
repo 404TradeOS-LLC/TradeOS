@@ -268,7 +268,13 @@ function drawTitleRow(
 
 function drawParagraph(doc: any, fonts: CopperlineFonts, text: string, muted = false): void {
   const { left, right } = bounds(doc);
-  ensureSpace(doc, 28);
+  // Measured keep: reserve the paragraph's real height (+ moveDown),
+  // not a fixed 28pt — the fixed reserve stranded the Selections
+  // estimator email on its own page (D5, Dec 29 doc 06 p3) even when
+  // the line itself fit. Long paragraphs still flow across pages via
+  // PDFKit's own line wrapping when taller than a page.
+  const height = doc.font(fonts.body).fontSize(10).heightOfString(text, { width: right - left });
+  ensureSpace(doc, Math.min(height + 6, 28));
   doc.font(fonts.body).fontSize(10)
     .fillColor(muted ? COPPERLINE_MUTED : COPPERLINE_INK)
     .text(text, left, doc.y, { width: right - left });
@@ -386,6 +392,25 @@ function drawEstimatorAndTerms(
 ): void {
   const estimatorLines = resolveCopperlineEstimatorLines(opts);
   if (estimatorLines) {
+    // D5 keep-together (Billy Dec 30): reserve the whole estimator
+    // block — heading plus every line — before drawing any of it, so
+    // the block never splits across a page break and strands the
+    // email alone under the next page's header (Dec 29 doc 06 p3).
+    const { left, right } = bounds(doc);
+    // Reserve the block's measured height exactly (heading title +
+    // its 0.35/0.55 moveDowns; each line + its 0.5 moveDown). A padded
+    // reserve pushed the whole block to a sparse page 3 on the doc 06
+    // fixture even though the drawn block fit page 2.
+    doc.font(fonts.displayBold).fontSize(12);
+    const headingHeight =
+      doc.heightOfString("Estimator") + 0.9 * doc.currentLineHeight();
+    doc.font(fonts.body).fontSize(10);
+    const lineGap = 0.5 * doc.currentLineHeight();
+    const linesHeight = estimatorLines.reduce(
+      (sum, line) => sum + doc.heightOfString(line, { width: right - left }) + lineGap,
+      0,
+    );
+    ensureSpace(doc, headingHeight + linesHeight);
     drawSectionHeading(doc, fonts, "Estimator", 24, opts.brand.accent);
     for (const line of estimatorLines) drawParagraph(doc, fonts, line);
   }
@@ -400,6 +425,7 @@ async function renderRemainingDoc(
   opts: CopperlineRemainingOptions,
   title: string,
   subtitle: string,
+  documentType: string,
   input: RemainingDocBase,
   coverDefault: boolean,
   drawBody: (doc: any, fonts: CopperlineFonts, accent: CopperlineAccent) => void,
@@ -417,6 +443,7 @@ async function renderRemainingDoc(
     // cover page never carries the print header.
     const drewCover = drawCopperlineCover(doc, fonts, {
       includeCover: opts.includeCover ?? coverDefault,
+      documentType,
       jobName: input.projectName,
       jobNumber: input.id ?? null,
       companyName: opts.brand.companyName,
@@ -466,7 +493,7 @@ export function renderSelectionsSignOffPdf(
     items.reduce((sum, i) => sum + (i.allowanceAmount ?? 0), 0) +
     allowances.reduce((sum, a) => sum + (a.amount ?? 0), 0);
   const hasAllowance = items.some((i) => i.allowanceAmount != null) || allowances.length > 0;
-  return renderRemainingDoc(opts, "Selections Sign-off", "SELECTIONS", input, true, (doc, fonts, accent) => {
+  return renderRemainingDoc(opts, "Selections Sign-off", "SELECTIONS", "Selections Sign-Off", input, true, (doc, fonts, accent) => {
     const { left, right } = bounds(doc);
     drawParagraph(
       doc, fonts,
@@ -541,7 +568,7 @@ export function renderProjectSchedulePdf(
   opts: CopperlineRemainingOptions,
 ): Promise<Buffer> {
   const milestones = visible(input.milestones);
-  return renderRemainingDoc(opts, "Project Schedule", "PROJECT SCHEDULE", input, true, (doc, fonts, accent) => {
+  return renderRemainingDoc(opts, "Project Schedule", "PROJECT SCHEDULE", "Project Schedule", input, true, (doc, fonts, accent) => {
     const { left, right } = bounds(doc);
     drawParagraph(doc, fonts,
       "Planned sequence for this project. Dates marked to be confirmed are not yet scheduled.", true);
@@ -602,7 +629,7 @@ export function renderChangeOrderPdf(
   const total = lines.reduce((sum, line) => sum + (lineTotal(line) ?? 0), 0);
   const hasTotal = lines.length > 0 && lines.every((line) => lineTotal(line) != null);
   const title = input.coNumber != null ? `Change Order #${input.coNumber}` : "Change Order";
-  return renderRemainingDoc(opts, title, "CHANGE ORDER", input, false, (doc, fonts, accent) => {
+  return renderRemainingDoc(opts, title, "CHANGE ORDER", "Change Order", input, false, (doc, fonts, accent) => {
     const { left, right } = bounds(doc);
     drawSectionHeading(doc, fonts, "Change", 24, accent.accent);
     drawParagraph(doc, fonts, input.description);

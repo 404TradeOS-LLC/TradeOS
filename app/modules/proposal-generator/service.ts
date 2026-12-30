@@ -535,6 +535,8 @@ function snapshotPriceNote(snapshot: SendSnapshot | undefined): string | null {
 function drawCoverPage(doc: any, fonts: CopperlineFonts, brand: DocumentFrameBrand, jobName: string,
   opts?: { includeCover?: boolean; coverImage?: Buffer | null; coverImageRef?: CopperlineCoverImageRef | null; logoImage?: Buffer | null }): boolean {
   const drew = drawCopperlineCover(doc, fonts, {
+    // D7 (Billy Dec 30): small document-type label on the cover.
+    documentType: "Proposal",
     // Precedence: explicit per-document input > org default
     // (Brand Studio defaultCoverMode via getDocumentBrand) > ON.
     includeCover: resolveIncludeCover(opts?.includeCover, brand),
