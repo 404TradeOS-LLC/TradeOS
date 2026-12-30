@@ -256,8 +256,12 @@ export function planFieldSyncFlush(
 }
 
 export type FieldSyncServerVerdict =
-  /** Server stored it (or dedupe-matched an identical replay). */
-  | { type: "accepted" }
+  /** Server stored it. deduped=true only when a replay matched an
+   * already-committed receipt — the device deletes its copy only
+   * then (two-phase confirm; a first 201 can precede commit). */
+  | { type: "accepted"; deduped?: boolean }
+  /** Endpoint disabled/deferred: halt without consuming retry budget. */
+  | { type: "deferred"; reason: string }
   /** Same clientMutationId, different content: refuse, park. */
   | { type: "content-conflict" }
   /** Revision moved since capture (office acted): park-and-review. */
@@ -283,6 +287,8 @@ export function classifyFieldSyncVerdict(
   switch (verdict.type) {
     case "accepted":
       return { state: "confirmed" };
+    case "deferred":
+      return { state: "halt-flush", reason: verdict.reason };
     case "auth-expired":
       return { state: "halt-flush", reason: "Sign in again to finish sending. Nothing was sent under another account." };
     case "transport-failed":
