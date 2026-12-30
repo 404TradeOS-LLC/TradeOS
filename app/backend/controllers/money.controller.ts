@@ -1,6 +1,6 @@
 import { Request, Response } from "express";
 import { z } from "zod";
-import { requireOrgId, requirePermissions } from "../requestContext";
+import { requireExactRoles, requireOrgId, requirePermissions } from "../requestContext";
 import { ApiError } from "../middleware/errorHandler";
 import {
   MoneyReportsService,
@@ -17,8 +17,15 @@ import {
   isMoneyCsvImportEnabled,
   parseMoneyCsv,
 } from "../../modules/money/csvImport";
+import { commitMoneyCsv, isMoneyCsvCommitEnabled } from "../../modules/money/csvCommit";
+import { JobExpensesService } from "../../modules/expenses/service";
+import {
+  expenseCategories,
+  expensePaymentResponsibilities,
+} from "../../modules/expenses/types";
 
 const service = new MoneyReportsService();
+const expensesService = new JobExpensesService();
 
 const dateOnly = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((value) => {
   const [y, m, d] = value.split("-").map(Number);
@@ -42,6 +49,16 @@ export const receiptOcrIntakeSchema = z.object({
 // written and no provider or bank credential is involved.
 export const moneyCsvImportSchema = z.object({
   csvText: z.string().min(1).max(MAX_CSV_CHARS),
+}).strict();
+
+// Commit reviewed expense rows to ONE caller-chosen job. Own flag
+// (MONEY_CSV_COMMIT_ENABLED), production-fenced; income rows are skipped,
+// never recorded as payments. See app/modules/money/csvCommit.ts.
+export const moneyCsvCommitSchema = z.object({
+  csvText: z.string().min(1).max(MAX_CSV_CHARS),
+  jobId: z.guid(),
+  category: z.enum(expenseCategories).optional(),
+  paymentResponsibility: z.enum(expensePaymentResponsibilities).optional(),
 }).strict();
 
 // Bank credentials must never reach this scaffold: any field is rejected.
@@ -85,6 +102,25 @@ export const moneyController = {
     requirePermissions(req, ["billing.write"]);
     const body = moneyCsvImportSchema.parse(req.body ?? {});
     res.json(parseMoneyCsv(body.csvText));
+  },
+
+  async csvImportCommit(req: Request, res: Response) {
+    assertMoneySurfaceEnabled(isMoneyCsvCommitEnabled());
+    // Recording expenses: same exact-role gate as expense creation
+    // (legacy viewer read-only; estimator denied, matching jobs-RLS).
+    const auth = requireExactRoles(req, ["owner", "admin", "dispatcher", "technician"]);
+    const body = moneyCsvCommitSchema.parse(req.body ?? {});
+    res.json(await commitMoneyCsv(
+      {
+        orgId: requireOrgId(req),
+        jobId: body.jobId,
+        actorUserId: auth.userId,
+        csvText: body.csvText,
+        category: body.category,
+        paymentResponsibility: body.paymentResponsibility,
+      },
+      { createExpense: (input) => expensesService.create(input) },
+    ));
   },
 
   async bankSyncStatus(req: Request, res: Response) {
