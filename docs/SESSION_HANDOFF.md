@@ -75,6 +75,21 @@ evidence-order queues as blockers). Those sections remain history.
   2027-01-23, Render free staging live behind `main` (re-verify the
   serving SHA before claiming it serves `main`); beta posture
   unchanged: founder dogfooding only.
+## S097 scenario merged dark — 2026-12-30
+
+- PR #1621 (S097 customer portal beta evidence, prepared 2026-12-23,
+  draft/conflicting) was rebuilt onto current main and merges dark with
+  this change: bounded `s097` Beta Evidence scenario registered
+  (operator-triggered, staging-only, exact SHA correlation, existing
+  S056 technician + foreign-owner fixtures, no new secret),
+  delivery-dispatch and expiry-passage legs gap-exact, raw portal token
+  never in artifacts. Dependencies S054/S055/S058/S059/S074 are DONE.
+- S097 is `IN_REVIEW`, not DONE and not promoted: S094 remains sole
+  READY, and the retained full `s097` staging PASS at the exact
+  promoted SHA remains the DONE gate behind the S094 evidence order.
+  Merging the scenario is not evidence; nothing was sent or enabled.
+  First retained run may surface scenario-script defects — repair the
+  script, never weaken assertions.
 
 ## Governance reconciliation — merge trains complete, Render staging live (2026-12-29)
 
