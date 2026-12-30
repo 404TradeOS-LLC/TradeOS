@@ -4,6 +4,8 @@ on:
   pull_request:
     paths:
       - "app/prisma/**"
+      - "app/prisma.config.ts"
+      - "app/db/createPrismaClient.ts"
       - "app/db/**"
       - "app/**/*.sql"
       - "app/scripts/test-integration-db.sh"
@@ -59,7 +61,7 @@ jobs:
             sleep 1
           done
           DATABASE_URL="$DRIFT_DATABASE_URL" npx prisma migrate deploy
-          DATABASE_URL="$DRIFT_DATABASE_URL" npx prisma migrate diff --from-url "$DRIFT_DATABASE_URL" --to-schema-datamodel prisma/schema.prisma --script > /tmp/schema-drift-diff.sql
+          DATABASE_URL="$DRIFT_DATABASE_URL" npx prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --script > /tmp/schema-drift-diff.sql
           node scripts/schema-drift-guard.cjs --diff-sql /tmp/schema-drift-diff.sql
           docker rm -f tradeos-drift-db
       - name: Run PostgreSQL integration, migration rehearsal, and RLS coverage
