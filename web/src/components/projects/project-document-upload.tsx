@@ -90,10 +90,11 @@ export function ProjectDocumentUpload({ projectId }: { projectId: string }) {
         uploadResults: results,
       });
       setFailedFiles(stillFailed);
-      if (stillFailed.length === 0) {
-        fileInputRef.current?.form?.reset();
-        setSelectedNames([]);
-      }
+      // Always clear the picker: failures are held in failedFiles for
+      // the retry button, and leaving successes in the input would let
+      // the primary submit re-upload them as duplicates.
+      if (fileInputRef.current) fileInputRef.current.value = "";
+      setSelectedNames([]);
     });
   };
 

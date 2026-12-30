@@ -31,7 +31,7 @@ test("batch sends one bounded request per file, not one oversized request", () =
 test("selection clears only when nothing failed; failures stay retryable", () => {
   // Field-offline packet decision 5: a failed file must not force a
   // re-pick, and retry must not re-upload successes.
-  assert.match(source, /if \(stillFailed\.length === 0\)/);
+  assert.match(source, /fileInputRef\.current\.value = ""/);
   assert.match(source, /setSelectedNames\(\[\]\)/);
   assert.match(source, /setFailedFiles\(stillFailed\)/);
   assert.match(source, /uploadFiles\(failedFiles, fileType\)/);
