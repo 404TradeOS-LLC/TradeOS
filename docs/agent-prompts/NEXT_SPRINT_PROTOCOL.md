@@ -75,8 +75,11 @@ For numbered-sprint work, apply these rules after the Canonical Startup Flow:
    exists; a local commit or pushed branch is not review evidence.
 7. Require the final diff, required checks, review state, and branch currency
    to satisfy `docs/REPOSITORY_GOVERNANCE.md` before merge.
-8. Set the sprint to `DONE` only after merge evidence exists. When necessary,
-   use a separate governance-only evidence PR after the implementation merge.
+8. Set the sprint to `DONE` only after merge evidence exists — merged
+   implementation is DONE (Billy, 2026-12-30); retained evidence and
+   certification are post-hoc follow-ups recorded in the backlog, never a
+   DONE or sequencing blocker. When necessary, use a separate
+   governance-only evidence PR after the implementation merge.
 9. Replace `docs/SESSION_HANDOFF.md` with concise current truth. Never begin
    another sprint on the same branch. A coordinator with standing founder
    authorization may select the next eligible independent mission after a fresh
