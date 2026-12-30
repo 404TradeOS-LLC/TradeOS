@@ -104,7 +104,7 @@ describe("athena-tools office: prepare-invoice", () => {
     const source = fs.readFileSync(toolPath, "utf8");
     const imports = runtimeImportSpecifiers(source);
 
-    expect(imports).not.toContain("@prisma/client");
+    expect(imports.some((specifier) => specifier.includes("generated/prisma"))).toBe(false);
     expect(imports.some((specifier) => /(?:^|\/)db\/(?:client|requestSession)$/.test(specifier))).toBe(false);
     expect(imports.some((specifier) => /(?:^|\/)invoices\/service$/.test(specifier))).toBe(false);
     expect(imports.some((specifier) => /(?:^|\/)estimate-engine\/service$/.test(specifier))).toBe(false);

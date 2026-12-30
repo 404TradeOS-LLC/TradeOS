@@ -1,4 +1,4 @@
-import { Prisma } from "@prisma/client";
+import { Prisma } from "../../generated/prisma/client";
 import { nextAuthPoolClient } from "../../db/client";
 import { AuthContext } from "./context";
 import { AuthClaims } from "./jwt";

@@ -1,12 +1,13 @@
-import { PrismaClient } from "@prisma/client";
+
 import { prisma } from "../db/client";
 import { runWithDatabaseSession } from "../db/requestSession";
 import type { SupportedRole } from "../domain";
 import * as catalog from "../modules/assemblies-database/tradeosCatalogAdapter";
 import { AssembliesDatabaseService } from "../modules/assemblies-database/service";
+import { createPrismaClient } from "../db/createPrismaClient";
 
-const appClient = new PrismaClient({ datasources: { db: { url: required("TEST_DATABASE_URL") } } });
-const adminClient = new PrismaClient({ datasources: { db: { url: required("TEST_DATABASE_ADMIN_URL") } } });
+const appClient = createPrismaClient(required("TEST_DATABASE_URL"));
+const adminClient = createPrismaClient(required("TEST_DATABASE_ADMIN_URL"));
 
 const orgA = "76000000-0000-0000-0000-000000000001";
 const orgB = "86000000-0000-0000-0000-000000000002";

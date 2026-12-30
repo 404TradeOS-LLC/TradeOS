@@ -15,5 +15,4 @@ describe("Costbook data foundation tenant contract", () => {
     expect(sql).toMatch(/org_id\s*=\s*\(select public\.current_app_org_id\(\)\)/i);
   });
 
-
 });

@@ -34,7 +34,6 @@ interface FakeGenerationRow {
 
 type FakeGenerationCreateData = Omit<FakeGenerationRow, "createdAt">;
 
-
 const executions = new Map<string, FakeExecutionRow>();
 const transitions: Array<{ executionId: string; fromState: string; toState: string; reasonCode: string }> = [];
 const telemetryRows: Array<{ orgId: string; executionId: string; spanType: string; status: string; redaction: string; metadataJson: unknown; costJson: unknown }> = [];
@@ -300,7 +299,6 @@ describe("AthenaKernelService", () => {
     expect(retentionExpiresAt).toBeGreaterThanOrEqual(before + 7 * 24 * 60 * 60 * 1000);
     expect(retentionExpiresAt).toBeLessThanOrEqual(Date.now() + 7 * 24 * 60 * 60 * 1000 + 1_000);
   });
-
 
   it.each(["0.5", "0", "-1", "not-a-number"])("falls back to the default retention window for invalid value %s", async (retentionDays) => {
     const before = Date.now();

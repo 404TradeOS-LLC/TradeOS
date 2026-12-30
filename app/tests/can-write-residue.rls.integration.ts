@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { PrismaClient } from "@prisma/client";
+
+import { createPrismaClient } from "../db/createPrismaClient";
 
 /**
  * current_app_can_write() residue narrowing, Option 1 (Billy approved
@@ -16,8 +17,8 @@ import { PrismaClient } from "@prisma/client";
  * transaction.
  */
 
-const appClient = new PrismaClient({ datasources: { db: { url: process.env.TEST_DATABASE_URL } } });
-const admin = new PrismaClient({ datasources: { db: { url: process.env.TEST_DATABASE_ADMIN_URL } } });
+const appClient = createPrismaClient(process.env.TEST_DATABASE_URL);
+const admin = createPrismaClient(process.env.TEST_DATABASE_ADMIN_URL);
 
 const orgA = randomUUID();
 const users = {

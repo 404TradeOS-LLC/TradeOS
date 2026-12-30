@@ -1,13 +1,12 @@
-import { PrismaClient } from "@prisma/client";
+
 import { runWithDatabaseSession } from "../db/requestSession";
+import { createPrismaClient } from "../db/createPrismaClient";
 
 const databaseUrl = requiredEnvironment("TEST_DATABASE_URL");
 const singleConnectionUrl = new URL(databaseUrl);
 singleConnectionUrl.searchParams.set("connection_limit", "1");
 
-const appClient = new PrismaClient({
-  datasources: { db: { url: singleConnectionUrl.toString() } },
-});
+const appClient = createPrismaClient(singleConnectionUrl.toString());
 
 const auth = {
   userId: "59000000-0000-0000-0000-000000000001",

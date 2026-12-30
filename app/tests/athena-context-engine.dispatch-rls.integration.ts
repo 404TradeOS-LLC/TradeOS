@@ -1,8 +1,9 @@
-import { PrismaClient } from "@prisma/client";
+
 import { prisma } from "../db/client";
 import { runWithDatabaseSession } from "../db/requestSession";
 import type { SupportedRole } from "../domain";
 import { createDispatchProvider } from "../modules/athena-context-engine/providers/dispatchProvider";
+import { createPrismaClient } from "../db/createPrismaClient";
 
 // Live RLS coverage for the A3 dispatch context provider (docs/athena/roadmap/
 // A3-context-engine-implementation-plan.md "Test Requirements": "dispatch
@@ -13,8 +14,8 @@ import { createDispatchProvider } from "../modules/athena-context-engine/provide
 // slice that doesn't touch a large shared fixture.
 const appDatabaseUrl = requiredEnvironment("TEST_DATABASE_URL");
 const adminDatabaseUrl = requiredEnvironment("TEST_DATABASE_ADMIN_URL");
-const appClient = new PrismaClient({ datasources: { db: { url: appDatabaseUrl } } });
-const adminClient = new PrismaClient({ datasources: { db: { url: adminDatabaseUrl } } });
+const appClient = createPrismaClient(appDatabaseUrl);
+const adminClient = createPrismaClient(adminDatabaseUrl);
 
 const orgA = "50000000-0000-0000-0000-000000000001";
 const orgB = "60000000-0000-0000-0000-000000000002";

@@ -1,4 +1,4 @@
-import { Prisma } from "@prisma/client";
+import { Prisma } from "../../generated/prisma/client";
 import { basePrisma } from "../../db/client";
 import { runInDatabaseTransaction } from "../../db/requestSession";
 import { hasPermission } from "../../domain";
@@ -90,7 +90,6 @@ export async function ingestTerreHauteBlsOewsCandidates(
 
   return result;
 }
-
 
 const BLS_REPLAY_FIELDS = [
   "trade",

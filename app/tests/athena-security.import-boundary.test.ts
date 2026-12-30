@@ -13,7 +13,7 @@ import path from "node:path";
 // (which several now do).
 const ROOT = path.join(__dirname, "..", "modules", "athena-security");
 
-const FORBIDDEN_IMPORT_PATTERNS: RegExp[] = [/db\/client/, /db\/requestSession/, /@prisma\/client/, /modules\/[^/'"]+\/service/, /modules\/athena-(?!security)/];
+const FORBIDDEN_IMPORT_PATTERNS: RegExp[] = [/db\/client/, /db\/requestSession/, /@prisma\/client/, /generated\/prisma/, /modules\/[^/'"]+\/service/, /modules\/athena-(?!security)/];
 
 function collectTsFiles(dir: string): string[] {
   return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {

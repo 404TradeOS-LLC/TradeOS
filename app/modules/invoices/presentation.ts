@@ -1,4 +1,4 @@
-import { Prisma } from "@prisma/client";
+import { Prisma } from "../../generated/prisma/client";
 import { normalizeContractStatus, normalizeInvoiceStatus } from "../../domain/contracts";
 import { InvoiceContractRelationDTO, InvoicePaymentDTO } from "./types";
 

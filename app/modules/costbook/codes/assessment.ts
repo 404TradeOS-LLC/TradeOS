@@ -12,7 +12,7 @@
  * Owner approval is never set at creation. It requires the explicit sign-off
  * path, which stamps the actor and time for the audit trail.
  */
-import { PrismaClient } from "@prisma/client";
+import { PrismaClient } from "../../../generated/prisma/client";
 import { ApiError } from "../../../backend/middleware/errorHandler";
 import { prisma } from "../../../db/client";
 import { assessmentStatuses, type AssessmentCitation, type AssessmentStatus, type CodesJobAssessmentDTO, type CreateAssessmentInput } from "./types";

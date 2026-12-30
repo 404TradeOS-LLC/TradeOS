@@ -1,12 +1,13 @@
-import { Prisma, PrismaClient } from "@prisma/client";
+import { Prisma } from "../generated/prisma/client";
 import { prisma } from "../db/client";
 import { runWithDatabaseSession } from "../db/requestSession";
 import { CompositePriceBenchmarkService } from "../modules/costbook/compositePriceBenchmarkService";
+import { createPrismaClient } from "../db/createPrismaClient";
 
 const appDatabaseUrl = requiredEnvironment("TEST_DATABASE_URL");
 const adminDatabaseUrl = requiredEnvironment("TEST_DATABASE_ADMIN_URL");
-const appClient = new PrismaClient({ datasources: { db: { url: appDatabaseUrl } } });
-const adminClient = new PrismaClient({ datasources: { db: { url: adminDatabaseUrl } } });
+const appClient = createPrismaClient(appDatabaseUrl);
+const adminClient = createPrismaClient(adminDatabaseUrl);
 
 const orgA = "51000000-0000-0000-0000-000000000001";
 const orgB = "52000000-0000-0000-0000-000000000002";

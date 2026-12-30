@@ -1,14 +1,15 @@
 import { randomUUID } from "node:crypto";
-import { Prisma, PrismaClient } from "@prisma/client";
+import { Prisma } from "../generated/prisma/client";
 import { createPrismaResendDeliveryJournalStore } from "../db/resendDeliveryJournalStore";
 import { processVerifiedResendDeliveryEvent, recordOutboundDeliveryMessage } from "../modules/email/deliveryJournal";
+import { createPrismaClient } from "../db/createPrismaClient";
 
 function required(name: string): string {
   if (!process.env[name]) throw new Error(`${name} is required for disposable PostgreSQL evidence`);
   return process.env[name]!;
 }
-const admin = new PrismaClient({ datasources: { db: { url: required("TEST_DATABASE_ADMIN_URL") } } });
-const client = new PrismaClient({ datasources: { db: { url: required("TEST_DATABASE_URL") } } });
+const admin = createPrismaClient(required("TEST_DATABASE_ADMIN_URL"));
+const client = createPrismaClient(required("TEST_DATABASE_URL"));
 const store = createPrismaResendDeliveryJournalStore(client);
 const orgId = randomUUID();
 async function outbound() {

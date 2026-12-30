@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { Prisma, PrismaClient } from "@prisma/client";
+import { Prisma } from "../generated/prisma/client";
 
 // KNOWN-GAP Lane 1 (GAP-FOREIGN-TOTP / GAP-FOREIGN-RESET, policy-matrix
 // Suite A PR #1480): user_totp_credentials and password_reset_tokens
@@ -14,22 +14,17 @@ import { Prisma, PrismaClient } from "@prisma/client";
 // AuthService runs against the same restricted connection so the
 // preserved login/reset flows are proved end to end, not just at SQL.
 jest.mock("../db/client", () => {
-  const { PrismaClient } = jest.requireActual("@prisma/client");
-  const client = new PrismaClient({
-    datasources: { db: { url: process.env.TEST_DATABASE_URL } },
-  });
+  const { createPrismaClient } = jest.requireActual("../db/createPrismaClient");
+  const client = createPrismaClient(process.env.TEST_DATABASE_URL);
   return { basePrisma: client, prisma: client, getAuthClient: () => client };
 });
 
 import { AuthService } from "../modules/auth/service";
 import { hashPassword } from "../backend/auth/password";
+import { createPrismaClient } from "../db/createPrismaClient";
 
-const appClient = new PrismaClient({
-  datasources: { db: { url: process.env.TEST_DATABASE_URL } },
-});
-const admin = new PrismaClient({
-  datasources: { db: { url: process.env.TEST_DATABASE_ADMIN_URL } },
-});
+const appClient = createPrismaClient(process.env.TEST_DATABASE_URL);
+const admin = createPrismaClient(process.env.TEST_DATABASE_ADMIN_URL);
 
 const orgA = randomUUID();
 const orgB = randomUUID();

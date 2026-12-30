@@ -197,7 +197,6 @@ describe("Copperline money documents (dark renderers)", () => {
     expect(text).toContain("Payment Receipt");
   });
 
-
   it("credit note: invoice-linked positive Credit, tax mirrors original, balances verbatim", async () => {
     const text = extractPdfText(
       await renderCreditNotePdf(

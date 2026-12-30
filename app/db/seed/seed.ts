@@ -1,5 +1,5 @@
 import "dotenv/config";
-import { Prisma, type PrismaClient } from "@prisma/client";
+import { Prisma, type PrismaClient } from "../../generated/prisma/client";
 import { signAuthToken } from "../../backend/auth/jwt";
 import { basePrisma } from "../client";
 import { assertSeedTargetIsNotProduction } from "./productionGuard";
