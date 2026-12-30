@@ -12,6 +12,16 @@ related_docs:
   - docs/agent-prompts/NEXT_SPRINT_PROTOCOL.md
 ---
 
+## S096 scheduled regression implemented (2026-12-30, lane D)
+
+- Nightly workflow completed: identity/RC-SHA guard, app-unit,
+  integration/RLS, migration, browser/a11y, web jobs; redacted
+  diagnostics + run manifests via `scripts/s096-regression.mjs`;
+  stale artifacts fail; flaky ownership explicit; read-only, no
+  secrets, no production mutation. S096 DONE on merge
+  (merged=DONE); first retained nightly/RC run post-hoc. S098 next
+  in lane D. Details: `docs/testing/S096_SCHEDULED_FULL_REGRESSION.md`.
+
 ## Sprint gates removed — merged = DONE; S097 READY (2026-12-30)
 
 This section supersedes every sprint-gate claim below it ("S094 merged

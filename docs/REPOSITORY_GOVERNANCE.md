@@ -59,6 +59,9 @@ related_code:
 
 # Repository Governance
 
+S096 update (2026-12-30, lane D): scheduled full-regression evidence implemented — nightly cron + release-candidate dispatch with exact-SHA identity guard, identity/app-unit/integration-RLS/migration/browser/web jobs, redacted diagnostics + run manifests (`scripts/s096-regression.mjs`), stale artifacts fail, flaky ownership explicit, read-only/no secrets/no production mutation. DONE on merge (merged=DONE); first retained nightly/RC run is post-hoc certification. Contract: `docs/testing/S096_SCHEDULED_FULL_REGRESSION.md`.
+
+
 ## Dec 25 note — serving pause changes no gate (2026-12-25)
 
 The 2026-12-24 Vercel serving pause (402 `DEPLOYMENT_DISABLED` until 2027-01-23 unless Billy chooses an upgrade) does not loosen any rule in this document: merge bar, standing founder authorization scope, and hard gates (passwords, money, invoices/payments, production deletion beyond clearly synthetic records, pushing straight to main, Crowell Condo Two stop, production-environment approval as Billy's click) are unchanged. Local-only work while serving is paused still lands through the same PR/evidence path once serving returns; a local commit is not merged, promoted, or verified live. See CURRENT_STATE.md "Dec 25 state".
