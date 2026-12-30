@@ -135,6 +135,7 @@ export function ReceiptOcrTool() {
     parseReceiptOcrAction, {},
   );
   const draft = state.draft;
+  const [ocrText, setOcrText] = useState("");
   return (
     <section aria-labelledby="receipt-ocr-heading" className="border border-border/70 bg-card px-4 py-4">
       <h2 id="receipt-ocr-heading" className="font-semibold text-foreground">Receipt text draft</h2>
@@ -148,6 +149,7 @@ export function ReceiptOcrTool() {
           Receipt text
         </label>
         <Textarea id="receipt-ocr-text" name="ocrText" rows={6}
+          value={ocrText} onChange={(event) => setOcrText(event.target.value)}
           placeholder={"Jones and Sons\n12/02/2026\nSubtotal 40.00\nTax 2.80\nTOTAL $42.80"} />
         <div>
           <Button type="submit" disabled={pending}>

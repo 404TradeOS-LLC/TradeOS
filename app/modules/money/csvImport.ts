@@ -19,16 +19,20 @@ export const isMoneyCsvImportEnabled = (env: Env = process.env) =>
 export const MAX_CSV_CHARS = 500_000;
 export const MAX_CSV_ROWS = 2_000;
 
-const DATE_HEADERS = ["date", "transaction date", "posted date", "posted", "incurred on"];
+const DATE_HEADERS = ["date", "transaction date", "posted date", "posting date", "post date", "effective date", "posted", "incurred on"];
 const DESCRIPTION_HEADERS = ["description", "payee", "vendor", "memo", "name", "details"];
 const AMOUNT_HEADERS = ["amount", "total", "value"];
 const DEBIT_HEADERS = ["debit", "withdrawal", "money out"];
 const CREDIT_HEADERS = ["credit", "deposit", "money in"];
 const CATEGORY_HEADERS = ["category"];
 
+export interface CsvRecord { cells: string[]; /** 1-based source line where the record starts. */ line: number }
+
 /** RFC 4180-style tokenizer: quotes, escaped "", CRLF, embedded newlines. */
-export function tokenizeCsv(text: string): string[][] {
-  const rows: string[][] = [];
+export function tokenizeCsvRecords(text: string): CsvRecord[] {
+  const rows: CsvRecord[] = [];
+  let line = 1;
+  let recordLine = 1;
   let row: string[] = [];
   let field = "";
   let inQuotes = false;
@@ -38,7 +42,7 @@ export function tokenizeCsv(text: string): string[][] {
       if (ch === '"') {
         if (text[i + 1] === '"') { field += '"'; i++; }
         else inQuotes = false;
-      } else field += ch;
+      } else { if (ch === "\n") line++; field += ch; }
     } else if (ch === '"') {
       inQuotes = true;
     } else if (ch === ",") {
@@ -46,11 +50,16 @@ export function tokenizeCsv(text: string): string[][] {
     } else if (ch === "\n" || ch === "\r") {
       if (ch === "\r" && text[i + 1] === "\n") i++;
       row.push(field); field = "";
-      rows.push(row); row = [];
+      rows.push({ cells: row, line: recordLine }); row = [];
+      line++; recordLine = line;
     } else field += ch;
   }
-  if (field !== "" || row.length > 0) { row.push(field); rows.push(row); }
-  return rows.filter((r) => r.some((c) => c.trim() !== ""));
+  if (field !== "" || row.length > 0) { row.push(field); rows.push({ cells: row, line: recordLine }); }
+  return rows.filter((r) => r.cells.some((c) => c.trim() !== ""));
+}
+
+export function tokenizeCsv(text: string): string[][] {
+  return tokenizeCsvRecords(text).map((r) => r.cells);
 }
 
 function parseAmountCents(raw: string): number | null {
@@ -83,16 +92,23 @@ function parseDate(raw: string): string | null {
   return `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
 }
 
-const columnIndex = (headers: string[], aliases: string[]) =>
-  headers.findIndex((h) => aliases.includes(h));
+// Alias order is preference order: a canonical "Description" column wins
+// over a generic "Details" column wherever each sits in the file.
+const columnIndex = (headers: string[], aliases: string[]) => {
+  for (const alias of aliases) {
+    const idx = headers.indexOf(alias);
+    if (idx >= 0) return idx;
+  }
+  return -1;
+};
 
 export function parseMoneyCsv(text: string): MoneyCsvImportPreviewDTO {
   if (text.length > MAX_CSV_CHARS) {
     throw new ApiError(413, `CSV exceeds ${MAX_CSV_CHARS} characters`);
   }
-  const table = tokenizeCsv(text.replace(/^﻿/, ""));
-  if (table.length === 0) throw new ApiError(422, "CSV is empty");
-  const headers = table[0].map((h) => h.trim().toLowerCase());
+  const records = tokenizeCsvRecords(text.replace(/^﻿/, ""));
+  if (records.length === 0) throw new ApiError(422, "CSV is empty");
+  const headers = records[0].cells.map((h) => h.trim().toLowerCase());
   const dateCol = columnIndex(headers, DATE_HEADERS);
   const descCol = columnIndex(headers, DESCRIPTION_HEADERS);
   const amountCol = columnIndex(headers, AMOUNT_HEADERS);
@@ -106,10 +122,10 @@ export function parseMoneyCsv(text: string): MoneyCsvImportPreviewDTO {
     );
   }
 
-  const dataRows = table.slice(1);
+  const dataRows = records.slice(1);
   const truncated = dataRows.length > MAX_CSV_ROWS;
   const seen = new Map<string, number>();
-  const rows: MoneyCsvRowDraft[] = dataRows.slice(0, MAX_CSV_ROWS).map((cells, i) => {
+  const rows: MoneyCsvRowDraft[] = dataRows.slice(0, MAX_CSV_ROWS).map(({ cells, line }) => {
     const warnings: string[] = [];
     const date = parseDate(cells[dateCol] ?? "");
     if (!date) warnings.push("Unrecognized date; enter it manually.");
@@ -136,10 +152,10 @@ export function parseMoneyCsv(text: string): MoneyCsvImportPreviewDTO {
       .digest("hex");
     const duplicateOfLine = seen.get(dedupeKey) ?? null;
     if (duplicateOfLine !== null) warnings.push(`Looks like a duplicate of line ${duplicateOfLine}.`);
-    else seen.set(dedupeKey, i + 2);
+    else seen.set(dedupeKey, line);
 
     return {
-      line: i + 2,
+      line,
       date,
       description,
       amountCents,

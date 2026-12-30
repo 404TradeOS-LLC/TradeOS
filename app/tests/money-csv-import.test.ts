@@ -81,3 +81,28 @@ describe("parseMoneyCsv", () => {
     ]);
   });
 });
+
+describe("parseMoneyCsv CodeRabbit regressions (PR #1778)", () => {
+  it("accepts Chase-style Posting Date headers", () => {
+    const preview = parseMoneyCsv("Posting Date,Description,Amount\n12/01/2026,ABC Supply,-10.00");
+    expect(preview.rows[0]).toMatchObject({ date: "2026-12-01", amountCents: -1000 });
+  });
+  it("prefers the Description column over a generic Details column", () => {
+    const preview = parseMoneyCsv([
+      "Date,Details,Description,Amount",
+      "2026-12-01,DEBIT,Shop A,-10.00",
+      "2026-12-01,DEBIT,Shop B,-10.00",
+    ].join("\n"));
+    expect(preview.rows.map((r) => r.description)).toEqual(["Shop A", "Shop B"]);
+    expect(preview.duplicateCount).toBe(0);
+  });
+  it("preserves source line numbers across blank lines", () => {
+    const preview = parseMoneyCsv([
+      "Date,Description,Amount", "",
+      "2026-12-01,ABC Supply,-10.00",
+      "2026-12-01,ABC Supply,-10.00",
+    ].join("\n"));
+    expect(preview.rows.map((r) => r.line)).toEqual([3, 4]);
+    expect(preview.rows[1].duplicateOfLine).toBe(3);
+  });
+});

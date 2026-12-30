@@ -44,7 +44,9 @@ const PRESETS = [
 function BucketList({ title, buckets }: { title: string; buckets: MoneyBucket[] }) {
   return (
     <section aria-label={title} className="border border-border/70 bg-card px-4 py-4">
-      <h2 className="font-semibold text-foreground">{title}</h2>
+      <h2 className="font-semibold text-foreground">
+        {buckets.length > 12 ? `Top 12 — ${title.toLowerCase()}` : title}
+      </h2>
       {buckets.length === 0 ? (
         <p className="mt-2 text-sm text-muted-foreground">Nothing in this range.</p>
       ) : (
@@ -67,6 +69,11 @@ function BucketList({ title, buckets }: { title: string; buckets: MoneyBucket[] 
           ))}
         </ul>
       )}
+      {buckets.length > 12 ? (
+        <p className="mt-2 text-sm text-muted-foreground">
+          {buckets.length - 12} more not shown; totals above include them.
+        </p>
+      ) : null}
     </section>
   );
 }

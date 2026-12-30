@@ -214,7 +214,9 @@ function moneyMatches(line: string): number[] {
   const normalized = normalizeOcrMoney(line);
   for (const match of normalized.matchAll(MONEY_RE_G)) {
     // A rate is not money: "Sales Tax $2.80 (7.00%)" taxes 2.80, not 7.00.
-    if (normalized[(match.index ?? 0) + match[0].length] === "%") continue;
+    let after = (match.index ?? 0) + match[0].length;
+    while (normalized[after] === " ") after++;
+    if (normalized[after] === "%") continue;
     const cents = Math.round(Number(match[2].replace(/,/g, "")) * 100);
     if (Number.isSafeInteger(cents)) out.push(match[1] === "-" ? -cents : cents);
   }
@@ -242,26 +244,26 @@ function validReceiptDate(y: number, m: number, d: number): string | null {
 }
 
 function parseReceiptDate(text: string): string | null {
-  const iso = /\b(\d{4})-(\d{1,2})-(\d{1,2})\b/.exec(text);
-  if (iso) return validReceiptDate(Number(iso[1]), Number(iso[2]), Number(iso[3]));
-  const us = /\b(\d{1,2})[/-](\d{1,2})[/-](\d{2,4})\b/.exec(text);
-  if (us) {
-    const year = Number(us[3]) < 100 ? 2000 + Number(us[3]) : Number(us[3]);
-    return validReceiptDate(year, Number(us[1]), Number(us[2]));
+  // Collect every candidate and take the first VALID one by position:
+  // an order number like 12-34-56 must not shadow the real receipt date.
+  const candidates: Array<{ index: number; value: string | null }> = [];
+  for (const m of text.matchAll(/\b(\d{4})-(\d{1,2})-(\d{1,2})\b/g)) {
+    candidates.push({ index: m.index, value: validReceiptDate(Number(m[1]), Number(m[2]), Number(m[3])) });
   }
-  const named = /\b([A-Za-z]{3,9})\.?\s+(\d{1,2}),?\s+(\d{4})\b/.exec(text);
-  if (named && RECEIPT_MONTHS[named[1].slice(0, 3).toLowerCase()]) {
-    return validReceiptDate(
-      Number(named[3]), RECEIPT_MONTHS[named[1].slice(0, 3).toLowerCase()], Number(named[2]),
-    );
+  for (const m of text.matchAll(/\b(\d{1,2})[/-](\d{1,2})[/-](\d{2,4})\b/g)) {
+    const year = Number(m[3]) < 100 ? 2000 + Number(m[3]) : Number(m[3]);
+    candidates.push({ index: m.index, value: validReceiptDate(year, Number(m[1]), Number(m[2])) });
   }
-  const namedAlt = /\b(\d{1,2})\s+([A-Za-z]{3,9})\.?\s+(\d{4})\b/.exec(text);
-  if (namedAlt && RECEIPT_MONTHS[namedAlt[2].slice(0, 3).toLowerCase()]) {
-    return validReceiptDate(
-      Number(namedAlt[3]), RECEIPT_MONTHS[namedAlt[2].slice(0, 3).toLowerCase()], Number(namedAlt[1]),
-    );
+  for (const m of text.matchAll(/\b([A-Za-z]{3,9})\.?\s+(\d{1,2}),?\s+(\d{4})\b/g)) {
+    const month = RECEIPT_MONTHS[m[1].slice(0, 3).toLowerCase()];
+    if (month) candidates.push({ index: m.index, value: validReceiptDate(Number(m[3]), month, Number(m[2])) });
   }
-  return null;
+  for (const m of text.matchAll(/\b(\d{1,2})\s+([A-Za-z]{3,9})\.?\s+(\d{4})\b/g)) {
+    const month = RECEIPT_MONTHS[m[2].slice(0, 3).toLowerCase()];
+    if (month) candidates.push({ index: m.index, value: validReceiptDate(Number(m[3]), month, Number(m[1])) });
+  }
+  candidates.sort((a, b) => a.index - b.index);
+  return candidates.find((c) => c.value !== null)?.value ?? null;
 }
 
 const PAYMENT_METHODS: Array<[RegExp, string]> = [
@@ -343,7 +345,8 @@ export function parseReceiptOcrText(ocrText: string): ReceiptIntakeDraftDTO {
   const vendorLine = lines.find(
     (l) => !MONEY_RE.test(normalizeOcrMoney(l)) &&
       !/\b(total|tax|subtotal|receipt|invoice|thank|welcome)\b/i.test(l) &&
-      !/^(store|tel|phone|www\.|https?:)/i.test(l) &&
+      !/^store\s*#/i.test(l) && !/^(tel|phone)\s*[:#]/i.test(l) &&
+      !/^(www\.|https?:)/i.test(l) &&
       !/^\d{1,6}\s+\w+\s+(st|street|ave|avenue|rd|road|blvd|dr|drive|ln|lane)\b/i.test(l) &&
       !/\b\d{3}[-.]\d{3}[-.]\d{4}\b/.test(l) &&
       parseReceiptDate(l) === null,
@@ -353,7 +356,11 @@ export function parseReceiptOcrText(ocrText: string): ReceiptIntakeDraftDTO {
     : null;
   if (!vendor) warnings.push("No vendor line found; enter the vendor manually.");
 
-  const paymentMethod = PAYMENT_METHODS.find(([pattern]) => pattern.test(ocrText))?.[1] ?? null;
+  const tenderText = lines.filter((l) => !/\baccept/i.test(l)).join("\n");
+  const paymentMethod = PAYMENT_METHODS
+    .map(([pattern, name]) => ({ name, index: tenderText.search(pattern) }))
+    .filter((m) => m.index >= 0)
+    .sort((a, b) => a.index - b.index)[0]?.name ?? null;
   const last4 = /(?:\*{2,}|x{2,}|ending\s{1,3}in)\s{0,3}(\d{4})\b/i.exec(ocrText)?.[1] ?? null;
 
   return {

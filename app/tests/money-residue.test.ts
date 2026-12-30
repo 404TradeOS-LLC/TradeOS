@@ -208,3 +208,23 @@ describe("parseReceiptOcrText bot-review regressions (PR #1778)", () => {
     expect(draft.vendor).toBe("The Container Store");
   });
 });
+
+describe("parseReceiptOcrText CodeRabbit regressions (PR #1778)", () => {
+  it("spaced percent rate is not the tax amount", () => {
+    expect(parseReceiptOcrText("Store\nTax 2.80 (7.00 %)\nTotal 42.80").taxCents).toBe(280);
+  });
+  it("an invalid date candidate does not shadow the real date", () => {
+    expect(parseReceiptOcrText("Order 12-34-56\n12/02/2026\nTOTAL 42.80").incurredOn)
+      .toBe("2026-12-02");
+  });
+  it("merchant names starting with Store are kept", () => {
+    expect(parseReceiptOcrText("Store Supply Warehouse\n12/02/2026\nTOTAL 42.80").vendor)
+      .toBe("Store Supply Warehouse");
+  });
+  it("accepted-card footers do not override the cash tender", () => {
+    const draft = parseReceiptOcrText(
+      "Store\nTOTAL 42.80\nCash 50.00\nChange 7.20\nWe accept VISA and Mastercard",
+    );
+    expect(draft.paymentMethod).toBe("cash");
+  });
+});
