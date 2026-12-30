@@ -70,7 +70,8 @@
     "typescript": "^6.0.3"
   },
   "overrides": {
-    "mysql2": "3.27.0"
+    "mysql2": "3.27.0",
+    "effect": "^3.22.1"
   },
   "engines": {
     "node": "24.x"
