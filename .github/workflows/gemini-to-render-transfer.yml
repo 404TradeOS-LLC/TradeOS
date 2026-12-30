@@ -66,12 +66,26 @@ jobs:
           );
           console.log(`GEMINI_API_KEY entries: ${candidates.length} types=${candidates.map((c) => c.type).join(",")}`);
           const pick = candidates.find(
-            (c) => Array.isArray(c.target) && c.target.includes("preview") && typeof c.value === "string" && c.value.length > 0,
-          ) ?? candidates.find((c) => typeof c.value === "string" && c.value.length > 0);
+            (c) => Array.isArray(c.target) && c.target.includes("preview") && !c.gitBranch,
+          );
           if (!pick) {
-            console.error("No decrypted GEMINI_API_KEY value available (Secret/sensitive type or absent). Failing closed.");
+            console.error("No preview (non-branch) GEMINI_API_KEY entry. Failing closed.");
             process.exit(1);
           }
+          // v9 list returns ciphertext for encrypted vars; v1 single-env
+          // retrieve returns the decrypted value.
+          const oneUrl = `https://api.vercel.com/v1/projects/${project}/env/${pick.id}?teamId=${team}`;
+          const oneRes = await fetch(oneUrl, {
+            headers: { Authorization: `Bearer ${process.env.VERCEL_TOKEN_VALUE}` },
+          });
+          console.log(`Vercel env retrieve: HTTP ${oneRes.status}`);
+          if (!oneRes.ok) { await oneRes.body?.cancel().catch(() => {}); process.exit(1); }
+          const one = await oneRes.json();
+          if (typeof one.value !== "string" || one.value.length === 0) {
+            console.error("Decrypted GEMINI_API_KEY unavailable (Secret/sensitive type). Failing closed.");
+            process.exit(1);
+          }
+          pick.value = one.value;
           console.log(`::add-mask::${pick.value}`);
           const serviceId = encodeURIComponent(process.env.RENDER_SERVICE_ID);
           const putRes = await fetch(
