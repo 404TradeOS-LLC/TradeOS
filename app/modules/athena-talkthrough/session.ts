@@ -144,6 +144,10 @@ export class TalkthroughSession {
   private removedTerms: string[] = [];
   private discountAmount = 0;
   private manualStatedTotal: number | null = null;
+  /** Set when a scope edit shrank gross below the stored discount and
+   *  the discount was clamped to gross (dark-gate C1): the reduction is
+   *  surfaced on the review screen, never silent. */
+  private discountClamp: { from: number; to: number } | null = null;
   private confirmed = false;
   private refusal: string | null = null;
   /** Blocking refusals (invented price) stop confirm; notices
@@ -195,6 +199,7 @@ export class TalkthroughSession {
         this.lines.push({ description, hours: suggestion ? suggestion[1] : 2, hoursProvenance: "suggested" });
       }
     }
+    this.enforceDiscountInvariant();
     return this.review();
   }
 
@@ -206,6 +211,7 @@ export class TalkthroughSession {
     if (input.ratePerHour && input.ratePerHour > 0) {
       this.ratePerHour = input.ratePerHour; this.rateProvenance = "contractor";
     }
+    this.enforceDiscountInvariant();
     return this.review();
   }
 
@@ -285,17 +291,40 @@ export class TalkthroughSession {
         manualStatedTotal: stated,
       });
       if (!resolved.ok) { this.refusal = resolved.message; this.refusalBlocksConfirm = false; }
-      else { this.discountAmount = resolved.discountAmount; this.manualStatedTotal = resolved.manualStatedTotal; }
+      else { this.discountAmount = resolved.discountAmount; this.manualStatedTotal = resolved.manualStatedTotal; this.discountClamp = null; }
     }
     if (/\byou (pick|decide|choose)[^.]{0,80}?(price|total|rate)\b/i.test(text)) {
       this.refusal = "I won't invent a price — give me your rate or a total and I'll build it instantly.";
     }
+    this.enforceDiscountInvariant();
     return this.review();
+  }
+
+  /**
+   * Money invariant (dark-gate C1, #1737): the stored discount can
+   * never exceed gross. "Make it $X" derives a discount that is valid
+   * for the gross at that moment, but a later scope edit — removing or
+   * excluding lines, cutting hours, lowering the rate — shrinks gross
+   * under the held discount and would otherwise store discount > gross
+   * and a negative total flowing into the builder. Clamp the discount
+   * to the new gross (total floors at $0) and record the clamp so the
+   * review screen labels it; the contractor re-derives with a fresh
+   * "make it $X" if they want a different stated total. Runs at every
+   * mutation boundary (scope dump, blocker answers, adjustments) and
+   * again at confirm as defense in depth.
+   */
+  private enforceDiscountInvariant(): void {
+    const gross = this.gross();
+    if (this.discountAmount > gross) {
+      this.discountClamp = { from: this.discountAmount, to: gross };
+      this.discountAmount = gross;
+    }
   }
 
   /** One-tap confirm. Returns the write plan; writes/sends nothing. */
   confirm(): TalkthroughReview & { writePlan: TalkthroughWritePlan | null } {
     this.turnCount += 1;
+    this.enforceDiscountInvariant();
     const review = this.review();
     if (this.discountAmount > 0 && !this.manualDiscountEnabled) {
       // Defense in depth: a discounted write plan never leaves while
@@ -351,7 +380,9 @@ export class TalkthroughSession {
       ...l, ratePerHour: rate, amount: round2(l.hours * rate),
     }));
     const grossTotal = round2(lines.reduce((s, l) => s + l.amount, 0));
-    const total = round2(grossTotal - this.discountAmount);
+    // Invariant: discount <= gross (enforceDiscountInvariant); the
+    // floor is defense in depth so a review can never show negative.
+    const total = round2(Math.max(0, grossTotal - this.discountAmount));
     const blockers = this.blockers();
     const warnings: string[] = [];
     if (this.refusal) warnings.push(this.refusal);
@@ -363,6 +394,13 @@ export class TalkthroughSession {
     }
     if (this.address && !/\b\d{5}(?:-\d{4})?\b/.test(this.address)) {
       warnings.push("ZIP not provided — confirm before sending. I won't guess it.");
+    }
+    if (this.discountClamp && this.discountAmount === this.discountClamp.to) {
+      warnings.push(
+        `Scope edits shrank the subtotal below your $${this.discountClamp.from.toFixed(2)} discount, ` +
+        `so the discount was reduced to $${this.discountClamp.to.toFixed(2)} — the total never goes below $0. ` +
+        `Say "make it <total>" to set a new stated total.`,
+      );
     }
     const statedVariance = this.manualStatedTotal === null ? 0 : round2(total - this.manualStatedTotal);
     if (statedVariance !== 0) {

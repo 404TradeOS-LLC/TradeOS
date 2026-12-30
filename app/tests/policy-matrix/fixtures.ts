@@ -154,6 +154,11 @@ export async function seedPolicyMatrixFixtures(
   const recentA = id();
   const savedViewA = id();
   const supplierA = id();
+  // Dark-gate clearance (Dec 29): B1 payment_disputes + A1/A2
+  // project_messages behavioral promotion targets.
+  const attemptA = id();
+  const disputeA = id();
+  const messageA = id();
 
   const q = (sql: string, params: unknown[] = []) => admin.query(sql, params);
 
@@ -407,6 +412,21 @@ export async function seedPolicyMatrixFixtures(
     [savedViewA, orgA, users.owner]
   );
   await q(`insert into suppliers (id, org_id, name) values ($1, $2, 'PM Supplier')`, [supplierA, orgA]);
+  await q(
+    `insert into portal_payment_attempts (id, org_id, invoice_id, customer_id, amount_cents, status, expires_at)
+     values ($1, $2, $3, $4, 5000, 'succeeded', now() + interval '1 day')`,
+    [attemptA, orgA, invoiceA, customerA]
+  );
+  await q(
+    `insert into payment_disputes (id, org_id, invoice_id, attempt_id, payment_id, provider_dispute_id, amount_cents, status, livemode)
+     values ($1, $2, $3, $4, $5, $6, 5000, 'needs_response', false)`,
+    [disputeA, orgA, invoiceA, attemptA, paymentA, `pm-dispute-${disputeA}`]
+  );
+  await q(
+    `insert into project_messages (id, org_id, project_id, customer_id, author_kind, author_user_id, author_name, body, staff_read_at)
+     values ($1, $2, $3, $4, 'staff', $5, 'PM Owner', 'PM message', now())`,
+    [messageA, orgA, projectA, customerA, users.owner]
+  );
 
   const targets: Record<string, [string, string]> = {
     organizations: ["id", orgA],
@@ -459,6 +479,8 @@ export async function seedPolicyMatrixFixtures(
     recent_items: ["id", recentA],
     saved_views: ["id", savedViewA],
     suppliers: ["id", supplierA],
+    payment_disputes: ["id", disputeA],
+    project_messages: ["id", messageA],
   };
 
   // Tables without updated_at get a neutral same-value text/numeric patch.
@@ -481,6 +503,8 @@ export async function seedPolicyMatrixFixtures(
     activity_events: "title",
     notifications: "title",
     recent_items: "title",
+    // Read-stamp column: same-value patch passes the append-only trigger.
+    project_messages: "staff_read_at",
   };
 
   function sessionUser(role: PolicyMatrixRole): string {
@@ -727,6 +751,27 @@ export async function seedPolicyMatrixFixtures(
           sql: `insert into suppliers (id, org_id, name) values ($1, $2, 'New Supplier')`,
           params: [id(), orgA],
         };
+      case "payment_disputes":
+        return {
+          sql: `insert into payment_disputes (id, org_id, invoice_id, attempt_id, provider_dispute_id, amount_cents, status, livemode)
+                values ($1, $2, $3, $4, $5, 1000, 'needs_response', false)`,
+          params: [id(), orgA, invoiceA, attemptA, `pm-dispute-${id()}`],
+        };
+      case "project_messages":
+        // Portal plane authors as the customer; every other plane
+        // attempts the staff shape authored as its session user.
+        if (role === "portal") {
+          return {
+            sql: `insert into project_messages (id, org_id, project_id, customer_id, author_kind, author_user_id, author_name, body)
+                  values ($1, $2, $3, $4, 'customer', null, 'Cust A', 'portal message')`,
+            params: [id(), orgA, projectA, customerA],
+          };
+        }
+        return {
+          sql: `insert into project_messages (id, org_id, project_id, customer_id, author_kind, author_user_id, author_name, body)
+                values ($1, $2, $3, $4, 'staff', $5, 'PM Staff', 'staff message')`,
+          params: [id(), orgA, projectA, customerA, self],
+        };
       default:
         throw new Error(`policy-matrix fixtures: no insert template for ${table}`);
     }
@@ -739,6 +784,9 @@ export async function seedPolicyMatrixFixtures(
     const orgIds = [orgA, orgB];
     const userIds = Object.values(users);
     const statements: Array<[string, unknown[]]> = [
+      [`delete from payment_disputes where org_id = any($1)`, [orgIds]],
+      [`delete from portal_payment_attempts where org_id = any($1)`, [orgIds]],
+      [`delete from project_messages where org_id = any($1)`, [orgIds]],
       [`delete from email_delivery_events where org_id = any($1)`, [orgIds]],
       [`delete from email_delivery_messages where org_id = any($1)`, [orgIds]],
       [`delete from athena_action_idempotency where org_id = any($1)`, [orgIds]],

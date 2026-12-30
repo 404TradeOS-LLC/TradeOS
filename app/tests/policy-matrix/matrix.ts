@@ -257,6 +257,7 @@ export const POLICY_MATRIX: TableDeclaration[] = [
     policies: [
       { name: "activity_events_delete_policy", cmd: "DELETE", permissive: "PERMISSIVE", roles: ["public"] },
       { name: "activity_events_insert_policy", cmd: "INSERT", permissive: "PERMISSIVE", roles: ["public"] },
+      { name: "activity_events_portal_project_message_policy", cmd: "INSERT", permissive: "PERMISSIVE", roles: ["public"] },
       { name: "activity_events_portal_proposal_response_policy", cmd: "INSERT", permissive: "PERMISSIVE", roles: ["public"] },
       { name: "activity_events_portal_sign_policy", cmd: "INSERT", permissive: "PERMISSIVE", roles: ["public"] },
       { name: "activity_events_portal_viewed_policy", cmd: "INSERT", permissive: "PERMISSIVE", roles: ["public"] },
@@ -1616,8 +1617,14 @@ export const POLICY_MATRIX: TableDeclaration[] = [
       { name: "payment_disputes_owner_admin_select_policy", cmd: "SELECT", permissive: "PERMISSIVE", roles: ["public"] },
       { name: "payment_disputes_write_policy", cmd: "ALL", permissive: "PERMISSIVE", roles: ["public"] },
     ],
-    coverage: "pending",
-    pendingReason: "S103 dispute dark slice (sandbox only, livemode fence off, portal-silent: no portal policy by design): forced-RLS policy inventory declared; behavioral coverage in app/tests/portalPayments.s103.test.ts, matrix cells pending.",
+    coverage: "behavioral",
+    targetNote: "target/insert: org A dispute on invoice A (dark-gate B1: owner/admin only, portal silent, livemode fence off)",
+    cells: {
+      select: row("0AA000000000AA"),
+      insert: row("EAAEEEEEEEEEAA"),
+      update: row("0AA000000000AA"),
+      delete: row("0AA000000000AA"),
+    },
   },
   {
     table: "payment_refunds",
@@ -1707,8 +1714,14 @@ export const POLICY_MATRIX: TableDeclaration[] = [
       { name: "project_messages_staff_insert_policy", cmd: "INSERT", permissive: "PERMISSIVE", roles: ["public"] },
       { name: "project_messages_staff_update_policy", cmd: "UPDATE", permissive: "PERMISSIVE", roles: ["public"] },
     ],
-    coverage: "pending",
-    pendingReason: "Dark in-app project messaging (PROJECT_MESSAGING_ENABLED): forced-RLS policy inventory declared (org-scoped staff, own-customer portal scope, append-only read-stamp updates, no DELETE policy); behavioral coverage in app/tests/rls.integration.ts, matrix cells pending.",
+    coverage: "behavioral",
+    targetNote: "target: staff message exchanged with customer A on project A; insert: staff shape authored as session user (portal plane: customer shape as customer A); update patches staff_read_at same-value (read-stamp trigger). Dark-gate A1: portal scope binds exchanged-with customer, relink scenario in rls.integration.ts.",
+    cells: {
+      select: row("0AAAAAA00A00AA"),
+      insert: row("EAAAAEEEEAEEAA"),
+      update: row("0AAAA0000A00AA"),
+      delete: row("0000000000000A"),
+    },
   },
   {
     table: "project_tasks",

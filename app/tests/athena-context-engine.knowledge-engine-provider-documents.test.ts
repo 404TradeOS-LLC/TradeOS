@@ -88,7 +88,9 @@ describe("knowledgeEngine provider document lookup (AIE-011)", () => {
     expect(result.data.trades.length).toBeGreaterThan(0);
     expect(result.data.results).toBeDefined();
     expect(Buffer.byteLength(JSON.stringify(result.data), "utf8")).toBeLessThanOrEqual(32_768);
-    expect(result.data.documents).toBeUndefined();
+    // E1: the search ran and admitted nothing quotable — explicit
+    // empty array (genuine miss), distinct from absent (failure).
+    expect(result.data.documents).toEqual([]);
   });
 
   it("applies the five-result cap after the quotability check, so a sixth quotable passage is not starved", async () => {
@@ -122,6 +124,13 @@ describe("knowledgeEngine provider document lookup (AIE-011)", () => {
     expect(mockedSearch).toHaveBeenCalledWith(
       expect.objectContaining({ limit: 25 })
     );
+  });
+
+  it("E1: a searched corpus with zero rows returns explicit empty documents (genuine miss)", async () => {
+    mockedSearch.mockResolvedValue([]);
+    const provider = createKnowledgeEngineProvider();
+    const result = await provider.provide(request("scaffold"));
+    expect(result.data.documents).toEqual([]);
   });
 
   it("skips the document search entirely when excludeDocuments is set (assembler retry)", async () => {

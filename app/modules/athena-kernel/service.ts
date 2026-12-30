@@ -1124,6 +1124,12 @@ export class AthenaKernelService {
             webResearchWarning = webResearchOutcomeWarning(outcome);
           }
         }
+        if (corpusOutcome === "not_searched") {
+          // E1: corpus-search failure is surfaced as a failure, not
+          // converted into research spend or masked as a miss.
+          webResearchWarning =
+            "Web research was not run: the knowledge corpus could not be searched, so this answer is not web-verified.";
+        }
         // corpus hit / not_searched: zero research calls by construction.
       }
 

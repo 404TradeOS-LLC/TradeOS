@@ -100,6 +100,15 @@ related_code:
   - .github/workflows/verify-repository.yml
 ---
 
+## Dark-gate clearance fixes (2026-12-29, rebased 2026-12-30)
+
+A1/A2 messaging portal scope, B1 dispute RLS, C1 discount clamp, D1
+formula units, E1 corpus-failure fixes are in PR #1756
+with migration `20261229210000_dark_gate_messaging_portal_scope`
+(manifest regenerated, 132). Not enabled; flags OFF, nothing sent.
+Enablement remains gated on staging proof at the promoted SHA and
+Billy's enablement word per feature.
+
 ## Canonical fonts loaded via next/font — implemented on branch, draft held PR #1761 (2026-12-29)
 
 Branch `figma-gap-fix-dec29` (draft PR #1761, `status:do-not-merge`)
