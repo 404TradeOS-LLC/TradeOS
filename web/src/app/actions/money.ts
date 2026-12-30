@@ -7,6 +7,7 @@ import {
   type ReceiptIntakeDraft,
 } from "@/lib/api";
 import { getSessionToken } from "@/lib/session";
+import { logActionError } from "@/lib/action-errors";
 import {
   isMoneyCsvImportUiEnabled,
   isReceiptOcrUiEnabled,
@@ -36,7 +37,8 @@ export async function previewMoneyCsvAction(
   if (!token) return { error: "Sign in again and retry." };
   try {
     return { preview: await previewMoneyCsvImport(token, csvText) };
-  } catch {
+  } catch (err) {
+    logActionError(err, { action: "previewMoneyCsvAction" });
     return { error: "That CSV could not be previewed. Check it has date, description, and amount (or debit/credit) columns." };
   }
 }
@@ -58,7 +60,8 @@ export async function parseReceiptOcrAction(
   if (!token) return { error: "Sign in again and retry." };
   try {
     return { draft: await parseReceiptOcr(token, ocrText) };
-  } catch {
+  } catch (err) {
+    logActionError(err, { action: "parseReceiptOcrAction" });
     return { error: "That receipt text could not be parsed. Try again." };
   }
 }
