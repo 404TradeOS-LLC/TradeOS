@@ -112,6 +112,9 @@ rebased/rebuilt onto `main` `9630eda7e`. This supersedes the
 dated sections below. Hard gates, merge bar, budgets, and
 DONE ≠ enabled are unchanged; nothing was enabled, sent, or spent by
 this reconciliation.
+## Copperline pixel D5/D7/D9 — held draft, not merged (2026-12-30)
+
+Billy accepted Forge pixel recommendations D1–D12 Dec 30. This lane implements D5 (Selections estimator email orphan: estimator block keep-together + measured paragraph reserve; doc 06 re-capture is now 2 pages, email on page 2), D7 (small document-type label on cover pages), and D9 (contract stage line "Created → Pending signature → Signed" dropped). Held draft PR with `status:do-not-merge`; nothing merged, enabled, or sent. Canonizing the Copperline family (D4) and Figma publish remain Billy's calls.
 
 ## CRM in-card pipeline actions — dark slice on branch, not enabled (2026-12-30)
 
