@@ -144,8 +144,8 @@ describe("electrical transition-verify labelling (Billy 2026-12-30)", () => {
     expect(isElectricalTransitionPassage(plumbingRow(), NOW)).toBe(false);
   });
 
-  it("caps claim expiry at the transition date", () => {
+  it("keeps the normal recheck clock (claim gate is provenance, not expiry)", () => {
     const fresh = electricalRow({ sourceCheckedAt: "2027-05-01T00:00:00.000Z" });
-    expect(documentRecheckExpiresAt(fresh)).toBe("2027-05-17T00:00:00.000Z");
+    expect(documentRecheckExpiresAt(fresh)).toBe("2027-05-31T00:00:00.000Z");
   });
 });

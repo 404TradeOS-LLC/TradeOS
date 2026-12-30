@@ -118,7 +118,8 @@ lists 675 IAC 17-1.9 effective 2026-11-22 and the transition is
 unconfirmed. New-edition electrical passages (effectiveFrom on/after
 2026-11-22) are labelled unverified with the transition label in
 `documentSearch.ts` until 2027-05-17, never "Current" as governing
-law; claim expiry capped at 2027-05-17. Source dates untouched,
+law; Athena claims from them are unverified, never verified.
+Source dates untouched,
 nothing marked fresh or published; normal freshness applies
 on/after 2027-05-17.
 

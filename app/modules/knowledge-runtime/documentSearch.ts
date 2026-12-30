@@ -434,14 +434,7 @@ export function documentRecheckExpiresAt(
   }
   const checkedAt = parseTimestamp(row.sourceCheckedAt);
   if (checkedAt === null) return null;
-  const recheck = checkedAt + DOCUMENT_RECHECK_DAYS[row.authorityKind] * MS_PER_DAY;
-  // Electrical transition claims never outlive the transition date,
-  // whatever the recheck clock says — claim and citation agree.
-  if (isElectricalTransitionPassage(row, new Date(checkedAt))) {
-    const transitionEnd = Date.parse(`${ELECTRICAL_TRANSITION_GOVERNS_UNTIL}T00:00:00.000Z`);
-    return new Date(Math.min(recheck, transitionEnd)).toISOString();
-  }
-  return new Date(recheck).toISOString();
+  return new Date(checkedAt + DOCUMENT_RECHECK_DAYS[row.authorityKind] * MS_PER_DAY).toISOString();
 }
 
 /** Query terms for matching: lowercased words, punctuation stripped. */
