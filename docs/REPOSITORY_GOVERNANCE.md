@@ -1234,3 +1234,18 @@ Schema-drift guard (audit finding 17, 2026-12-27): `prisma migrate diff` output 
 Note (2026-12-29, integration C-M4): #1631 enable stack merged dark via integration batch; flags OFF, leads dark, staging proof post-merge, production click remains Billy's. Nothing enabled or sent.
 
 Note (2026-12-29, Tier 2 batch C, held draft): backup-nightly restore-verify listing root corrected to the bucket root (selector prefix contract); workflow stays dispatch-only, main-only, and dark until Billy places R2/secrets. No governance rule changes.
+
+## Prisma 7 migration — held draft, no behavior change (2026-12-30)
+
+Draft PR #1773 (`status:do-not-merge`, not merged, deployed, or enabled)
+prepares Prisma 6.19.3 → 7.10.1: the generated client moves to
+`app/generated/prisma`, the datasource URL moves to
+`app/prisma.config.ts`, and every client is built through
+`app/db/createPrismaClient.ts` with a `max: 1` pg-adapter pool (Prisma 7
+ignores `connection_limit`). For the subject of this document there is no
+API, schema-model, migration, RLS-policy, permission, workflow, or
+behavior change — only the client import/construction path. Merge stays
+gated on CI, Render-staging proof, and Billy's batch decision; production
+runtime proof is impossible until Vercel serving returns (Jan 23, 2027).
+Until it merges, `main` remains on Prisma 6.19.3 and this document's
+shipped-behavior claims are unchanged.

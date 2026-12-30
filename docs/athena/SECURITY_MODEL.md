@@ -628,3 +628,18 @@ Note (2026-12-31, S086/S087 dark cores): the governed estimate action gate adds 
 - 2026-12-31: Athena spend settlement casts Prisma-bound numbers to integer/numeric; uncast JS numbers bind as bigint and Postgres rejects the settlement function signature (42883), failing chat after the provider call on staging.
 
 - 2026-12-31: Athena web-research grounding rejections now capture provider status (429 -> `grounding_quota_exhausted`, logged `athena_web_research.grounding_rejected`; budget/finalize failures logged too) instead of folding into "temporarily unavailable" — staging diagnosis: Google Search grounding 429s on a free-tier Gemini key while ungrounded chat succeeds, so grounding needs a billed Gemini project (Billy billing click, not code). Talk-through scope dumps now parse natural dictated form (comma/and/period clauses, word-number rates like "thirty dollars an hour", stated total in the dump) instead of one garbled $0 line; honesty rules unchanged.
+
+## Prisma 7 migration — held draft, no behavior change (2026-12-30)
+
+Draft PR #1773 (`status:do-not-merge`, not merged, deployed, or enabled)
+prepares Prisma 6.19.3 → 7.10.1: the generated client moves to
+`app/generated/prisma`, the datasource URL moves to
+`app/prisma.config.ts`, and every client is built through
+`app/db/createPrismaClient.ts` with a `max: 1` pg-adapter pool (Prisma 7
+ignores `connection_limit`). For the subject of this document there is no
+API, schema-model, migration, RLS-policy, permission, workflow, or
+behavior change — only the client import/construction path. Merge stays
+gated on CI, Render-staging proof, and Billy's batch decision; production
+runtime proof is impossible until Vercel serving returns (Jan 23, 2027).
+Until it merges, `main` remains on Prisma 6.19.3 and this document's
+shipped-behavior claims are unchanged.

@@ -874,3 +874,18 @@ Note (2026-12-31, S082/S083/S084 DONE, Lane B): PR #1801 merged `b6722847` — C
 Note (2026-12-31, S075 DONE, Lane A): PR #1800 merged `55e40dcf` — legacy project-file rows without `storagePath` whose saved URL points into the private `project-files` bucket now resolve through the single pinned-path rule (authenticated proxy read, exact derived-object delete, configured-origin pin, cross-project/untrusted/foreign-project URLs fail closed, never rendered direct). With PR #532 (`cd304359`, private-by-default bucket + proxy) already merged, S075 is DONE on merged evidence per merged=DONE; deployed bucket posture stays with the existing nightly verifier/staging policy-matrix lanes as post-hoc follow-up. Production untouched, nothing enabled/sent/paid.
 
 Note (2026-12-31, S088/S089/S092/S093 DONE, Lane D): PR #1804 merged `3d299400c` — financial actuals from recorded expenses, expense quantity/rate + approved change-order attribution, beta tenant lifecycle tooling, and support feedback triage, each own flag OFF + production-fenced, additive migration manifest 134, live RLS coverage added. DONE on merged evidence per merged=DONE; staging apply, certification, and every enablement word post-hoc Billy-gated. Production untouched, nothing sent/paid.
+
+## Prisma 7 migration — held draft, no behavior change (2026-12-30)
+
+Draft PR #1773 (`status:do-not-merge`, not merged, deployed, or enabled)
+prepares Prisma 6.19.3 → 7.10.1: the generated client moves to
+`app/generated/prisma`, the datasource URL moves to
+`app/prisma.config.ts`, and every client is built through
+`app/db/createPrismaClient.ts` with a `max: 1` pg-adapter pool (Prisma 7
+ignores `connection_limit`). For the subject of this document there is no
+API, schema-model, migration, RLS-policy, permission, workflow, or
+behavior change — only the client import/construction path. Merge stays
+gated on CI, Render-staging proof, and Billy's batch decision; production
+runtime proof is impossible until Vercel serving returns (Jan 23, 2027).
+Until it merges, `main` remains on Prisma 6.19.3 and this document's
+shipped-behavior claims are unchanged.

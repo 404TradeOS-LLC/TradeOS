@@ -337,3 +337,18 @@ no lifecycle, role, tenant or migration semantics are changed.
 Malformed-ID handling (2026-12-14, UUID-gate sweep following #1427): the jobs `:taskId` path parameter (the one param #1427 left unguarded) is now UUID-gated at the router like `:jobId`, `:proposalId`, and `:assignmentId`; malformed values return `400 Validation failed` before the controller. Well-formed IDs are unchanged.
 
 S102 (PR #1604): job arrival fires `on_job_start` billing milestones to due and job completion fires `on_completion` milestones (visibility only, never auto-invoice); triggers resolve the plan through the triggering job's source proposal (or established plan/job link), never project recency, so a second proposal's plan and standalone jobs are untouched; converting an accepted proposal writes a v2 accepted baseline carrying the frozen billing-plan milestones and the billing plan id (frozen absence of terms suppresses live post-send edits; only legacy proposals without a frozen package fall back to live terms), while v1 percent-only baselines are never rewritten. Job lifecycle and scheduling rules are otherwise unchanged.
+
+## Prisma 7 migration — held draft, no behavior change (2026-12-30)
+
+Draft PR #1773 (`status:do-not-merge`, not merged, deployed, or enabled)
+prepares Prisma 6.19.3 → 7.10.1: the generated client moves to
+`app/generated/prisma`, the datasource URL moves to
+`app/prisma.config.ts`, and every client is built through
+`app/db/createPrismaClient.ts` with a `max: 1` pg-adapter pool (Prisma 7
+ignores `connection_limit`). For the subject of this document there is no
+API, schema-model, migration, RLS-policy, permission, workflow, or
+behavior change — only the client import/construction path. Merge stays
+gated on CI, Render-staging proof, and Billy's batch decision; production
+runtime proof is impossible until Vercel serving returns (Jan 23, 2027).
+Until it merges, `main` remains on Prisma 6.19.3 and this document's
+shipped-behavior claims are unchanged.
