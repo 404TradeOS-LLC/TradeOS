@@ -44,6 +44,7 @@ related_code:
   - .github/workflows/repair-rc-beta-vercel.yml
   - .github/workflows/abc-catalog-rls-evidence.yml
   - .github/workflows/logo-backfill-staging-evidence.yml
+  - .github/workflows/backup-secrets-transfer.yml (one-off masked BACKUP_* secret placement, Billy Dec 30)  # one-off, delete after use
   - .github/pull_request_template.md
   - .github/PULL_REQUEST_TEMPLATE/
   - .github/ISSUE_TEMPLATE/
