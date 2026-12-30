@@ -1,7 +1,7 @@
 ---
 status: current
 owner: platform
-last_verified: 2026-12-23
+last_verified: 2026-12-30
 source_of_truth: true
 related_code:
   - AGENTS.md
@@ -14,6 +14,10 @@ related_code:
 ---
 
 # TradeOS Bible
+
+## Sprint completion doctrine — merged = DONE (Billy, 2026-12-30 13:42 EST)
+
+Billy removed sprint evidence/certification gates as DONE and sequencing blockers. A sprint whose implementation is merged to `main` is `DONE`; retained browser/staging evidence, certification, and pixel acceptance are post-hoc follow-ups recorded in `docs/SPRINT_BACKLOG.md`, never a reason to hold the next sprint or keep a merged sprint `IN_REVIEW`/`READY`. This supersedes the successor-backlog completion definition below (2026-09-22: DONE requiring retained browser evidence) and every dated section that keeps a merged sprint open pending evidence. Applied 2026-12-30: S048, S061, S062, S063, S094, S102, and S103 are DONE on merged evidence with post-hoc certification owed; S097 is sole `READY`. Unchanged: hard gates (money, passwords/secrets, production enablement/livemode/sends/payments, production-data deletion beyond clearly synthetic records, pushing straight to `main`, Crowell Condo Two stop, production-environment approval as Billy's click), the merge bar, the at-most-one-`READY` invariant, budgets/sample floors, and DONE ≠ enabled. A sprint with unmerged remainder is not DONE under this rule.
 
 ## Autonomous execution authorization — PR #979 (merged 2026-11-13, `e30b8d4a`)
 
@@ -327,7 +331,9 @@ validation does not certify rendered browser behavior or current-head browser
 evidence. The successor definition of `DONE`
 for a contractor-facing sprint requires the connected frontend/backend contract,
 relevant permission and tenant-negative evidence, correct state refresh, and
-retained browser evidence for its owned roles/viewports. Later
+retained browser evidence for its owned roles/viewports. (Superseded
+2026-12-30 by the merged=DONE doctrine at the top of this Bible: merged
+implementation is DONE, retained evidence/certification is post-hoc.) Later
 sprints remain `PLANNED` or explicitly `BLOCKED`; their numbering is not
 permission to bypass readiness promotion, open-PR overlap, protected decisions,
 or production-access gates.

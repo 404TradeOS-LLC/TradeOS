@@ -1,7 +1,7 @@
 ---
 status: current
 owner: platform
-last_verified: 2026-12-29
+last_verified: 2026-12-30
 source_of_truth: true
 related_docs:
   - docs/TRADEOS_BIBLE.md
@@ -11,6 +11,37 @@ related_docs:
   - docs/REPOSITORY_GOVERNANCE.md
   - docs/agent-prompts/NEXT_SPRINT_PROTOCOL.md
 ---
+
+## Sprint gates removed — merged = DONE; S097 READY (2026-12-30)
+
+This section supersedes every sprint-gate claim below it ("S094 merged
+but not DONE", "S097 stays behind S094 DONE", "S048 remains not DONE",
+evidence-order queues as blockers). Those sections remain history.
+
+- Billy, 2026-12-30 13:42 EST: sprint evidence gates removed,
+  merged = DONE, certification post-hoc. Hard gates unchanged (money,
+  passwords/secrets, production enablement/livemode/sends/payments,
+  production deletion beyond clearly synthetic records, pushing
+  straight to `main`, Crowell Condo Two stop, production-environment
+  approval as Billy's click). Merge bar and at-most-one-`READY` still
+  apply; DONE never means enabled.
+- Marked DONE on merged evidence 2026-12-30: S048, S061, S062, S063,
+  S094, S102, S103 (post-hoc certification owed per sprint in
+  `docs/SPRINT_BACKLOG.md`; S103 livemode stays hard-gated OFF, S094
+  budgets unchanged with retained re-run owed post-hoc).
+- S097 is sole `READY`; PR #1621 is being rebased/rebuilt onto current
+  `main` by its lane and merges only on the merge bar. Chain next, as
+  dependencies clear: S070 → S050 → S101 → S095 (a11y lane building
+  dark) → S096 → S098. S089 stays `PARTLY DONE` (quantity/rate and
+  change-cost remainder unmerged). Hard-gate `BLOCKED` sprints stay
+  blocked.
+- Live queue at reconciliation: `main` `9630eda7e`; open PRs #1621
+  (S097, held draft being rebuilt), #1771 (TOTP flake, held draft),
+  #1772 (purchase-order renderer dark, held draft), #1773 (Prisma 7
+  spike, held draft). Serving unchanged: Vercel paused until
+  2027-01-23, Render free staging live behind `main` (re-verify the
+  serving SHA before claiming it serves `main`); beta posture
+  unchanged: founder dogfooding only.
 
 ## Governance reconciliation — merge trains complete, Render staging live (2026-12-29)
 
@@ -900,9 +931,8 @@ S048 remains IN_REVIEW on its founder-owned PENDING rows.
 Note (2026-12-28): #1655 sprint-backlog reconciliation split from Train C batch 5 into a governance-only PR per the sprint scope guard — S094 sole READY, S102/S103 IN_REVIEW, evidence owed at serving return. Batch 5 carries the remaining docs/fixall constituents.
 
 ## Next Eligible Sprint
-Sprint ID: S094
-Eligibility: S094 is sole `READY` in the backlog (promoted 2026-12-23 in this governance PR after S081 reached DONE on retained run 51391296361); implementation has not started and auto-starts from a fresh worktree of merged main once this governance PR merges (Dec 20 auto-start rule). S097 is next behind S094 in backlog order (prior records naming S097 next behind S081 overlooked S094 — corrected); S102 dependency-eligible but PLANNED. S061 and S048 remain `IN_REVIEW`.
-Dependencies: S052 DONE, S053 DONE, S054 DONE, S055 DONE, S056 DONE, S057 DONE, S058 DONE, S059 DONE, S060 DONE, S076 DONE.
-Overlap check: no S094 branch, lane, or open PR owns this scope at promotion (sole open PR #1572 is a CodeRabbit post-merge doc, disjoint); recheck live PRs/branches/worktrees before starting and repair/advance any existing S094 work rather than creating a competing branch.
-Startup prompt: Implement S094 per `docs/architecture/S094_CRITICAL_WORKFLOW_PERFORMANCE_BUDGETS_PLAN.md` and the backlog readiness contract — per-journey p50/p95 budgets over the S076 registry plus Costbook cold/concurrent and rendered loading budgets, synthetic fixtures only, explicit sample floors and failure thresholds, per-budget regression ownership, bounded `s094` Beta Evidence scenario; S094 is DONE only on a retained full staging PASS at the exact promoted SHA, after which run a fresh eligibility and overlap check in backlog order (S097 next) before naming the next promotion. Never loosen an S076 budget to pass; no vendor/spend/paging/production load. Production clicks remain Billy's: S081 + S077 production migration approvals, then production operator-controls flag enablement.
-
+Sprint ID: S097
+Eligibility: S097 is sole `READY` in the backlog (promoted 2026-12-30 under Billy's merged=done rule after S094 reached DONE on merged evidence); PR #1621 is being rebased/rebuilt onto current `main` by its lane and merges only on the merge bar, after which S097 is DONE with the retained staging `s097` run as post-hoc certification. Chain next as dependencies clear: S070, then S050, then S101, then S095, then S096, then S098.
+Dependencies: S054 DONE, S055 DONE, S058 DONE, S059 DONE, S074 DONE.
+Overlap check: S097 scope is owned by the PR #1621 rebuild lane (`feat/s097-customer-portal-beta-evidence` / `feat/s097-rebuild-dec30` worktrees) — do not duplicate it; recheck live PRs/branches/worktrees before starting any chain sprint and repair/advance existing work rather than creating a competing branch.
+Startup prompt: Advance S097 via PR #1621 per `docs/architecture/S097_CUSTOMER_PORTAL_BETA_EVIDENCE_PLAN.md` — rebase onto current `main`, resolve registry conflicts as unions, exact-head CI green, zero unresolved threads, merge on the bar, then promote S070 with a fresh eligibility and overlap check. Hard gates unchanged: no production enablement/livemode/sends/payments, no secrets or money, budgets never loosened; certification evidence is post-hoc and never blocks the chain.

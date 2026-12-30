@@ -1,7 +1,7 @@
 ---
 status: current
 owner: platform
-last_verified: 2026-12-29
+last_verified: 2026-12-30
 source_of_truth: true
 related_code:
   - app/modules/auth
@@ -99,6 +99,19 @@ related_code:
   - web/src/lib/cached-org-reads.ts
   - .github/workflows/verify-repository.yml
 ---
+
+## Sprint evidence gates removed — merged = DONE (2026-12-30)
+
+Billy (2026-12-30 13:42 EST) removed sprint evidence/certification
+gates as DONE/sequencing blockers: merged implementation = DONE,
+certification post-hoc. S048, S061, S062, S063, S094, S102, and S103
+are DONE on merged evidence (post-hoc certification owed per sprint
+in `docs/SPRINT_BACKLOG.md`); S097 is sole `READY` with PR #1621 being
+rebased/rebuilt onto `main` `9630eda7e`. This supersedes the
+"S094 merged but not DONE / S097 gated / S048 not DONE" claims in the
+dated sections below. Hard gates, merge bar, budgets, and
+DONE ≠ enabled are unchanged; nothing was enabled, sent, or spent by
+this reconciliation.
 
 ## CRM in-card pipeline actions — dark slice on branch, not enabled (2026-12-30)
 
