@@ -4,7 +4,8 @@ import { ApiError } from "../../backend/middleware/errorHandler";
 import { ActivityTimelineService } from "../intelligence/service";
 import { hasPermission, normalizeContractStatus, normalizeProposalStatus } from "../../domain/contracts";
 import { renderContractPdf } from "./pdf";
-import { getDocumentBrand } from "../documents/branding";
+import { getDocumentBrand, getOrganizationEstimatorDefault } from "../documents/branding";
+import { documentEstimatorFromSnapshot, freezeDocumentEstimator } from "../documents/estimator";
 import { loadOrganizationPdfLogo } from "../documents/pdf-logo-storage";
 import { ContractDTO, ContractDocument, ContractEventDTO, CreateContractInput, PortalSignContractInput, SignContractInput } from "./types";
 import { PaymentTermsService } from "../payment-terms/service";
@@ -75,6 +76,15 @@ export class ContractsService {
           }))
         : null,
       termsText,
+      // D10: freeze the estimator into the contract snapshot at
+      // creation — the proposal's frozen send estimator wins; legacy
+      // proposals without one freeze the current Settings default.
+      estimator: freezeDocumentEstimator({
+        override: frozenSnapshot?.estimator,
+        settingsDefault: frozenSnapshot?.estimator === undefined
+          ? await getOrganizationEstimatorDefault(input.orgId)
+          : null,
+      }),
     };
 
     const row = await prisma.contract.create({
@@ -271,7 +281,13 @@ export class ContractsService {
         paymentTermsNote:
           typeof snapshot?.paymentTermsNote === "string" ? snapshot.paymentTermsNote : null,
       },
-      { brand, logoImage }
+      {
+        brand,
+        logoImage,
+        // Frozen snapshot estimator outranks live Settings; legacy
+        // contracts without the key fall through to the brand default.
+        frozenEstimator: documentEstimatorFromSnapshot(snapshot),
+      }
     );
     return {
       buffer,

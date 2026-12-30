@@ -11,6 +11,10 @@ related_code:
   - web/src/app/(app)/projects/[id]/proposals
 ---
 
+## Copperline pixel decisions D5/D7/D9 — Dec 30, 2026
+
+Billy accepted Forge's design pixel recommendations D1–D12 (Dec 30 packet). Implemented here: D7 — cover pages carry a small document-type label above the job name ("PROPOSAL" on both proposal renderers; "SELECTIONS SIGN-OFF" / "PROJECT SCHEDULE" / "CHANGE ORDER" on the remaining-documents renderers, whose estimator block also got the D5 keep-together page-break fix so the estimator email never orphans alone on a page). D9 (contract stage line dropped) is recorded in `docs/modules/contracts.md`. No pricing, snapshot, route, send, or enablement change; regression coverage in `app/tests/pdf-copperline-pixel-d5d7d9-dec30.test.ts`.
+
 ## Proposal PDF saved-text layout repair
 
 Customer and Project cards in both Proposal PDF renderers measure wrapped field height and place each subsequent field below the preceding rendered text. Their shared card height grows to contain the longer column. Saved CRLF, CR and Unicode paragraph separators are normalized to LF in metadata and narrative sections before PDFKit rendering, preventing visible control glyphs. Regression coverage uses the actual long-name beta fixture and compares alternate saved line endings with LF. Pricing, saved snapshots, authorization and routes are unchanged; final staging visual acceptance remains required.
@@ -459,6 +463,8 @@ As of 2026-12-27, the following draft PRs were `status:do-not-merge` — not mer
 | --- | --- |
 | #1631 | feat(athena): formula planner routing + consolidated enablement proof dispatch, dark (Lane 6) |
 | #1641 | feat(documents): Copperline print/style/remaining + Brand Studio document settings (dark) |
-Draft note (2026-12-27, Copperline pixel-pass defects, stacked on #1669, status:do-not-merge): proposal/contract PDFs omit placeholder terms/payment-schedule sections when unsupplied, proposal subtotal foots to displayed lines, D2 label prints once, invoice PDFs drop raw UUID with Progress/Final titles. Not merged/deployed/enabled.
+Draft note (2026-12-27, Copperline pixel-pass defects, stacked on #1669, status:do-not-merge): proposal/contract PDFs omit placeholder terms/payment-schedule sections when unsupplied, proposal subtotal foots to displayed lines, D2 label prints once, invoice PDFs drop raw UUID with Progress/Final titles. Merged dark; not enabled.
 
 Note (2026-12-29, integration C-M4): #1631 enable stack merged dark via integration batch; flags OFF, leads dark, staging proof post-merge, production click remains Billy's. Nothing enabled or sent.
+
+Note (2026-12-30, D10 estimator hybrid, merged via integration batch): proposal send freezes the resolved estimator into the send snapshot; proposal PDFs render frozen > per-document override > Settings default under the "Estimator" label (name + mobile + email). Merged dark; not enabled.

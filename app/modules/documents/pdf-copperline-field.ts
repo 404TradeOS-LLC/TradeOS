@@ -26,6 +26,11 @@
  * Unverified reference claims carry the D2 label verbatim.
  */
 import { loadPDFDocument } from "./pdfkit-loader";
+import {
+  drawDocumentEstimator,
+  resolveDocumentEstimator,
+  type DocumentEstimatorInput,
+} from "./estimator";
 import { drawValidatedPdfLogo } from "./pdf-logo";
 import { formatDocumentDate, formatDocumentStatus } from "./format";
 import {
@@ -61,6 +66,15 @@ export interface CopperlineFieldBrand {
 }
 
 export interface CopperlineFieldOptions {
+  /**
+   * D10 estimator hybrid: `estimator` is the per-document override
+   * (null suppresses), `frozenEstimator` the value frozen at issue
+   * (outranks both), `estimatorDefault` the Settings default.
+   * All absent = no Estimator block.
+   */
+  estimator?: DocumentEstimatorInput;
+  frozenEstimator?: DocumentEstimatorInput;
+  estimatorDefault?: DocumentEstimatorInput;
   brand: CopperlineFieldBrand;
   /** Logo bytes from the tenant storage reference (#870). Never a URL. */
   logoImage?: Buffer | null;
@@ -336,6 +350,11 @@ async function renderFieldDoc(
       drawSectionHeading(doc, fonts, "Notes", 24, opts.brand.accent);
       drawParagraph(doc, fonts, input.notes);
     }
+    drawDocumentEstimator(doc, fonts, resolveDocumentEstimator({
+      frozen: opts.frozenEstimator,
+      override: opts.estimator,
+      settingsDefault: opts.estimatorDefault,
+    }), opts.brand.accent);
     stampPageNumbers(doc, fonts);
     doc.end();
   });

@@ -1,4 +1,9 @@
 import { loadPDFDocument } from "../documents/pdfkit-loader";
+import {
+  drawDocumentEstimator,
+  resolveDocumentEstimator,
+  type DocumentEstimatorInput,
+} from "../documents/estimator";
 import type { DocumentFrameBrand } from "../documents/frame";
 import { formatDocumentCurrency, formatDocumentDate, formatDocumentNumber, formatDocumentStatus } from "../documents/format";
 import {
@@ -54,7 +59,23 @@ interface InvoiceForPdf {
   }[];
 }
 
-export async function renderInvoicePdf(invoice: InvoiceForPdf, opts: { brand: DocumentFrameBrand; logoImage?: Buffer | null }): Promise<Buffer> {
+export async function renderInvoicePdf(
+  invoice: InvoiceForPdf,
+  opts: {
+    brand: DocumentFrameBrand;
+    logoImage?: Buffer | null;
+    /**
+     * D10 estimator hybrid: per-document override (null suppresses);
+     * `frozenEstimator` outranks it when a caller froze one at issue;
+     * the Settings default rides `brand.estimatorDefault`. The invoice
+     * record has no snapshot column yet, so service renders resolve
+     * override > Settings default (freeze-at-issue persistence is the
+     * documented remainder, needs a gated migration).
+     */
+    estimator?: DocumentEstimatorInput;
+    frozenEstimator?: DocumentEstimatorInput;
+  },
+): Promise<Buffer> {
   const PDFDocument = await loadPDFDocument();
   return new Promise((resolve, reject) => {
     // bufferPages: true so page numbers (PAGE 01 / 03) can be stamped
@@ -117,6 +138,11 @@ export async function renderInvoicePdf(invoice: InvoiceForPdf, opts: { brand: Do
     // product fact — rendering it would put payment terms in the
     // contractor's mouth. A terms field is the follow-up (see PR body).
     drawInvoiceSummary(doc, fonts, invoice);
+    drawDocumentEstimator(doc, fonts, resolveDocumentEstimator({
+      frozen: opts.frozenEstimator,
+      override: opts.estimator,
+      settingsDefault: brand.estimatorDefault,
+    }), brand.colors.accent);
     drawTrustFooter(doc, brand, fonts);
 
     stampPageNumbers(doc, fonts);

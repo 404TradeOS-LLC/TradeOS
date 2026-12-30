@@ -1,4 +1,9 @@
 import { loadPDFDocument } from "../documents/pdfkit-loader";
+import {
+  drawDocumentEstimator,
+  resolveDocumentEstimator,
+  type DocumentEstimatorInput,
+} from "../documents/estimator";
 import { drawValidatedPdfLogo, isDecodablePngImage, validatePdfLogoBytes } from "../documents/pdf-logo";
 import { prisma } from "../../db/client";
 import { ApiError } from "../../backend/middleware/errorHandler";
@@ -98,6 +103,7 @@ export class ProposalGeneratorService {
       paymentScheduleJson: input.paymentScheduleJson,
       paymentTermsNote: input.paymentTermsNote,
       acceptance: input.acceptance,
+      estimator: input.estimator,
       verifiedSnapshot: snapshot,
     });
 
@@ -157,6 +163,7 @@ export class ProposalGeneratorService {
       includeCover: input.includeCover,
       coverImage,
       coverImageRef: input.coverImageRef,
+      estimator: input.estimator,
     });
     return {
       buffer,
@@ -227,7 +234,7 @@ interface ProposalWithRelations {
 
 export async function renderEstimateProposalPdf(
   estimate: EstimateWithRelations,
-  opts: { brand: DocumentFrameBrand; showLineItemDetail: boolean; termsAndConditions: string; scopeOfWork?: string | null; assumptions?: string | null; exclusions?: string | null; timeline?: string | null; priceLow?: number | null; priceHigh?: number | null; finalPrice?: number | null; paymentScheduleJson?: unknown; paymentTermsNote?: string | null; logoImage?: Buffer | null; includeCover?: boolean; coverImage?: Buffer | null; coverImageRef?: CopperlineCoverImageRef | null; acceptance?: ProposalAcceptance; projectImages?: Buffer[] | null; verifiedSnapshot?: SendSnapshot }
+  opts: { brand: DocumentFrameBrand; showLineItemDetail: boolean; termsAndConditions: string; scopeOfWork?: string | null; assumptions?: string | null; exclusions?: string | null; timeline?: string | null; priceLow?: number | null; priceHigh?: number | null; finalPrice?: number | null; paymentScheduleJson?: unknown; paymentTermsNote?: string | null; logoImage?: Buffer | null; includeCover?: boolean; coverImage?: Buffer | null; coverImageRef?: CopperlineCoverImageRef | null; acceptance?: ProposalAcceptance; projectImages?: Buffer[] | null; verifiedSnapshot?: SendSnapshot; estimator?: DocumentEstimatorInput }
 ): Promise<Buffer> {
   const PDFDocument = await loadPDFDocument();
   return new Promise((resolve, reject) => {
@@ -307,6 +314,13 @@ export async function renderEstimateProposalPdf(
     writePaymentScheduleSection(doc, fonts, opts.paymentScheduleJson, opts.paymentTermsNote);
     writeWarrantySection(doc, fonts, estimate.project.warrantyRecords);
     writeTextSection(doc, fonts, "Pricing Notes", "This estimate is presented as a client-facing proposal and may be refined if field conditions or selections change.");
+    // D10 hybrid: frozen send snapshot > per-document override >
+    // Settings default (brand.estimatorDefault).
+    drawDocumentEstimator(doc, fonts, resolveDocumentEstimator({
+      frozen: opts.verifiedSnapshot?.estimator,
+      override: opts.estimator,
+      settingsDefault: opts.brand.estimatorDefault,
+    }), opts.brand.colors.accent);
     writeAcceptanceBlock(doc, fonts, opts.acceptance);
     drawTrustFooter(doc, fonts, opts.brand);
     stampPageNumbers(doc, fonts);
@@ -326,7 +340,7 @@ export async function renderProjectProposalPdf(
   proposal: ProposalWithRelations,
   brand: DocumentFrameBrand,
   logoImage?: Buffer | null,
-  opts?: { projectImages?: Buffer[] | null; verifiedSnapshot?: SendSnapshot; paymentScheduleJson?: unknown; paymentTermsNote?: string | null; includeCover?: boolean; coverImage?: Buffer | null; coverImageRef?: CopperlineCoverImageRef | null },
+  opts?: { projectImages?: Buffer[] | null; verifiedSnapshot?: SendSnapshot; paymentScheduleJson?: unknown; paymentTermsNote?: string | null; includeCover?: boolean; coverImage?: Buffer | null; coverImageRef?: CopperlineCoverImageRef | null; estimator?: DocumentEstimatorInput },
 ): Promise<Buffer> {
   const PDFDocument = await loadPDFDocument();
   return new Promise((resolve, reject) => {
@@ -426,6 +440,11 @@ export async function renderProjectProposalPdf(
     writeWarrantySection(doc, fonts, proposal.project.warrantyRecords);
     const frozenTerms = frozenSnapshotTextState(opts?.verifiedSnapshot, "termsAndConditions", proposal.termsAndConditions);
     if (frozenTerms?.trim()) writeTextSection(doc, fonts, "Terms & Conditions", frozenTerms);
+    drawDocumentEstimator(doc, fonts, resolveDocumentEstimator({
+      frozen: opts?.verifiedSnapshot?.estimator,
+      override: opts?.estimator,
+      settingsDefault: brand.estimatorDefault,
+    }), brand.colors.accent);
     writeAcceptanceBlock(doc, fonts, {
       signerName: proposal.signerName ?? null,
       signerEmail: proposal.signerEmail ?? null,
@@ -535,6 +554,8 @@ function snapshotPriceNote(snapshot: SendSnapshot | undefined): string | null {
 function drawCoverPage(doc: any, fonts: CopperlineFonts, brand: DocumentFrameBrand, jobName: string,
   opts?: { includeCover?: boolean; coverImage?: Buffer | null; coverImageRef?: CopperlineCoverImageRef | null; logoImage?: Buffer | null }): boolean {
   const drew = drawCopperlineCover(doc, fonts, {
+    // D7 (Billy Dec 30): small document-type label on the cover.
+    documentType: "Proposal",
     // Precedence: explicit per-document input > org default
     // (Brand Studio defaultCoverMode via getDocumentBrand) > ON.
     includeCover: resolveIncludeCover(opts?.includeCover, brand),

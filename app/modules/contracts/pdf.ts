@@ -1,4 +1,9 @@
 import { loadPDFDocument } from "../documents/pdfkit-loader";
+import {
+  drawDocumentEstimator,
+  resolveDocumentEstimator,
+  type DocumentEstimatorInput,
+} from "../documents/estimator";
 import type { DocumentFrameBrand } from "../documents/frame";
 import { formatDocumentDate, formatDocumentStatus, formatDocumentWholeDollars } from "../documents/format";
 import {
@@ -9,7 +14,6 @@ import {
   drawCopperlinePrintHeader,
   drawMetaGrid,
   drawSectionHeading,
-  drawStageLine,
   ensureSpace,
   readableAccentTitleColor,
   registerCopperlineFonts,
@@ -50,6 +54,14 @@ export async function renderContractPdf(
      * is invented; present = the verbatim D2 label prints with the amount.
      */
     amountClaimLabel?: string | null;
+    /**
+     * D10 estimator hybrid: per-document override (null suppresses).
+     * `frozenEstimator` is the value frozen in the contract snapshot at
+     * creation and outranks the override; the Settings default rides
+     * `brand.estimatorDefault`. All absent = no Estimator block.
+     */
+    estimator?: DocumentEstimatorInput;
+    frozenEstimator?: DocumentEstimatorInput;
   },
 ): Promise<Buffer> {
   const PDFDocument = await loadPDFDocument();
@@ -81,10 +93,14 @@ export async function renderContractPdf(
       doc.fillColor(COPPERLINE_INK);
       doc.moveDown(0.6);
     }
-    drawDatumNavigation(doc, fonts, contract);
     drawScopeAndFinancial(doc, fonts, contract, opts.amountClaimLabel);
     drawPaymentSchedule(doc, fonts, contract, brand.colors.accent);
     drawTermsAndAction(doc, fonts, contract, brand.colors.accent);
+    drawDocumentEstimator(doc, fonts, resolveDocumentEstimator({
+      frozen: opts.frozenEstimator,
+      override: opts.estimator,
+      settingsDefault: brand.estimatorDefault,
+    }), brand.colors.accent);
     drawSignatureBlocks(doc, brand, fonts, contract);
     drawTrustFooter(doc, brand, fonts);
 
@@ -117,20 +133,6 @@ function drawTitleRow(doc: any, brand: DocumentFrameBrand, fonts: CopperlineFont
   doc.fillColor(COPPERLINE_INK);
   doc.y = y + 22;
   doc.moveDown(0.8);
-}
-
-/**
- * Datum Navigation stage line (contract body `425:45419`): the contract
- * lifecycle derived from its status. Signed and voided are terminal;
- * anything else is pending signature.
- */
-function drawDatumNavigation(doc: any, fonts: CopperlineFonts, contract: ContractForPdf): void {
-  const status = contract.status;
-  if (status === "voided") {
-    drawStageLine(doc, fonts, ["Created", "Pending signature", "Voided"], 2);
-    return;
-  }
-  drawStageLine(doc, fonts, ["Created", "Pending signature", "Signed"], status === "signed" ? 2 : 1);
 }
 
 /**

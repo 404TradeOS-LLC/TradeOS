@@ -13,6 +13,10 @@ const mockPrisma = {
   contractEvent: {
     create: jest.fn(),
   },
+  // D10: contract creation freezes the Settings estimator default.
+  organizationSettings: {
+    findUnique: jest.fn().mockResolvedValue(null),
+  },
 };
 
 jest.mock("../db/client", () => ({ prisma: mockPrisma }));
