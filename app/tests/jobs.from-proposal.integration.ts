@@ -13,7 +13,7 @@ function requiredEnvironment(name: string): string {
 
 const appDatabaseUrl = requiredEnvironment("TEST_DATABASE_URL");
 const adminDatabaseUrl = requiredEnvironment("TEST_DATABASE_ADMIN_URL");
-const appClient = createPrismaClient(appDatabaseUrl);
+const appClient = createPrismaClient(appDatabaseUrl, { max: 4 }); // competing-create subject
 const adminClient = createPrismaClient(adminDatabaseUrl);
 
 const orgId = randomUUID();

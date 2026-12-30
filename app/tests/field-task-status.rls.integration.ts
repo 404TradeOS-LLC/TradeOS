@@ -6,7 +6,7 @@ import { projectTasksController } from "../backend/controllers/projectTasks.cont
 import type { SupportedRole } from "../domain";
 import { createPrismaClient } from "../db/createPrismaClient";
 const admin = createPrismaClient(process.env.TEST_DATABASE_ADMIN_URL!);
-const app = createPrismaClient(process.env.TEST_DATABASE_URL!);
+const app = createPrismaClient(process.env.TEST_DATABASE_URL!, { max: 4 }); // serialization subject: needs concurrent sessions
 const org = randomUUID(), foreignOrg = randomUUID(), owner = randomUUID(), tech = randomUUID(), peer = randomUUID(), outsider = randomUUID(), dispatcher = randomUUID(), estimator = randomUUID();
 const project = randomUUID(), foreignProject = randomUUID(), customer = randomUUID(), address = randomUUID(), job = randomUUID(), assignment = randomUUID();
 const session = <T>(userId: string, orgId: string, role: SupportedRole, op: () => Promise<T>) => runWithDatabaseSession(app, { userId, orgId, role }, op, "integration-test");

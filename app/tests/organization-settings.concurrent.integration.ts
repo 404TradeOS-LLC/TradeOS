@@ -16,7 +16,7 @@ function isolatedDatabaseUrl(name: "TEST_DATABASE_ADMIN_URL" | "TEST_DATABASE_UR
 }
 
 const admin = createPrismaClient(isolatedDatabaseUrl("TEST_DATABASE_ADMIN_URL"));
-const app = createPrismaClient(isolatedDatabaseUrl("TEST_DATABASE_URL"));
+const app = createPrismaClient(isolatedDatabaseUrl("TEST_DATABASE_URL"), { max: 4 }); // lock-race subject: needs concurrent sessions
 
 describe("organization settings concurrent writes", () => {
   const orgId = randomUUID();

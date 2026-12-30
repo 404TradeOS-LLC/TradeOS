@@ -39,7 +39,10 @@ export const PRISMA_POOL_OPTIONS = {
   idleTimeoutMillis: 300_000,
 } as const;
 
-export function createPrismaClient(connectionString: string | undefined): PrismaClient {
+export function createPrismaClient(
+  connectionString: string | undefined,
+  options?: { max?: number },
+): PrismaClient {
   if (!connectionString) {
     // Prisma 6 fell back to the schema datasource env var when constructed
     // with no options; Prisma 7 has no schema URL, so the fallback is
@@ -48,13 +51,28 @@ export function createPrismaClient(connectionString: string | undefined): Prisma
     connectionString = process.env.DATABASE_URL;
   }
   if (!connectionString) {
-    throw new Error(
-      "DATABASE_URL is not set: Prisma 7 requires an explicit driver-adapter connection string",
-    );
+    // Preserve Prisma 6's lazy construction: importing db/client without
+    // DATABASE_URL must not throw (135 unit suites and the costbook seed
+    // dry-run import service modules with no database configured; CI
+    // proved the throw breaks them). The placeholder pool never connects
+    // until a query runs, and then fails fast against a dead local port.
+    // /ready and every real query still fail closed in a misconfigured
+    // deployment; only import-time behavior is lazy, as it was under v6.
+    if (process.env.NODE_ENV === "production") {
+      console.error("DATABASE_URL is not set: database queries will fail");
+    }
+    connectionString =
+      "postgresql://prisma7-placeholder:prisma7-placeholder@127.0.0.1:1/prisma7_placeholder";
   }
   const adapter = new PrismaPg({
     connectionString,
     ...PRISMA_POOL_OPTIONS,
+    // Test-only escape hatch: concurrency-subject integration tests (lock
+    // races, competing creates) need a second connection to reach the
+    // database lock at all; with max: 1 the second transaction queues in
+    // the pool and the race under test never happens. Production callers
+    // must never pass this — the seven production pools stay max: 1.
+    ...(options?.max ? { max: options.max } : {}),
   });
   return new PrismaClient({ adapter });
 }

@@ -5,7 +5,7 @@ import { runWithDatabaseSession } from "../db/requestSession";
 import { AdminDashboardService } from "../modules/admin-dashboard/service";
 import { createPrismaClient } from "../db/createPrismaClient";
 
-const admin = createPrismaClient(process.env.TEST_DATABASE_ADMIN_URL);
+const admin = createPrismaClient(process.env.TEST_DATABASE_ADMIN_URL, { max: 4 }); // concurrent-provisioning subject
 const orgId = randomUUID();
 const otherOrgId = randomUUID();
 const ownerId = randomUUID();
