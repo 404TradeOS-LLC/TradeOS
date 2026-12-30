@@ -86,3 +86,30 @@ test("CRM keeps every loaded pipeline record reachable and identifies follow-up 
   assert.match(overview, /Open awarded Project/);
   assert.doesNotMatch(overview, /followUps[^;]*\.slice\(0, 5\)/s);
 });
+
+test("in-card pipeline actions stay dark and execute real lifecycle endpoints", async () => {
+  const page = await readSource("../../app/(app)/crm/page.tsx");
+  const overview = await readSource("./crm-overview.tsx");
+  const action = await readSource("../../app/actions/crm-pipeline.ts");
+  const model = await readSource("../../lib/crm-pipeline-card-actions.ts");
+
+  // Dark by default with a host-independent production fence; the role
+  // read (and therefore any card control) exists only behind the flag.
+  assert.match(model, /CRM_PIPELINE_CARD_ACTIONS_ENABLED !== "true"/);
+  assert.match(model, /VERCEL_ENV === "production"/);
+  assert.match(model, /TRADEOS_ENVIRONMENT === "production"/);
+  assert.match(page, /isCrmPipelineCardActionsEnabled\(\)/);
+  assert.match(page, /hasPermission\(settings\.currentRole, "crm\.write"\)/);
+  assert.match(overview, /pipelineCardActionsEnabled = false/);
+  assert.match(overview, /canActOnPipeline = false/);
+
+  // Move preview before commit, then the existing lifecycle endpoints —
+  // never a stored CRM stage, a customer send, or a money movement.
+  assert.match(overview, /action\.preview/);
+  assert.match(action, /isCrmPipelineCardActionsEnabled\(\)/);
+  assert.match(action, /\/api\/v1\/projects\/\$\{projectId\}\/qualify/);
+  assert.match(action, /\/api\/v1\/projects\/\$\{projectId\}\/status/);
+  assert.match(action, /\/api\/v1\/estimates/);
+  assert.match(action, /\/api\/v1\/projects\/\$\{projectId\}\/tasks/);
+  assert.doesNotMatch(action, /\/send|invoices|payments/);
+});

@@ -100,6 +100,17 @@ related_code:
   - .github/workflows/verify-repository.yml
 ---
 
+## CRM in-card pipeline actions — dark slice on branch, not enabled (2026-12-30)
+
+Figma 653:2362/653:2500 TARGET implemented dark behind
+`CRM_PIPELINE_CARD_ACTIONS_ENABLED` (default OFF, production-fenced):
+pipeline cards preview then commit the real lifecycle action (qualify,
+status transitions, estimate create, follow-up task; Site Visit and
+proposal are links) through existing `crm.write` endpoints. No CRM
+stage stored, nothing sent, no money moved. Flag off = current pipeline
+unchanged. Staging proof, pixel acceptance, and Billy's enablement word
+remain owed before any enablement.
+
 ## Dark-gate clearance fixes (2026-12-29, rebased 2026-12-30)
 
 A1/A2 messaging portal scope, B1 dispute RLS, C1 discount clamp, D1

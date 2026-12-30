@@ -13,9 +13,15 @@ import type {
 } from "@/lib/api";
 import { formatLeadBudget } from "@/lib/lead-qualification";
 import {
+  pipelineCardActions,
+  type PipelineCardAction,
+} from "@/lib/crm-pipeline-card-actions";
+import { pipelineCardActionAction } from "@/app/actions/crm-pipeline";
+import {
   buildPipelineLanes,
   newestProposalByProject,
   PIPELINE_STAGES,
+  type PipelineStage,
 } from "./crm-pipeline-model";
 
 interface CrmOverviewProps {
@@ -25,6 +31,16 @@ interface CrmOverviewProps {
   proposals: ProposalQueueItem[];
   siteVisitEvents: ActivityEvent[];
   sourceErrors: string[];
+  /**
+   * Dark in-card pipeline actions (CRM_PIPELINE_CARD_ACTIONS_ENABLED).
+   * Both default off: cards render exactly as before, with no controls.
+   * `canActOnPipeline` mirrors the backend crm.write requirement for
+   * presentation only; the API re-checks permission and tenant scope.
+   */
+  pipelineCardActionsEnabled?: boolean;
+  canActOnPipeline?: boolean;
+  /** Fixed notice copy after an in-card action returns to /crm. */
+  pipelineActionNotice?: string | null;
 }
 
 function customerMap(customers: Customer[]) {
@@ -43,20 +59,68 @@ function followUpSort(left: OrganizationProjectTask, right: OrganizationProjectT
   return left.dueDate.localeCompare(right.dueDate);
 }
 
+function PipelineCardActionControl({
+  action,
+  projectId,
+}: {
+  action: PipelineCardAction;
+  projectId: string;
+}) {
+  // Move preview before commit (Figma 653:2362/653:2500): expanding the
+  // action states exactly which canonical record changes, then the
+  // confirm control executes that real lifecycle action.
+  return (
+    <details className="rounded-lg border border-border/70 bg-background/70 px-2 py-1.5">
+      <summary className="min-h-8 cursor-pointer text-xs font-medium text-accent-foreground">
+        {action.label}
+      </summary>
+      <p className="mt-1 text-xs text-muted-foreground">{action.preview}</p>
+      {action.kind === "link" && action.href ? (
+        <Link
+          href={action.href}
+          className="mt-2 inline-flex min-h-9 items-center rounded-lg border border-primary/40 bg-primary/10 px-3 text-xs font-semibold text-accent-foreground outline-none hover:bg-primary/20 focus-visible:ring-3 focus-visible:ring-ring"
+        >
+          {action.label}
+        </Link>
+      ) : (
+        <form action={pipelineCardActionAction} className="mt-2">
+          <input type="hidden" name="projectId" value={projectId} />
+          <input type="hidden" name="actionId" value={action.id} />
+          <button
+            type="submit"
+            className="inline-flex min-h-9 items-center rounded-lg border border-primary/40 bg-primary/10 px-3 text-xs font-semibold text-accent-foreground outline-none hover:bg-primary/20 focus-visible:ring-3 focus-visible:ring-ring"
+          >
+            {action.confirmLabel ?? action.label}
+          </button>
+        </form>
+      )}
+    </details>
+  );
+}
+
 function PipelineCard({
   project,
   customer,
   proposal,
+  stage,
+  actionsEnabled = false,
 }: {
   project: Project;
   customer?: Customer;
   proposal?: ProposalQueueItem;
+  stage: PipelineStage;
+  actionsEnabled?: boolean;
 }) {
-  return (
-    <Link
-      href={`/projects/${project.id}`}
-      className="block min-w-0 overflow-hidden rounded-xl border border-border/70 bg-background/80 p-3 outline-none transition-colors hover:border-primary/40 hover:bg-muted/40 focus-visible:ring-3 focus-visible:ring-ring"
-    >
+  const actions = actionsEnabled
+    ? pipelineCardActions({
+        stage,
+        projectId: project.id,
+        projectStatus: project.status,
+        proposalId: proposal?.id ?? null,
+      })
+    : [];
+  const cardBody = (
+    <>
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0 flex-1">
           <p className="truncate text-sm font-medium text-foreground">{project.name}</p>
@@ -81,7 +145,34 @@ function PipelineCard({
       ) : project.jobType ? (
         <p className="mt-2 text-xs text-muted-foreground">{project.jobType}</p>
       ) : null}
-    </Link>
+    </>
+  );
+  const cardClassName =
+    "block min-w-0 overflow-hidden rounded-xl border border-border/70 bg-background/80 p-3 outline-none transition-colors hover:border-primary/40 hover:bg-muted/40 focus-visible:ring-3 focus-visible:ring-ring";
+  if (actions.length === 0) {
+    return (
+      <Link href={`/projects/${project.id}`} className={cardClassName}>
+        {cardBody}
+      </Link>
+    );
+  }
+  // With in-card actions the card can no longer be one big link (nested
+  // interactive controls); the record body stays the Project link and the
+  // preview/confirm controls sit below it.
+  return (
+    <div className={cardClassName}>
+      <Link
+        href={`/projects/${project.id}`}
+        className="block outline-none focus-visible:ring-3 focus-visible:ring-ring"
+      >
+        {cardBody}
+      </Link>
+      <div className="mt-2 grid gap-1.5">
+        {actions.map((action) => (
+          <PipelineCardActionControl key={action.id} action={action} projectId={project.id} />
+        ))}
+      </div>
+    </div>
   );
 }
 
@@ -92,7 +183,11 @@ export function CrmOverview({
   proposals,
   siteVisitEvents,
   sourceErrors,
+  pipelineCardActionsEnabled = false,
+  canActOnPipeline = false,
+  pipelineActionNotice = null,
 }: CrmOverviewProps) {
+  const cardActionsEnabled = pipelineCardActionsEnabled && canActOnPipeline;
   const customersById = customerMap(customers);
   const proposalsByProject = newestProposalByProject(proposals);
   const siteVisitProjectIds = new Set(siteVisitEvents.map((event) => event.entityId));
@@ -179,6 +274,12 @@ export function CrmOverview({
           <Link href="/projects/new" className={buttonVariants({ variant: "outline", size: "sm" })}>New lead</Link>
         </div>
 
+        {pipelineActionNotice ? (
+          <div className="mt-4 rounded-xl border border-border/70 bg-background/70 px-4 py-3 text-sm text-foreground" role="status">
+            {pipelineActionNotice}
+          </div>
+        ) : null}
+
         <div className="mt-4 hidden grid-cols-6 gap-3 xl:grid">
           {PIPELINE_STAGES.map((stage) => {
             const stageProjects = lanes.get(stage.id) ?? [];
@@ -198,6 +299,8 @@ export function CrmOverview({
                       project={project}
                       customer={project.customerId ? customersById.get(project.customerId) : undefined}
                       proposal={proposalsByProject.get(project.id)}
+                      stage={stage.id}
+                      actionsEnabled={cardActionsEnabled}
                     />
                   ))}
                   {stageProjects.length === 0 ? <p className="rounded-lg border border-dashed border-border/70 px-2 py-4 text-center text-xs text-muted-foreground">Nothing here</p> : null}
@@ -211,6 +314,8 @@ export function CrmOverview({
                             project={project}
                             customer={project.customerId ? customersById.get(project.customerId) : undefined}
                             proposal={proposalsByProject.get(project.id)}
+                            stage={stage.id}
+                            actionsEnabled={cardActionsEnabled}
                           />
                         ))}
                       </div>
@@ -241,6 +346,8 @@ export function CrmOverview({
                         project={project}
                         customer={project.customerId ? customersById.get(project.customerId) : undefined}
                         proposal={proposalsByProject.get(project.id)}
+                        stage={stage.id}
+                        actionsEnabled={cardActionsEnabled}
                       />
                     ))
                   )}
