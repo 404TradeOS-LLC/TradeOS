@@ -605,3 +605,18 @@ Note (2026-12-29, Tier 2 batch C, held draft): ABC delta import reconciles provi
 Note (2026-12-30, D10 estimator hybrid, merged via integration batch): Settings snapshot gains optional `estimatorName` / `estimatorMobile` / `estimatorEmail` in the existing settings JSON (no migration, admin-gated partial PATCH, omitted keys preserved). Settings UI fields not yet added.
 
 Note (2026-12-31, D10 estimator hybrid remainder): Settings → Brand & Documents now edits the estimator default (name / mobile / email) through the same admin-gated partial PATCH; blank name = no Estimator block, and clearing a saved name sends the empty value as a changed key. No migration, no enablement — documents still resolve frozen-at-issue > per-document override > this Settings default, and per-document override persistence, invoice freeze-at-issue (needs a snapshot column/migration), and portal display remain the documented remainder.
+
+## Prisma 7 migration — held draft, no behavior change (2026-12-30)
+
+Draft PR #1773 (`status:do-not-merge`, not merged, deployed, or enabled)
+prepares Prisma 6.19.3 → 7.10.1: the generated client moves to
+`app/generated/prisma`, the datasource URL moves to
+`app/prisma.config.ts`, and every client is built through
+`app/db/createPrismaClient.ts` with a `max: 1` pg-adapter pool (Prisma 7
+ignores `connection_limit`). For the subject of this document there is no
+API, schema-model, migration, RLS-policy, permission, workflow, or
+behavior change — only the client import/construction path. Merge stays
+gated on CI, Render-staging proof, and Billy's batch decision; production
+runtime proof is impossible until Vercel serving returns (Jan 23, 2027).
+Until it merges, `main` remains on Prisma 6.19.3 and this document's
+shipped-behavior claims are unchanged.
