@@ -1161,7 +1161,7 @@ export class ProposalsService {
         // Settings change must not rewrite the issued proposal. (No
         // per-proposal override column yet — renderer input only.)
         estimator: freezeDocumentEstimator({
-          settingsDefault: await getOrganizationEstimatorDefault(orgId ?? estimate?.orgId),
+          settingsDefault: await getOrganizationEstimatorDefault(orgId ?? estimate?.orgId ?? undefined),
         }),
         companyName: row.companyName ?? null,
         showLineItemDetail: row.showLineItemDetail ?? false,
