@@ -25,6 +25,13 @@ related_code:
 
 This file defines the canonical business entities as implemented in the repository.
 
+Prisma 7 note (2026-12-30, held draft, not merged): the schema generator
+moves to `prisma-client` (CJS output `app/generated/prisma`) and the
+datasource URL moves to `app/prisma.config.ts`; no model, relation,
+migration, or RLS policy in this document changes. Pool sizing is the
+pg adapter `max: 1` in `app/db/createPrismaClient.ts` (Prisma 7 ignores
+`connection_limit`).
+
 ## Concurrent organization settings saves
 
 The organization settings JSON document is shared by Workspace Settings and CRM company profile. Both writers update the parent organization before reading and merging the JSON. The transaction holds the organization row lock until the merged settings are saved.
