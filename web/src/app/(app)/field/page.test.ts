@@ -42,6 +42,8 @@ async function renderDeniedPage(token: string | null, role: string) {
       if (specifier === "@/components/field/field-connectivity-notice") return { FieldConnectivityNotice: unusedComponent };
       if (specifier === "@/components/field/field-service-worker-registration") return { FieldServiceWorkerRegistration: unusedComponent };
       if (specifier === "@/lib/field-offline-config") return { isFieldOfflineQueueEnabled: () => false };
+      if (specifier === "@/lib/field-target-config") return { isFieldTargetEnabled: () => false };
+      if (specifier === "@/components/field/field-sync-center") return { FieldSyncCenter: unusedComponent };
       if (specifier === "@/components/field/job-expense-section") return { JobExpenseSection: unusedComponent };
       if (specifier === "@/components/shared/status-badge") return { StatusBadge: unusedComponent };
       // The field page renders job progress from the motion adapters; the
@@ -118,6 +120,8 @@ async function renderAllowedPage(token: string, role: string) {
       if (specifier === "@/components/field/field-connectivity-notice") return { FieldConnectivityNotice: unusedComponent };
       if (specifier === "@/components/field/field-service-worker-registration") return { FieldServiceWorkerRegistration: unusedComponent };
       if (specifier === "@/lib/field-offline-config") return { isFieldOfflineQueueEnabled: () => false };
+      if (specifier === "@/lib/field-target-config") return { isFieldTargetEnabled: () => false };
+      if (specifier === "@/components/field/field-sync-center") return { FieldSyncCenter: unusedComponent };
       if (specifier === "@/components/field/job-expense-section") return { JobExpenseSection: unusedComponent };
       if (specifier === "@/components/shared/status-badge") return { StatusBadge: unusedComponent };
       // The field page renders job progress from the motion adapters; the
