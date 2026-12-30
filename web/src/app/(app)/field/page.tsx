@@ -195,7 +195,20 @@ export default async function FieldPage({
       ) : null}
 
       {fieldTargetEnabled ? (
-        <FieldSyncCenter userScope={settings.currentUserId ?? ""} />
+        <FieldSyncCenter
+          userScope={settings.currentUserId ?? ""}
+          orgScope={settings.orgId}
+          selectedJobId={selectedId}
+          jobs={jobs.map((job) => ({
+            jobId: job.id,
+            projectId: job.project?.id ?? null,
+            title: job.title,
+            status: job.status,
+            scheduledStart: job.scheduledStart,
+            address: job.project?.siteAddress ?? null,
+            customerName: job.customer?.name ?? null,
+          }))}
+        />
       ) : null}
 
       {updated ? (

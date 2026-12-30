@@ -1099,10 +1099,11 @@ Acceptance: automated checks and manual keyboard/screen-reader evidence cover 14
 
 ### S096 — Scheduled full-regression evidence
 
-Status: PLANNED
+Status: DONE
 Dependencies: S071, S073, S094, S095
 Objective: Run critical repository, integration, RLS, migration, and browser evidence on a governed cadence and release-candidate trigger.
 Acceptance: failures retain useful redacted diagnostics, stale artifacts cannot pass, flaky ownership is explicit, and no production mutation occurs.
+Evidence: PR #1789 merged 2026-12-30 as squash `0e613cb1f` (integration batch of #1784 S096 + #1786 S098, both green exact-head before parallel merges; merged=DONE per Billy's 2026-12-30 13:42 EST rule, certification post-hoc; S095 slices merged #1776/#1783, its certification post-hoc): `.github/workflows/nightly-full-regression.yml` runs nightly cron plus a release-candidate dispatch (`trigger_reason=release-candidate` + exact `expected_sha`, identity job fails closed on missing/stale SHA) across identity/app-unit/app-integration (PostgreSQL RLS)/migration (S072 manifest+contract, S073 RLS matrix)/browser (a11y static, Playwright guards+list)/web jobs, all timeout-bounded, read-only, no secrets, no production mutation. `scripts/s096-regression.mjs` redacts diagnostics (raw logs never uploaded), writes/verifies per-job run manifests (SHA/run/attempt/trigger/flaky owner), and pins the workflow contract; tests wired into `npm run pr:test`. See `docs/testing/S096_SCHEDULED_FULL_REGRESSION.md`. Post-hoc certification owed: first retained nightly/RC run at the merged head, recorded here when it lands; no budget/floor/assertion loosened.
 
 ### S097 — Customer portal beta evidence
 
@@ -1114,10 +1115,11 @@ Acceptance: issuance/delivery, redemption, proposal decision, contract signature
 
 ### S098 — Multi-role multi-viewport contractor evidence
 
-Status: PLANNED
+Status: DONE
 Dependencies: S052, S053, S054, S055, S056, S057, S058, S059, S060, S095, S096
 Objective: Certify owner/admin, office/dispatcher, technician, and customer handoffs at their supported desktop/tablet/mobile viewports.
 Acceptance: one correlated release-candidate run retains business assertions, responsive checks, tenant denials, console/network failures, and artifact credential scanning.
+Evidence: PR #1789 merged 2026-12-30 as squash `0e613cb1f` (integration batch of #1784 S096 + #1786 S098; merged=DONE per Billy's 2026-12-30 13:42 EST rule, certification post-hoc): bounded `s098` beta-evidence scenario certifies owner/admin/dispatcher/technician/customer cells at supported viewports in one correlated staging run on the synthetic TEST Org (business assertion + responsive screenshot + console/network lists per cell, foreign/unauthenticated denial, report credential scan, validator-gated). Dispatcher fixture is not provisioned today, so its cells record the exact `dispatcher-fixture-not-provisioned` gap until Billy provisions a TEST Org dispatcher + `BETA_RC_S098_DISPATCHER_EMAIL`/`_PASSWORD` secrets; retained staging run is post-hoc certification. See `docs/testing/S098_MULTI_ROLE_EVIDENCE.md`.
 
 ### S099 — Production-like release rehearsal
 

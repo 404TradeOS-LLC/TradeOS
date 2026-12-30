@@ -52,6 +52,8 @@ on:
           - s077
           - s081
           - s094
+          - s097
+          - s098
           - s102
           - beta_pdf
       rc_base_url:
@@ -168,10 +170,10 @@ jobs:
       BETA_SMOKE_ORG_ID: ${{ inputs.smoke_org_id }}
       BETA_USE_TEST_ORG: ${{ inputs.use_test_org }}
       BETA_EXPECTED_SHA: ${{ inputs.expected_sha }}
-      BETA_REQUIRE_SHA_CORRELATION: ${{ inputs.scenario == 's052' || inputs.scenario == 's053' || inputs.scenario == 's054' || inputs.scenario == 's055' || inputs.scenario == 's056' || inputs.scenario == 's057' || inputs.scenario == 's058' || inputs.scenario == 's060' || inputs.scenario == 's061' || inputs.scenario == 's062' || inputs.scenario == 's063' || inputs.scenario == 's064' || inputs.scenario == 's065' || inputs.scenario == 's066' || inputs.scenario == 's067' || inputs.scenario == 's076' || inputs.scenario == 's077' || inputs.scenario == 's081' || inputs.scenario == 's094' || inputs.scenario == 's102' || inputs.scenario == 'beta_pdf' || inputs.require_sha_correlation }}
+      BETA_REQUIRE_SHA_CORRELATION: ${{ inputs.scenario == 's052' || inputs.scenario == 's053' || inputs.scenario == 's054' || inputs.scenario == 's055' || inputs.scenario == 's056' || inputs.scenario == 's057' || inputs.scenario == 's058' || inputs.scenario == 's060' || inputs.scenario == 's061' || inputs.scenario == 's062' || inputs.scenario == 's063' || inputs.scenario == 's064' || inputs.scenario == 's065' || inputs.scenario == 's066' || inputs.scenario == 's067' || inputs.scenario == 's076' || inputs.scenario == 's077' || inputs.scenario == 's081' || inputs.scenario == 's094' || inputs.scenario == 's097' || inputs.scenario == 's098' || inputs.scenario == 's102' || inputs.scenario == 'beta_pdf' || inputs.require_sha_correlation }}
       BETA_RC_DEPLOYMENT_URL: ${{ vars.BETA_RC_DEPLOYMENT_URL }}
       # BETA_RC_DEPLOYMENT_SHA is consulted only when
-      # BETA_REQUIRE_SHA_CORRELATION is true (s052/s053/s054/s055/s056/s057/s058/s060/s061/s062/s063/s064/s065/s066/s067/s076/s077/s081/s094/s102/beta_pdf); the
+      # BETA_REQUIRE_SHA_CORRELATION is true (s052/s053/s054/s055/s056/s057/s058/s060/s061/s062/s063/s064/s065/s066/s067/s076/s077/s081/s094/s097/s098/s102/beta_pdf); the
       # staging path ignores it and proves the SHA from live runtime
       # identity instead. The variable is set but updated only out-of-band.
       BETA_RC_DEPLOYMENT_SHA: ${{ vars.BETA_RC_DEPLOYMENT_SHA }}
@@ -193,6 +195,8 @@ jobs:
       BETA_FOREIGN_ESTIMATE_ID: ${{ secrets.BETA_RC_FOREIGN_ESTIMATE_ID }}
       BETA_S056_TECHNICIAN_EMAIL: ${{ secrets.BETA_RC_S056_TECHNICIAN_EMAIL }}
       BETA_S056_TECHNICIAN_PASSWORD: ${{ secrets.BETA_RC_S056_TECHNICIAN_PASSWORD }}
+      BETA_S098_DISPATCHER_EMAIL: ${{ secrets.BETA_RC_S098_DISPATCHER_EMAIL }}
+      BETA_S098_DISPATCHER_PASSWORD: ${{ secrets.BETA_RC_S098_DISPATCHER_PASSWORD }}
       BETA_FOREIGN_JOB_ID: ${{ secrets.BETA_RC_FOREIGN_JOB_ID }}
       BETA_ALLOW_MUTATIONS: ${{ inputs.mode == 'full' }}
     steps:
@@ -289,7 +293,7 @@ jobs:
             echo "| BETA_RC_S056_TECHNICIAN_PASSWORD | ${HAS_S056_TECHNICIAN_PASSWORD} |"
             echo "| S056 technician identity | $([ "${HAS_S056_TECHNICIAN_EMAIL}" = "true" ] && [ "${HAS_S056_TECHNICIAN_PASSWORD}" = "true" ] && echo true || echo false) |"
             echo "| BETA_RC_FOREIGN_JOB_ID (required for s056/s057/s060/s066/s067) | ${HAS_FOREIGN_JOB} |"
-            echo "| smoke_org_id / BETA_SMOKE_ORG_ID (required for s054/s055/s056/s057/s058/s060/s061/s062/s063/s064/s065/s066/s067/s076/s077/s081/s094/s102) | ${HAS_SMOKE_ORG_ID} |"
+            echo "| smoke_org_id / BETA_SMOKE_ORG_ID (required for s054/s055/s056/s057/s058/s060/s061/s062/s063/s064/s065/s066/s067/s076/s077/s081/s094/s097/s098/s102) | ${HAS_SMOKE_ORG_ID} |"
             echo "| BETA_RC_FOREIGN_PROPOSAL_ID (required for s054) | ${HAS_FOREIGN_PROPOSAL} |"
             echo "| BETA_RC_FOREIGN_ESTIMATE_ID (required for s054/s064) | ${HAS_FOREIGN_ESTIMATE} |"
             echo "| S055 technician identity | $([ "${HAS_S056_TECHNICIAN_EMAIL}" = "true" ] && [ "${HAS_S056_TECHNICIAN_PASSWORD}" = "true" ] && echo true || echo false) |"
@@ -299,8 +303,13 @@ jobs:
             echo "| S077 foreign owner identity | $([ "${HAS_FOREIGN_OWNER_EMAIL}" = "true" ] && [ "${HAS_FOREIGN_OWNER_PASSWORD}" = "true" ] && [ "${HAS_FOREIGN_OWNER_ORG}" = "true" ] && echo true || echo false) |"
             echo "| S081 technician identity | $([ "${HAS_S056_TECHNICIAN_EMAIL}" = "true" ] && [ "${HAS_S056_TECHNICIAN_PASSWORD}" = "true" ] && echo true || echo false) |"
             echo "| S081 foreign owner identity | $([ "${HAS_FOREIGN_OWNER_EMAIL}" = "true" ] && [ "${HAS_FOREIGN_OWNER_PASSWORD}" = "true" ] && [ "${HAS_FOREIGN_OWNER_ORG}" = "true" ] && echo true || echo false) |"
+            echo "| S098 admin identity | $([ "${HAS_S052_ADMIN_EMAIL}" = "true" ] && [ "${HAS_S052_ADMIN_PASSWORD}" = "true" ] && echo true || echo false) |"
+            echo "| S098 technician identity | $([ "${HAS_S056_TECHNICIAN_EMAIL}" = "true" ] && [ "${HAS_S056_TECHNICIAN_PASSWORD}" = "true" ] && echo true || echo false) |"
+            echo "| S098 foreign owner identity | $([ "${HAS_FOREIGN_OWNER_EMAIL}" = "true" ] && [ "${HAS_FOREIGN_OWNER_PASSWORD}" = "true" ] && [ "${HAS_FOREIGN_OWNER_ORG}" = "true" ] && echo true || echo false) |"
             echo "| S102 technician identity | $([ "${HAS_S056_TECHNICIAN_EMAIL}" = "true" ] && [ "${HAS_S056_TECHNICIAN_PASSWORD}" = "true" ] && echo true || echo false) |"
             echo "| S102 foreign owner identity | $([ "${HAS_FOREIGN_OWNER_EMAIL}" = "true" ] && [ "${HAS_FOREIGN_OWNER_PASSWORD}" = "true" ] && [ "${HAS_FOREIGN_OWNER_ORG}" = "true" ] && echo true || echo false) |"
+            echo "| S097 technician identity | $([ "${HAS_S056_TECHNICIAN_EMAIL}" = "true" ] && [ "${HAS_S056_TECHNICIAN_PASSWORD}" = "true" ] && echo true || echo false) |"
+            echo "| S097 foreign owner identity | $([ "${HAS_FOREIGN_OWNER_EMAIL}" = "true" ] && [ "${HAS_FOREIGN_OWNER_PASSWORD}" = "true" ] && [ "${HAS_FOREIGN_OWNER_ORG}" = "true" ] && echo true || echo false) |"
             echo "| S058 foreign owner identity | $([ "${HAS_FOREIGN_OWNER_EMAIL}" = "true" ] && [ "${HAS_FOREIGN_OWNER_PASSWORD}" = "true" ] && [ "${HAS_FOREIGN_OWNER_ORG}" = "true" ] && echo true || echo false) |"
             echo "| BETA_RC_FOREIGN_PROJECT_ID (required for s061/s062/s063) | ${HAS_FOREIGN_PROJECT_S052} |"
             echo "| S061/S062/S063 foreign owner identity | $([ "${HAS_FOREIGN_OWNER_EMAIL}" = "true" ] && [ "${HAS_FOREIGN_OWNER_PASSWORD}" = "true" ] && [ "${HAS_FOREIGN_OWNER_ORG}" = "true" ] && echo true || echo false) |"
@@ -378,6 +387,16 @@ jobs:
           fi
           if [ "$BETA_SCENARIO" = "s094" ]; then
             [ "$HAS_SMOKE_ORG_ID" = "true" ] || missing=1
+          fi
+          if [ "$BETA_SCENARIO" = "s098" ]; then
+            for flag in "$HAS_S052_ADMIN_EMAIL" "$HAS_S052_ADMIN_PASSWORD" "$HAS_S056_TECHNICIAN_EMAIL" "$HAS_S056_TECHNICIAN_PASSWORD" "$HAS_SMOKE_ORG_ID" "$HAS_FOREIGN_OWNER_EMAIL" "$HAS_FOREIGN_OWNER_PASSWORD" "$HAS_FOREIGN_OWNER_ORG"; do
+              [ "$flag" = "true" ] || missing=1
+            done
+          fi
+          if [ "$BETA_SCENARIO" = "s097" ]; then
+            for flag in "$HAS_S056_TECHNICIAN_EMAIL" "$HAS_S056_TECHNICIAN_PASSWORD" "$HAS_SMOKE_ORG_ID" "$HAS_FOREIGN_OWNER_EMAIL" "$HAS_FOREIGN_OWNER_PASSWORD" "$HAS_FOREIGN_OWNER_ORG"; do
+              [ "$flag" = "true" ] || missing=1
+            done
           fi
           if [ "$BETA_SCENARIO" = "s102" ]; then
             for flag in "$HAS_S056_TECHNICIAN_EMAIL" "$HAS_S056_TECHNICIAN_PASSWORD" "$HAS_SMOKE_ORG_ID" "$HAS_FOREIGN_OWNER_EMAIL" "$HAS_FOREIGN_OWNER_PASSWORD" "$HAS_FOREIGN_OWNER_ORG"; do
@@ -605,6 +624,24 @@ jobs:
               fail=1
             fi
           fi
+          if [ "$BETA_SCENARIO" = "s098" ]; then
+            if [ -z "${BETA_S052_ADMIN_EMAIL}" ] || [ -z "${BETA_S052_ADMIN_PASSWORD}" ]; then
+              echo "::error::BETA_RC_S052_ADMIN_EMAIL and BETA_RC_S052_ADMIN_PASSWORD are required for the s098 admin handoff evidence."
+              fail=1
+            fi
+            if [ -z "${BETA_S056_TECHNICIAN_EMAIL}" ] || [ -z "${BETA_S056_TECHNICIAN_PASSWORD}" ]; then
+              echo "::error::BETA_RC_S056_TECHNICIAN_EMAIL and BETA_RC_S056_TECHNICIAN_PASSWORD are required for the s098 technician handoff evidence."
+              fail=1
+            fi
+            if [ -z "${BETA_SMOKE_ORG_ID}" ]; then
+              echo "::error::smoke_org_id (BETA_SMOKE_ORG_ID) is required for s098; label-only tenant configuration cannot certify multi-role handoffs against the synthetic TEST Org."
+              fail=1
+            fi
+            if [ -z "${BETA_FOREIGN_OWNER_EMAIL}" ] || [ -z "${BETA_FOREIGN_OWNER_PASSWORD}" ] || [ -z "${BETA_FOREIGN_OWNER_ORG_ID}" ]; then
+              echo "::error::BETA_RC_FOREIGN_OWNER_EMAIL, BETA_RC_FOREIGN_OWNER_PASSWORD, and BETA_RC_FOREIGN_OWNER_ORG_ID are required for s098 cross-tenant denial evidence."
+              fail=1
+            fi
+          fi
           if [ "$BETA_SCENARIO" = "s102" ]; then
             if [ -z "${BETA_S056_TECHNICIAN_EMAIL}" ] || [ -z "${BETA_S056_TECHNICIAN_PASSWORD}" ]; then
               echo "::error::BETA_RC_S056_TECHNICIAN_EMAIL and BETA_RC_S056_TECHNICIAN_PASSWORD are required for the s102 technician denial evidence."
@@ -616,6 +653,20 @@ jobs:
             fi
             if [ -z "${BETA_FOREIGN_OWNER_EMAIL}" ] || [ -z "${BETA_FOREIGN_OWNER_PASSWORD}" ] || [ -z "${BETA_FOREIGN_OWNER_ORG_ID}" ]; then
               echo "::error::BETA_RC_FOREIGN_OWNER_EMAIL, BETA_RC_FOREIGN_OWNER_PASSWORD, and BETA_RC_FOREIGN_OWNER_ORG_ID are required for s102 cross-tenant payment-terms denial evidence."
+              fail=1
+            fi
+          fi
+          if [ "$BETA_SCENARIO" = "s097" ]; then
+            if [ -z "${BETA_S056_TECHNICIAN_EMAIL}" ] || [ -z "${BETA_S056_TECHNICIAN_PASSWORD}" ]; then
+              echo "::error::BETA_RC_S056_TECHNICIAN_EMAIL and BETA_RC_S056_TECHNICIAN_PASSWORD are required for the s097 technician denial evidence."
+              fail=1
+            fi
+            if [ -z "${BETA_SMOKE_ORG_ID}" ]; then
+              echo "::error::smoke_org_id (BETA_SMOKE_ORG_ID) is required for s097; label-only tenant configuration cannot certify the customer portal against the synthetic TEST Org."
+              fail=1
+            fi
+            if [ -z "${BETA_FOREIGN_OWNER_EMAIL}" ] || [ -z "${BETA_FOREIGN_OWNER_PASSWORD}" ] || [ -z "${BETA_FOREIGN_OWNER_ORG_ID}" ]; then
+              echo "::error::BETA_RC_FOREIGN_OWNER_EMAIL, BETA_RC_FOREIGN_OWNER_PASSWORD, and BETA_RC_FOREIGN_OWNER_ORG_ID are required for s097 cross-tenant portal denial evidence."
               fail=1
             fi
           fi
@@ -740,6 +791,13 @@ jobs:
       - name: Capture S094 critical workflow performance budgets evidence
         if: ${{ inputs.mode == 'full' && inputs.scenario == 's094' }}
         run: node scripts/beta-evidence/s094-performance-evidence.mjs
+
+      - name: Capture S098 multi-role multi-viewport contractor evidence
+        if: ${{ inputs.mode == 'full' && inputs.scenario == 's098' }}
+        run: node scripts/beta-evidence/s098-multi-role-evidence.mjs
+      - name: Capture S097 customer portal beta evidence
+        if: ${{ inputs.mode == 'full' && inputs.scenario == 's097' }}
+        run: node scripts/beta-evidence/s097-portal-evidence.mjs
 
       - name: Capture S102 deposit and payment-schedule terms evidence
         if: ${{ inputs.mode == 'full' && inputs.scenario == 's102' }}

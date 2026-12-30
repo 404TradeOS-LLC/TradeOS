@@ -51,6 +51,7 @@ import { brandStudioRouter } from "./routes/brandStudio.routes";
 import { intelligenceRouter } from "./routes/intelligence.routes";
 import { companyRouter, customerImportRouter, customersRouter as crmCustomersRouter, invoicePaymentsRouter, notesRouter } from "./routes/crm.routes";
 import { jobsRouter, scheduleRouter } from "./routes/jobs.routes";
+import { fieldSyncRouter } from "./routes/fieldSync.routes";
 import { todayRouter } from "./routes/today.routes";
 import { expensesRouter, projectJobExpensesRouter } from "./routes/expenses.routes";
 import { moneyRouter } from "./routes/money.routes";
@@ -211,6 +212,8 @@ export function createServer() {
   app.use("/api/v1/projects", projectJobExpensesRouter);
   app.use("/api/v1/projects", projectsRouter);
   app.use("/api/v1/jobs", jobsRouter);
+  // Field offline photo receipt + office review: dark, 404 while off.
+  app.use("/api/v1/field-sync", fieldSyncRouter);
   app.use("/api/v1/jobs/:jobId/expenses", expensesRouter);
   // Money residue (reports / receipt OCR intake / bank sync): dark,
   // each surface flag-OFF by default and 404 while OFF.

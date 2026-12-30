@@ -27,3 +27,14 @@ test("field offline queue stays dark in Vercel Production even when switched on"
     false,
   );
 });
+
+test("field offline queue fence is host-independent (Render production marker)", () => {
+  assert.equal(
+    isFieldOfflineQueueEnabled({ FIELD_OFFLINE_QUEUE_ENABLED: "true", TRADEOS_ENVIRONMENT: "production" }),
+    false,
+  );
+  assert.equal(
+    isFieldOfflineQueueEnabled({ FIELD_OFFLINE_QUEUE_ENABLED: "true", TRADEOS_ENVIRONMENT: "staging" }),
+    true,
+  );
+});
