@@ -4,7 +4,8 @@
  *
  * Everything here ships DARK. Each surface has its own env flag, OFF
  * unless the value is exactly "true":
- *   MONEY_REPORTS_ENABLED, RECEIPT_OCR_INTAKE_ENABLED, BANK_SYNC_ENABLED
+ *   MONEY_REPORTS_ENABLED, RECEIPT_OCR_INTAKE_ENABLED, BANK_SYNC_ENABLED,
+ * MONEY_CSV_IMPORT_ENABLED
  * No external provider, credential, spend, or money movement is wired:
  * receipt intake only parses OCR text the caller already has into a
  * human-review draft, and bank sync has no registered provider adapter,
@@ -61,6 +62,10 @@ export interface ReceiptIntakeDraftDTO {
   totalCents: number | null;
   taxCents: number | null;
   subtotalCents: number | null;
+  /** Detected tender word (visa/cash/...), or null. Review draft only. */
+  paymentMethod: string | null;
+  /** Last 4 digits when the receipt prints them masked; never a full PAN. */
+  cardLast4: string | null;
   confidence: {
     vendor: ReceiptFieldConfidence;
     incurredOn: ReceiptFieldConfidence;
@@ -78,4 +83,36 @@ export interface BankSyncStatusDTO {
   credentialsAccepted: false;
   moneyMovement: false;
   status: "disabled" | "provider_not_configured";
+}
+
+export interface MoneyCsvRowDraft {
+  /** 1-based line in the submitted CSV (header is line 1). */
+  line: number;
+  date: string | null;
+  description: string;
+  /** Signed: negative is money out (expense), positive is money in. */
+  amountCents: number | null;
+  direction: "expense" | "income" | null;
+  category: string | null;
+  /** Stable content hash so a later commit step can dedupe re-imports. */
+  dedupeKey: string;
+  duplicateOfLine: number | null;
+  warnings: string[];
+}
+
+export interface MoneyCsvImportPreviewDTO {
+  /** Always true: parsed rows are never saved without human review. */
+  requiresHumanReview: true;
+  /** Always false: preview creates no expense and moves no money. */
+  createsExpense: false;
+  writesRecords: false;
+  rowCount: number;
+  truncated: boolean;
+  expenseCount: number;
+  expenseTotalCents: number;
+  incomeCount: number;
+  incomeTotalCents: number;
+  duplicateCount: number;
+  warningCount: number;
+  rows: MoneyCsvRowDraft[];
 }

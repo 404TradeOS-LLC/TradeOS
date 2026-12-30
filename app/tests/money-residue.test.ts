@@ -165,3 +165,66 @@ describe("bank sync scaffold fails closed", () => {
     expect(() => moneyReportQuerySchema.parse({ orgId: "org-2" })).toThrow();
   });
 });
+
+describe("parseReceiptOcrText provider-free improvements (Dec 30)", () => {
+  it("reads tax amount after a rate, named dates, tender and masked card", () => {
+    const draft = parseReceiptOcrText([
+      "MENARDS #3312", "1234 Wabash Ave", "Dec 2, 2026 4:15 PM",
+      "Lumber 40.00", "Subtotal 40.00", "Sales Tax 7.00% 2.80",
+      "Amount Paid $42.80", "VISA ****1234",
+    ].join("\n"));
+    expect(draft).toMatchObject({
+      vendor: "MENARDS", incurredOn: "2026-12-02", totalCents: 4280,
+      taxCents: 280, subtotalCents: 4000, paymentMethod: "visa", cardLast4: "1234",
+    });
+    expect(draft.warnings).toEqual([]);
+  });
+
+  it("normalizes OCR digit confusions and derives subtotal with a warning", () => {
+    const draft = parseReceiptOcrText("Jones and Sons\n12-02-26\nTax 2.8O\nTOTAL $42.80");
+    expect(draft).toMatchObject({ incurredOn: "2026-12-02", taxCents: 280, subtotalCents: 4000 });
+    expect(draft.warnings.join(" ")).toMatch(/derived/);
+  });
+
+  it("falls back to largest amount at medium confidence, warned", () => {
+    const draft = parseReceiptOcrText("Shell\nFuel 45.10\nCoffee 2.00");
+    expect(draft.totalCents).toBe(4510);
+    expect(draft.confidence.totalCents).toBe("medium");
+    expect(draft.warnings.join(" ")).toMatch(/largest amount/);
+  });
+});
+
+describe("parseReceiptOcrText bot-review regressions (PR #1778)", () => {
+  it("split-tender footers do not overwrite the purchase total", () => {
+    const draft = parseReceiptOcrText("Store\nTotal 100.00\nCash Total 40.00\nCard Total 60.00");
+    expect(draft.totalCents).toBe(10000);
+  });
+  it("a trailing tax rate is not the tax amount", () => {
+    const draft = parseReceiptOcrText("Store\nSubtotal 40.00\nSales Tax $2.80 (7.00%)\nTotal 42.80");
+    expect(draft.taxCents).toBe(280);
+  });
+  it("a merchant name containing 'Store' is still the vendor", () => {
+    const draft = parseReceiptOcrText("The Container Store\n12/02/2026\nTOTAL 42.80\nVISA ****1234");
+    expect(draft.vendor).toBe("The Container Store");
+  });
+});
+
+describe("parseReceiptOcrText CodeRabbit regressions (PR #1778)", () => {
+  it("spaced percent rate is not the tax amount", () => {
+    expect(parseReceiptOcrText("Store\nTax 2.80 (7.00 %)\nTotal 42.80").taxCents).toBe(280);
+  });
+  it("an invalid date candidate does not shadow the real date", () => {
+    expect(parseReceiptOcrText("Order 12-34-56\n12/02/2026\nTOTAL 42.80").incurredOn)
+      .toBe("2026-12-02");
+  });
+  it("merchant names starting with Store are kept", () => {
+    expect(parseReceiptOcrText("Store Supply Warehouse\n12/02/2026\nTOTAL 42.80").vendor)
+      .toBe("Store Supply Warehouse");
+  });
+  it("accepted-card footers do not override the cash tender", () => {
+    const draft = parseReceiptOcrText(
+      "Store\nTOTAL 42.80\nCash 50.00\nChange 7.20\nWe accept VISA and Mastercard",
+    );
+    expect(draft.paymentMethod).toBe("cash");
+  });
+});

@@ -2925,3 +2925,67 @@ export function reviewAthenaApproval(token: string, approvalId: string, decision
 export function getProjectTaskAssignees(token: string, projectId: string) {
   return apiFetch<{ canAssign: boolean; members: Array<{ userId: string; fullName: string | null; email: string; status: string; role?: string }> }>(`/api/v1/projects/${encodeURIComponent(projectId)}/task-assignees`, { token });
 }
+
+// ------------------------------------------------------------- Money (dark)
+// Reports / CSV-import preview / receipt-OCR draft. Backend flags gate
+// every call (404 while OFF); preview/draft responses write nothing.
+export type { MoneyReport } from "@/lib/money-model";
+import type { MoneyReport as MoneyReportDto } from "@/lib/money-model";
+
+export function getMoneyReport(token: string, from: string, to: string) {
+  const params = new URLSearchParams({ from, to });
+  return apiFetch<MoneyReportDto>(`/api/v1/money/reports/summary?${params}`, { token });
+}
+
+export interface MoneyCsvRowDraft {
+  line: number;
+  date: string | null;
+  description: string;
+  amountCents: number | null;
+  direction: "expense" | "income" | null;
+  category: string | null;
+  dedupeKey: string;
+  duplicateOfLine: number | null;
+  warnings: string[];
+}
+
+export interface MoneyCsvImportPreview {
+  requiresHumanReview: true;
+  createsExpense: false;
+  writesRecords: false;
+  rowCount: number;
+  truncated: boolean;
+  expenseCount: number;
+  expenseTotalCents: number;
+  incomeCount: number;
+  incomeTotalCents: number;
+  duplicateCount: number;
+  warningCount: number;
+  rows: MoneyCsvRowDraft[];
+}
+
+export function previewMoneyCsvImport(token: string, csvText: string) {
+  return apiFetch<MoneyCsvImportPreview>("/api/v1/money/csv-import/preview", {
+    method: "POST", token, body: JSON.stringify({ csvText }),
+  });
+}
+
+export interface ReceiptIntakeDraft {
+  requiresHumanReview: true;
+  createsExpense: false;
+  vendor: string | null;
+  incurredOn: string | null;
+  totalCents: number | null;
+  taxCents: number | null;
+  subtotalCents: number | null;
+  paymentMethod: string | null;
+  cardLast4: string | null;
+  confidence: { vendor: string; incurredOn: string; totalCents: string };
+  warnings: string[];
+}
+
+export function parseReceiptOcr(token: string, ocrText: string) {
+  return apiFetch<ReceiptIntakeDraft>("/api/v1/money/receipt-ocr/intake", {
+    method: "POST", token, body: JSON.stringify({ ocrText }),
+  });
+}
