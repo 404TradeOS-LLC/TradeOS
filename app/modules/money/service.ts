@@ -241,7 +241,12 @@ export function parseReceiptOcrText(ocrText: string): ReceiptIntakeDraftDTO {
     if (/\bsub\s{0,3}-?\s{0,3}total\b/i.test(line)) subtotalCents = cents;
     else if (/\b(tax|vat)\b/i.test(line)) taxCents = cents;
     // Last explicit total wins: receipts print it after line items.
-    else if (/\b(grand\s{1,3}total|total\s{1,3}due|amount\s{1,3}due|balance\s{1,3}due|total)\b/i.test(line)) {
+    // Savings/discount/change footers ("Total savings 5.00") are not the
+    // amount paid; never let them overwrite the payable total.
+    else if (
+      !/\b(savings?|discount|change|tendered|cash|card|points?)\b/i.test(line) &&
+      /\b(grand\s{1,3}total|total\s{1,3}due|amount\s{1,3}due|balance\s{1,3}due|total)\b/i.test(line)
+    ) {
       totalCents = cents;
     }
   }

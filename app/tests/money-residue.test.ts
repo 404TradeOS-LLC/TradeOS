@@ -138,6 +138,9 @@ describe("parseReceiptOcrText", () => {
     expect(draft.incurredOn).toBeNull();
     expect(draft.warnings.join(" ")).toMatch(/does not equal/);
     expect(parseReceiptOcrText("no numbers here").totalCents).toBeNull();
+    expect(
+      parseReceiptOcrText("Store\nTotal 42.80\nTotal savings 5.00").totalCents,
+    ).toBe(4280);
     expect(parseReceiptOcrText("Store\nTotal -5.00").warnings.join(" ")).toMatch(/not positive/);
   });
 });
