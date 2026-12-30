@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Verification helpers for .github/workflows/backup-nightly.yml (dark,
-// dispatch-only; see docs/operations/BACKUP_NIGHTLY_WORKFLOW.md).
+// Verification helpers for .github/workflows/backup-nightly.yml (see
+// docs/operations/BACKUP_NIGHTLY_WORKFLOW.md).
 //
 // Why a script instead of inline shell: the workflow carries identical
 // staging/production job copies, and these checks are exactly the ones
@@ -42,6 +42,19 @@
 //   counts-sql / row-paths-sql
 //       Print the canonical SQL the drill runs against the restored
 //       throwaway database (single source for both drill jobs).
+//   freshness-report --target <staging|production> [--max-age-hours 26]
+//       Read the bucket-root listing on stdin; print one JSON line
+//       naming the newest COMPLETE prefix and its age. Exit 1 when no
+//       complete backup exists or the newest is older than the limit
+//       (the watchdog's no-success-in-26h alert signal).
+//   retention-plan --target <staging|production> --keep-daily <n>
+//       --keep-weekly <n> [--max-delete <n>]
+//       Read the bucket-root listing on stdin; print the dated
+//       prefixes retention may delete, one per line, oldest first.
+//       Planning only — the workflow deletes exactly what is printed
+//       and nothing else. Fail-closed: invalid input, no complete
+//       backup, or a plan larger than --max-delete prints nothing and
+//       exits 2, so a bad listing can never widen into a mass delete.
 
 import { spawn } from "node:child_process";
 import fs from "node:fs";
@@ -166,26 +179,172 @@ const COMPLETE_PREFIX_FILES = Object.freeze([
   "MANIFEST.sha256",
 ]);
 
-export function selectRestorePrefix(lines, target) {
+// Parse a bucket-root `rclone lsf --recursive --files-only` listing
+// into the target's dated prefixes. Only the four known backup files
+// count; anything else in the bucket is invisible here and therefore
+// never selected, reported, or pruned. Prefix timestamps are UTC
+// (the execute job stamps with `date -u`).
+export function parseBackupPrefixes(lines, target) {
   if (!["staging", "production"].includes(target)) return null;
   const prefixPattern = new RegExp(
-    `^(${target}/\\d{4}/\\d{2}/\\d{2}/\\d{6})/(${COMPLETE_PREFIX_FILES.map((f) =>
+    `^(${target}/(\\d{4})/(\\d{2})/(\\d{2})/(\\d{2})(\\d{2})(\\d{2}))/(${COMPLETE_PREFIX_FILES.map((f) =>
       f.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
     ).join("|")})$`,
   );
-  const filesByPrefix = new Map();
+  const byPrefix = new Map();
   for (const raw of lines) {
     const line = String(raw).trim().replace(/^\.\//, "");
     const match = prefixPattern.exec(line);
     if (!match) continue;
-    if (!filesByPrefix.has(match[1])) filesByPrefix.set(match[1], new Set());
-    filesByPrefix.get(match[1]).add(match[2]);
+    const [, prefix, year, month, day, hour, minute, second, file] = match;
+    if (!byPrefix.has(prefix)) {
+      const at = new Date(Date.UTC(+year, +month - 1, +day, +hour, +minute, +second));
+      // Reject impossible stamps (e.g. month 13) that Date.UTC would
+      // silently roll over: an unparseable prefix is never complete,
+      // never fresh, and never prunable.
+      const roundTrips =
+        at.getUTCFullYear() === +year && at.getUTCMonth() === +month - 1 &&
+        at.getUTCDate() === +day && at.getUTCHours() === +hour &&
+        at.getUTCMinutes() === +minute && at.getUTCSeconds() === +second;
+      byPrefix.set(prefix, { prefix, at: roundTrips ? at : null, files: new Set() });
+    }
+    byPrefix.get(prefix).files.add(file);
   }
-  const complete = [...filesByPrefix.entries()]
-    .filter(([, files]) => COMPLETE_PREFIX_FILES.every((f) => files.has(f)))
-    .map(([prefix]) => prefix)
-    .sort();
-  return complete.length > 0 ? complete[complete.length - 1] : null;
+  return [...byPrefix.values()]
+    .map((entry) => ({
+      ...entry,
+      complete: entry.at !== null && COMPLETE_PREFIX_FILES.every((f) => entry.files.has(f)),
+    }))
+    .sort((a, b) => a.prefix.localeCompare(b.prefix));
+}
+
+export function selectRestorePrefix(lines, target) {
+  const prefixes = parseBackupPrefixes(lines, target);
+  if (!prefixes) return null;
+  const complete = prefixes.filter((entry) => entry.complete);
+  return complete.length > 0 ? complete[complete.length - 1].prefix : null;
+}
+
+// ---------------------------------------------------------------------
+// Freshness watchdog + retention planning (D4). The schedule alone
+// does not meet RPO <= 24 h: a silently failing nightly is the same
+// as no backup. The watchdog reports the newest complete prefix age
+// per target; retention keeps the 10 GB free tier from filling with
+// full storage tars while never deleting the newest complete backup.
+// ---------------------------------------------------------------------
+
+export function freshnessReport(lines, target, { maxAgeHours = 26, now = new Date() } = {}) {
+  const prefixes = parseBackupPrefixes(lines, target);
+  if (!prefixes) return { ok: false, reason: "target must be staging or production" };
+  if (!Number.isFinite(maxAgeHours) || maxAgeHours <= 0) {
+    return { ok: false, reason: "max age hours must be a positive number" };
+  }
+  const complete = prefixes.filter((entry) => entry.complete);
+  if (complete.length === 0) {
+    return {
+      ok: false, target, newestCompletePrefix: null, ageHours: null, maxAgeHours,
+      reason: `no complete ${target} backup exists in the bucket`,
+    };
+  }
+  const newest = complete[complete.length - 1];
+  const ageHours = (now.getTime() - newest.at.getTime()) / 3_600_000;
+  // A future-dated newest prefix must never read as fresh: it would
+  // keep the watchdog green while real backups go stale. Same 5 min
+  // clock-skew tolerance as scripts/storage-backup-freshness.mjs.
+  const futureDated = ageHours < -5 / 60;
+  const ok = !futureDated && ageHours <= maxAgeHours;
+  return {
+    ok,
+    target,
+    newestCompletePrefix: newest.prefix,
+    ageHours: Math.round(ageHours * 10) / 10,
+    maxAgeHours,
+    reason: ok
+      ? null
+      : futureDated
+        ? `newest complete ${target} backup is future-dated by ${Math.round(-ageHours * 10) / 10}h (clock skew or forged prefix)`
+        : `newest complete ${target} backup is ${Math.round(ageHours * 10) / 10}h old (limit ${maxAgeHours}h)`,
+  };
+}
+
+const DAY_MS = 86_400_000;
+// Nothing younger than the freshness limit is ever pruned, whatever
+// the keep counts say — a same-day re-run must not delete the backup
+// it just proved, and clock skew must not widen the delete set.
+const RETENTION_MIN_AGE_MS = 26 * 3_600_000;
+// Incomplete prefixes are interrupted uploads. They are kept a week
+// for diagnosis, then pruned only when a newer complete backup
+// exists to fall back to.
+const INCOMPLETE_MIN_AGE_MS = 7 * DAY_MS;
+
+function utcDayStart(date) {
+  return Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate());
+}
+
+function utcWeekStart(date) {
+  // ISO weeks start Monday.
+  const dayStart = utcDayStart(date);
+  const weekday = new Date(dayStart).getUTCDay(); // 0 = Sunday
+  return dayStart - ((weekday + 6) % 7) * DAY_MS;
+}
+
+export function retentionPlan(lines, target, { keepDaily, keepWeekly, maxDelete = 31, now = new Date() } = {}) {
+  const prefixes = parseBackupPrefixes(lines, target);
+  if (!prefixes) return { ok: false, reason: "target must be staging or production", delete: [] };
+  for (const [name, value] of [["keep-daily", keepDaily], ["keep-weekly", keepWeekly], ["max-delete", maxDelete]]) {
+    if (!Number.isInteger(value) || value < 0 || (name !== "keep-weekly" && value === 0)) {
+      return { ok: false, reason: `--${name} must be a ${name === "keep-weekly" ? "non-negative" : "positive"} integer`, delete: [] };
+    }
+  }
+  const complete = prefixes.filter((entry) => entry.complete);
+  if (complete.length === 0) {
+    return { ok: false, reason: `no complete ${target} backup exists; refusing to plan any deletion`, delete: [] };
+  }
+  const newestComplete = complete[complete.length - 1];
+
+  const keep = new Set([newestComplete.prefix]);
+  // Newest complete per UTC day, for today and the previous
+  // keepDaily-1 days.
+  const dailyFloor = utcDayStart(now) - (keepDaily - 1) * DAY_MS;
+  const newestPerDay = new Map();
+  for (const entry of complete) {
+    const day = utcDayStart(entry.at);
+    if (day >= dailyFloor) newestPerDay.set(day, entry.prefix);
+  }
+  for (const prefix of newestPerDay.values()) keep.add(prefix);
+  // Newest complete per ISO week, for this week and the previous
+  // keepWeekly-1 weeks (the longer tail beyond the daily window).
+  if (keepWeekly > 0) {
+    const weeklyFloor = utcWeekStart(now) - (keepWeekly - 1) * 7 * DAY_MS;
+    const newestPerWeek = new Map();
+    for (const entry of complete) {
+      const week = utcWeekStart(entry.at);
+      if (week >= weeklyFloor) newestPerWeek.set(week, entry.prefix);
+    }
+    for (const prefix of newestPerWeek.values()) keep.add(prefix);
+  }
+
+  const toDelete = [];
+  for (const entry of prefixes) {
+    if (keep.has(entry.prefix) || entry.at === null) continue;
+    const ageMs = now.getTime() - entry.at.getTime();
+    if (ageMs < RETENTION_MIN_AGE_MS) continue; // includes future stamps
+    if (!entry.complete) {
+      if (ageMs < INCOMPLETE_MIN_AGE_MS) continue;
+      if (newestComplete.at.getTime() <= entry.at.getTime()) continue;
+    }
+    toDelete.push(entry.prefix);
+  }
+  if (toDelete.length > maxDelete) {
+    return {
+      ok: false,
+      reason:
+        `retention plan would delete ${toDelete.length} ${target} prefixes, over the ` +
+        `--max-delete ${maxDelete} cap; refusing (raise the cap deliberately if this is expected)`,
+      delete: [],
+    };
+  }
+  return { ok: true, target, keep: [...keep].sort(), delete: toDelete.sort() };
 }
 
 // ---------------------------------------------------------------------
@@ -628,9 +787,42 @@ export async function main(argv = process.argv.slice(2), env = process.env, io =
     return 0;
   }
 
+  if (command === "freshness-report") {
+    const text = stdinText ?? fs.readFileSync(0, "utf8");
+    const report = freshnessReport(text.split("\n"), args.target, {
+      maxAgeHours: args["max-age-hours"] === undefined ? 26 : Number(args["max-age-hours"]),
+    });
+    io.log(JSON.stringify(report));
+    if (!report.ok) {
+      io.error(`FAIL: ${report.reason}.`);
+      return 1;
+    }
+    return 0;
+  }
+  if (command === "retention-plan") {
+    const text = stdinText ?? fs.readFileSync(0, "utf8");
+    const plan = retentionPlan(text.split("\n"), args.target, {
+      keepDaily: Number(args["keep-daily"]),
+      keepWeekly: Number(args["keep-weekly"]),
+      maxDelete: args["max-delete"] === undefined ? 31 : Number(args["max-delete"]),
+    });
+    if (!plan.ok) {
+      // Nothing on stdout: the workflow deletes exactly what stdout
+      // names, so a refused plan must name nothing.
+      io.error(`BLOCKED: ${plan.reason}.`);
+      return 2;
+    }
+    for (const prefix of plan.delete) io.log(prefix);
+    io.error(
+      `retention-plan ${plan.target}: keep=${plan.keep.length} delete=${plan.delete.length} ` +
+        "(newest complete backup is always kept).",
+    );
+    return 0;
+  }
+
   io.error(
     "BLOCKED: usage: backup-nightly-verify.mjs " +
-      "<validate-db-identity|snapshot-dump|select-restore-prefix|classify-restore|compare-counts|counts-sql|row-paths-sql> [flags]",
+      "<validate-db-identity|snapshot-dump|select-restore-prefix|classify-restore|compare-counts|counts-sql|row-paths-sql|freshness-report|retention-plan> [flags]",
   );
   return 2;
 }

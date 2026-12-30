@@ -145,6 +145,12 @@ describe("ProjectMessagesService portal side", () => {
       where: { id: "project-1", orgId: "org-1", customerId: "customer-1" },
       select: { id: true, customerId: true },
     });
+    // A1: app-side filter binds history to the exchanged-with customer.
+    expect(mockPrisma.projectMessage.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { orgId: "org-1", projectId: "project-1", customerId: "customer-1" },
+      }),
+    );
     expect(thread.unreadCount).toBe(1);
     expect(mockPrisma.projectMessage.updateMany.mock.calls[0][0].data).toEqual({
       customerReadAt: expect.any(Date),
