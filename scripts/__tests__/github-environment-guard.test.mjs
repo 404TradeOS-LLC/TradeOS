@@ -9,7 +9,11 @@ import { fileURLToPath } from "node:url";
  *
  * Canonical GitHub environments for this repository (see
  * docs/research/github-environment-audit-2026-10-23.md): workflows may
- * reference ONLY `production`, `staging`, and `abc-sandbox`. A new literal
+ * reference ONLY `production`, `staging`, `abc-sandbox`, and
+ * `backup-production` (nightly backup job only: main-only branch
+ * policy, no required reviewers — the reviewer-gated `production`
+ * environment cannot serve a schedule; see
+ * docs/operations/BACKUP_NIGHTLY_WORKFLOW.md). A new literal
  * name in a workflow makes GitHub auto-create an unprotected environment
  * on first run.
  *
@@ -19,7 +23,7 @@ import { fileURLToPath } from "node:url";
  * jest copy lives at app/tests/github-environment-guard.test.ts. The two
  * implementations are intentionally identical in logic — keep them in sync.
  */
-const CANONICAL_ENVIRONMENTS = new Set(["production", "staging", "abc-sandbox"]);
+const CANONICAL_ENVIRONMENTS = new Set(["production", "staging", "abc-sandbox", "backup-production"]);
 
 const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const WORKFLOWS_DIR = path.join(repositoryRoot, ".github", "workflows");
