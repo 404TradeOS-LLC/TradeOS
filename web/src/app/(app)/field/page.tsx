@@ -6,6 +6,8 @@ import { FieldNoteForm } from "@/components/field/field-note-form";
 import { FieldConnectivityNotice } from "@/components/field/field-connectivity-notice";
 import { FieldServiceWorkerRegistration } from "@/components/field/field-service-worker-registration";
 import { isFieldOfflineQueueEnabled } from "@/lib/field-offline-config";
+import { isFieldTargetEnabled } from "@/lib/field-target-config";
+import { FieldSyncCenter } from "@/components/field/field-sync-center";
 import { JobExpenseSection } from "@/components/field/job-expense-section";
 import { StatusBadge } from "@/components/shared/status-badge";
 import { LifecycleLine } from "@/components/motion/lifecycle-line";
@@ -156,6 +158,10 @@ export default async function FieldPage({
   // production. Gate off = shipped field behavior, nothing advertised.
   const offlineQueueEnabled =
     isFieldOfflineQueueEnabled() && Boolean(settings.currentUserId);
+  // Dark TARGET slice (2026-12-29): sync center (Field Today) behind
+  // its own flag; gate off = no surface, nothing advertised.
+  const fieldTargetEnabled =
+    isFieldTargetEnabled() && Boolean(settings.currentUserId);
   const addressLink = mapsHref(selectedJob?.serviceAddress ?? null);
   // Job progress renders only for linear-progression statuses. Paused,
   // unscheduled, and cancelled have no progression position, so the
@@ -186,6 +192,10 @@ export default async function FieldPage({
           <FieldServiceWorkerRegistration />
           <FieldConnectivityNotice userScope={settings.currentUserId ?? ""} />
         </>
+      ) : null}
+
+      {fieldTargetEnabled ? (
+        <FieldSyncCenter userScope={settings.currentUserId ?? ""} />
       ) : null}
 
       {updated ? (
