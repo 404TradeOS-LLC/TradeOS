@@ -182,3 +182,15 @@ or deployed by this slice.
 4. **Retention/conflict policy:** 7-day stale park and park-and-review
    on conflict are the built defaults; confirm or change before
    enablement.
+
+## Update — 2026-12-30 Lane B remainder
+
+Decision 5 (photo/document upload retry) is built: failed files stay held
+in the upload form with a per-file retry that re-sends only the failures;
+the selection clears only when nothing failed, so a retry can neither
+force a re-pick nor duplicate a success. This is live behavior, not
+gated — it changes no offline promise. Still Billy's: scope promise
+(task status/transitions/expenses/photos queueing), cached-payload vs
+generic shell, enablement + staging airplane-mode proof, retention
+policy. Notes-only v1 + dedupe + SW foundation remain dark behind
+`FIELD_OFFLINE_QUEUE_ENABLED` (hard-off in production).
