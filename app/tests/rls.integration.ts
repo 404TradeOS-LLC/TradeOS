@@ -6089,6 +6089,168 @@ describe("live organization row-level security", () => {
     });
   });
 
+  describe("field sync records RLS (offline photo queue, dark)", () => {
+    it("enforces org scope, authored-as-self inserts, office-only review, no delete", async () => {
+      // field_sync_records (20261230140000): staff org-scoped reads
+      // (portal excluded), insert as the session user with project/job
+      // in-org (technicians need an active assignment), update only
+      // office roles and only review state (trigger), no DELETE.
+      const recordA = randomUUID();
+      const recordB = randomUUID();
+      const hash = "a".repeat(64);
+      await adminClient.fieldSyncRecord.createMany({
+        data: [
+          {
+            id: recordA, orgId: orgA, submittedById: technicianUser,
+            clientMutationId: randomUUID(), kind: "photo", projectId: projectA, jobId: jobA,
+            label: "Org A field photo", contentHash: hash, byteSize: 1024,
+            mimeType: "image/jpeg", status: "parked",
+            parkedReason: "Job completed while offline.",
+            queuedAt: new Date("2026-12-30T12:00:00.000Z"),
+          },
+          {
+            id: recordB, orgId: orgB, submittedById: otherUser,
+            clientMutationId: randomUUID(), kind: "photo", projectId: projectB, jobId: jobB,
+            label: "Org B field photo", contentHash: hash, byteSize: 1024,
+            mimeType: "image/jpeg", status: "accepted",
+            queuedAt: new Date("2026-12-30T12:00:00.000Z"),
+          },
+        ],
+      });
+      try {
+        const staffView = await inSession(adminUser, orgA, "admin", async () =>
+          currentTransaction().fieldSyncRecord.findMany(),
+        );
+        expect(staffView.map((row) => row.id)).toEqual([recordA]);
+        const foreignView = await inSession(otherUser, orgB, "owner", async () =>
+          currentTransaction().fieldSyncRecord.findMany(),
+        );
+        expect(foreignView.map((row) => row.id)).toEqual([recordB]);
+        // Portal sessions never see field receipts.
+        const portalView = await runWithPortalDatabaseSession(
+          appClient,
+          { sessionId: randomUUID(), accessTokenId: randomUUID(), orgId: orgA, customerId: customerA },
+          async () => currentTransaction().fieldSyncRecord.findMany(),
+        );
+        expect(portalView).toEqual([]);
+
+        // Assigned technician inserts as themselves on their job.
+        const techRecord = randomUUID();
+        const inserted = await inSession(technicianUser, orgA, "technician", async () =>
+          currentTransaction().fieldSyncRecord.create({
+            data: {
+              id: techRecord, orgId: orgA, submittedById: technicianUser,
+              clientMutationId: randomUUID(), kind: "photo", projectId: projectA, jobId: jobA,
+              label: "Tech photo", contentHash: hash, byteSize: 2048,
+              mimeType: "image/jpeg", status: "accepted",
+              queuedAt: new Date("2026-12-30T13:00:00.000Z"),
+            },
+          }),
+        );
+        expect(inserted.id).toBe(techRecord);
+        // ...but cannot author as another user, or into the other org.
+        await expect(
+          inSession(technicianUser, orgA, "technician", async () =>
+            currentTransaction().fieldSyncRecord.create({
+              data: {
+                orgId: orgA, submittedById: adminUser,
+                clientMutationId: randomUUID(), kind: "photo", projectId: projectA, jobId: jobA,
+                label: "Spoof", contentHash: hash, byteSize: 1,
+                mimeType: "image/jpeg", status: "accepted",
+                queuedAt: new Date(),
+              },
+            }),
+          ),
+        ).rejects.toThrow();
+        await expect(
+          inSession(adminUser, orgA, "admin", async () =>
+            currentTransaction().fieldSyncRecord.create({
+              data: {
+                orgId: orgB, submittedById: adminUser,
+                clientMutationId: randomUUID(), kind: "photo", projectId: projectB, jobId: jobB,
+                label: "Cross-org", contentHash: hash, byteSize: 1,
+                mimeType: "image/jpeg", status: "accepted",
+                queuedAt: new Date(),
+              },
+            }),
+          ),
+        ).rejects.toThrow();
+        // Viewer cannot insert receipts.
+        await expect(
+          inSession(viewerUser, orgA, "viewer", async () =>
+            currentTransaction().fieldSyncRecord.create({
+              data: {
+                orgId: orgA, submittedById: viewerUser,
+                clientMutationId: randomUUID(), kind: "photo", projectId: projectA, jobId: jobA,
+                label: "Viewer photo", contentHash: hash, byteSize: 1,
+                mimeType: "image/jpeg", status: "accepted",
+                queuedAt: new Date(),
+              },
+            }),
+          ),
+        ).rejects.toThrow();
+
+        // Technician cannot review; office applies; receipt fields immutable.
+        await expect(
+          inSession(technicianUser, orgA, "technician", async () =>
+            currentTransaction().fieldSyncRecord.update({
+              where: { id: recordA },
+              data: { status: "applied" },
+            }),
+          ),
+        ).rejects.toThrow();
+        const applied = await inSession(adminUser, orgA, "admin", async () =>
+          currentTransaction().fieldSyncRecord.update({
+            where: { id: recordA },
+            data: { status: "applied", reviewedById: adminUser, reviewedAt: new Date() },
+          }),
+        );
+        expect(applied.status).toBe("applied");
+        await expect(
+          inSession(adminUser, orgA, "admin", async () =>
+            currentTransaction().fieldSyncRecord.update({
+              where: { id: recordA },
+              data: { contentHash: "b".repeat(64) },
+            }),
+          ),
+        ).rejects.toThrow();
+        // Discard without a reason violates the check constraint.
+        await expect(
+          inSession(adminUser, orgA, "admin", async () =>
+            currentTransaction().fieldSyncRecord.update({
+              where: { id: techRecord },
+              data: { status: "discarded" },
+            }),
+          ),
+        ).rejects.toThrow();
+        // No DELETE policy for anyone.
+        await expect(
+          inSession(adminUser, orgA, "admin", async () =>
+            currentTransaction().fieldSyncRecord.delete({ where: { id: recordA } }),
+          ),
+        ).rejects.toThrow();
+
+        // project_files dedupe columns: org stamp must match the project.
+        await expect(
+          inSession(adminUser, orgA, "admin", async () =>
+            currentTransaction().projectFile.create({
+              data: {
+                orgId: orgB, clientMutationId: randomUUID(), contentHash: hash,
+                projectId: projectA, fileType: "photo",
+                fileUrl: "https://example.supabase.co/storage/v1/object/authenticated/project-files/x.jpg",
+                fileName: "x.jpg",
+              },
+            }),
+          ),
+        ).rejects.toThrow();
+      } finally {
+        await adminClient.fieldSyncRecord.deleteMany({
+          where: { orgId: { in: [orgA, orgB] } },
+        });
+      }
+    });
+  });
+
 });
 
 function inSession<T>(userId: string, orgId: string, role: SupportedRole, operation: () => Promise<T>): Promise<T> {
