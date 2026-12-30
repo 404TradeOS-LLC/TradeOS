@@ -21,6 +21,15 @@ related_docs:
   secrets, no production mutation. S096 DONE on merge
   (merged=DONE); first retained nightly/RC run post-hoc. S098 next
   in lane D. Details: `docs/testing/S096_SCHEDULED_FULL_REGRESSION.md`.
+## S096 + S098 DONE — integration batch merged (2026-12-30, lane D)
+
+- PR #1789 merged squash `0e613cb1f` (S096 #1784 + S098 #1786,
+  both green exact-head, superseded/closed with containment).
+  S096/S098 DONE (merged=DONE); post-hoc owed: first retained
+  nightly/RC run, retained staging s098 run, dispatcher fixture
+  provisioning (Billy) for the dispatcher leg. Render staging
+  sync + root 200 verification follows in lane D report.
+
 ## S098 multi-role evidence implemented (2026-12-30, lane D)
 
 - Bounded `s098` beta-evidence scenario: owner/admin/dispatcher/
