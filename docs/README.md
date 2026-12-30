@@ -77,6 +77,9 @@ related_code:
 
 # TradeOS Documentation
 
+S096/S098 DONE (2026-12-30): integration batch PR #1789 merged as squash `0e613cb1f`; retained nightly/RC run (S096) and retained staging s098 run + dispatcher-fixture provisioning (S098) are post-hoc certification, recorded in `docs/SPRINT_BACKLOG.md`.
+
+
 S096 update (2026-12-30, lane D): scheduled full-regression evidence implemented — nightly cron + release-candidate dispatch with exact-SHA identity guard, identity/app-unit/integration-RLS/migration/browser/web jobs, redacted diagnostics + run manifests (`scripts/s096-regression.mjs`), stale artifacts fail, flaky ownership explicit, read-only/no secrets/no production mutation. DONE on merge (merged=DONE); first retained nightly/RC run is post-hoc certification. Contract: `docs/testing/S096_SCHEDULED_FULL_REGRESSION.md`.
 S098 update (2026-12-30, lane D): multi-role multi-viewport contractor evidence implemented as bounded `s098` beta-evidence scenario (owner/admin/dispatcher/technician/customer matrix, console/network + credential scan + tenant denial, validator-gated; dispatcher fixture unprovisioned = exact gap, retained staging run post-hoc). DONE flip follows merge (merged=DONE). Contract: `docs/testing/S098_MULTI_ROLE_EVIDENCE.md`.
 
