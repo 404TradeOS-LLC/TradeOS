@@ -248,7 +248,11 @@ export function freshnessReport(lines, target, { maxAgeHours = 26, now = new Dat
   }
   const newest = complete[complete.length - 1];
   const ageHours = (now.getTime() - newest.at.getTime()) / 3_600_000;
-  const ok = ageHours <= maxAgeHours;
+  // A future-dated newest prefix must never read as fresh: it would
+  // keep the watchdog green while real backups go stale. Same 5 min
+  // clock-skew tolerance as scripts/storage-backup-freshness.mjs.
+  const futureDated = ageHours < -5 / 60;
+  const ok = !futureDated && ageHours <= maxAgeHours;
   return {
     ok,
     target,
@@ -257,7 +261,9 @@ export function freshnessReport(lines, target, { maxAgeHours = 26, now = new Dat
     maxAgeHours,
     reason: ok
       ? null
-      : `newest complete ${target} backup is ${Math.round(ageHours * 10) / 10}h old (limit ${maxAgeHours}h)`,
+      : futureDated
+        ? `newest complete ${target} backup is future-dated by ${Math.round(-ageHours * 10) / 10}h (clock skew or forged prefix)`
+        : `newest complete ${target} backup is ${Math.round(ageHours * 10) / 10}h old (limit ${maxAgeHours}h)`,
   };
 }
 

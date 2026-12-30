@@ -1,12 +1,16 @@
 # Backup workflow (DB + storage → R2, age-encrypted) — nightly, enablement-gated
 
 Status: **built dark Dec 27, 2026; schedule/alert/retention +
-pg_dump pin added Dec 29 in a held draft PR; not enabled.** No
-secrets placed, no R2 bucket created, nothing has run. The nightly
-schedule only exists once that PR merges to main, and it merges
-only after Billy's clicks below plus a green manual drill —
-merging IS turning the cron on. Until then RPO ≤ 24 h is **not**
-met; this is still a manual backup tool. Targets (approved Dec 26): production DB +
+pg_dump pin added Dec 29; not enabled.** No secrets placed, no R2
+bucket created, nothing has run. Merging the schedule PR to main
+does **not** turn the cron on: every scheduled job is gated on the
+repository variable `BACKUP_NIGHTLY_ENABLED == 'true'`, and while
+it is absent the cron fires with every job skipped (no production
+run, no failure, no alert). That lets the pin + environment split
+land first, so the manual drill below runs against the real
+workflow from main; Billy sets the variable only after the drill
+passes green. Until then RPO ≤ 24 h is **not** met; this is still
+a manual backup tool. Targets (approved Dec 26): production DB +
 storage objects RPO ≤ 24 h / RTO ≤ 4 h; PITR remains the hard gate
 before outside contractors. Destination choice and free-tier sizing:
 backup-destination scope packet (Dec 27) — Cloudflare R2 primary
@@ -86,17 +90,23 @@ verify failure, or upload failure is a non-zero BLOCKED/FAIL with
 names/sizes/counts/hashes only — secret values are never printed,
 and plaintext dumps/exports never leave the runner.
 
-Schedule + alerting (Dec 29): nightly cron 06:17 UTC executes both
-targets; a watchdog cron at 08:47 UTC checks the newest **complete**
-backup per target is ≤ 26 h old (`freshness-report`) and opens or
+Schedule + alerting (Dec 29, dark-gated Dec 30): nightly cron
+06:17 UTC executes both targets and a watchdog cron at 08:47 UTC
+checks the newest **complete** backup per target is ≤ 26 h old
+(`freshness-report`, future-dated prefixes rejected) and opens or
 updates one deduped `[backup] Nightly backup stale or missing
 (26 h RPO)` issue when it is not; a failed scheduled backup job
 opens/updates `[backup] Nightly backup run failed` the same way.
-Manual dispatch failures do not open issues (the dispatcher is
-watching). The `pg_dump` client is pinned to PostgreSQL 17 from
-PGDG in all four jobs, with a major-version assertion — the
-ubuntu-latest default client aborts against a PG17 server, and a
-17 client also dumps older servers.
+All four scheduled jobs require `BACKUP_NIGHTLY_ENABLED=true`;
+manual dispatch does not. Manual dispatch failures do not open
+issues (the dispatcher is watching). Bucket-size reporting is
+best-effort and never suppresses an alert. The `pg_dump` client is
+pinned to PostgreSQL 17 from PGDG in all four jobs, called by
+explicit path (`/usr/lib/postgresql/17/bin`, prepended to `PATH`)
+with a major-version assertion — bare `pg_dump` is a `pg_wrapper`
+link to the default cluster's client, and the ubuntu-latest
+default aborts against a PG17 server; a 17 client also dumps
+older servers.
 
 ## Billy's clicks to enable (in order)
 
@@ -116,7 +126,9 @@ ubuntu-latest default client aborts against a PG17 server, and a
    what lets the nightly schedule back up production unattended —
    the `production` environment's reviewer click would pend every
    scheduled run. The branch policy is not optional: without it any
-   branch could read the production backup secrets. (The drill
+   branch could read the production backup secrets, and an
+   auto-created environment has no branch policy — create it this
+   way **before** placing production secrets in it. (The drill
    stays on reviewer-gated `production`.)
 6. Place the secrets himself (values never in chat). The three
    per-target values differ between staging and production, so they
@@ -127,29 +139,41 @@ ubuntu-latest default client aborts against a PG17 server, and a
    pooler 6543 breaks `pg_dump`), `BACKUP_SUPABASE_URL`,
    `BACKUP_SUPABASE_SERVICE_ROLE_KEY`. Do not place those three as
    repo secrets: one repo-level set can only ever match one target,
-   and the other target then fails the ref check. The five shared
-   values may be repo secrets (Settings → Secrets and variables →
-   Actions), or duplicated per environment: `BACKUP_AGE_RECIPIENT`,
+   and the other target then fails the ref check. Of the five
+   shared values, the four R2 values **must** be repo secrets
+   (Settings → Secrets and variables → Actions) —
    `BACKUP_R2_ACCESS_KEY_ID`, `BACKUP_R2_SECRET_ACCESS_KEY`,
-   `BACKUP_R2_ENDPOINT`, `BACKUP_R2_BUCKET`. Optionally
-   `BACKUP_AGE_IDENTITY` per environment for the drill job
-   (`staging` / `production`, matching the drill jobs).
-7. Dispatch from main: staging `dry-run` → staging `execute` →
+   `BACKUP_R2_ENDPOINT`, `BACKUP_R2_BUCKET` — because the
+   freshness-watchdog job declares no environment (a reviewer gate
+   would pend it nightly), so per-environment-only copies would
+   resolve empty there and the stale-backup alert could never
+   fire; environment jobs inherit repo secrets, so one set serves
+   every job. `BACKUP_AGE_RECIPIENT` may be a repo secret or
+   duplicated per environment. Optionally `BACKUP_AGE_IDENTITY`
+   per environment for the drill job (`staging` / `production`,
+   matching the drill jobs).
+7. Dispatch from main (the schedule PR has already merged dark, so
+   main carries the PG17 pin and the `backup-production` split;
+   `BACKUP_NIGHTLY_ENABLED` is still unset, so nothing runs on
+   schedule meanwhile): staging `dry-run` → staging `execute` →
    staging `restore-verify` → production `dry-run` → production
    `execute` → production `restore-verify` (environment approval
    on the drill). Time the drill against RTO ≤ 4 h by hand.
-8. Only after the green drill: merge the held schedule/alert/
-   retention PR (removing its `status:do-not-merge` hold). That
-   merge turns the nightly cron + watchdog on; RPO ≤ 24 h counts
-   as met only after the first scheduled night lands green with
-   the watchdog quiet. A backup is not "done" until the first
-   drill passes.
+8. Only after the green drill: Billy sets the repository variable
+   `BACKUP_NIGHTLY_ENABLED` to `true` (repo → Settings → Secrets
+   and variables → Actions → Variables). That — not the merge —
+   turns the nightly cron + watchdog on; RPO ≤ 24 h counts as met
+   only after the first scheduled night lands green with the
+   watchdog quiet. A backup is not "done" until the first drill
+   passes. Unsetting the variable (or setting it to anything but
+   `true`) stops the schedule again without a code change.
 
 ## Known limits of v1
 
-- Schedule, alerting, and retention pruning exist in the held
-  Dec 29 PR but do nothing until it merges after a green drill
-  (step 8). Retention defaults assume the storage tar stays well
+- Schedule, alerting, and retention pruning merge dark and do
+  nothing on schedule until Billy sets `BACKUP_NIGHTLY_ENABLED=true`
+  after a green drill (step 8). Retention defaults assume the
+  storage tar stays well
   under ~700 MB; the 7 GB bucket warning is the signal to tighten
   the keep counts.
 - The restore-verify drill ends with the freshness checker at its

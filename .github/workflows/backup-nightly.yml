@@ -1,14 +1,20 @@
 name: Backup (DB + storage, encrypted, nightly)
 
-# Enablement gate (Billy, Dec 26-29, 2026): this schedule/alert/
-# retention follow-up merges ONLY after Billy enables R2, places the
-# secrets himself, and the first manual staging + production
-# execute + restore-verify drill passes green (docs/operations/
-# BACKUP_NIGHTLY_WORKFLOW.md). Merging this file to main IS the
-# approval that turns the nightly cron on — schedules only run from
-# the default branch, so the held draft PR changes nothing live.
-# Until then a manual dispatch fails closed (BLOCKED, names only)
-# while any required secret is absent. Nothing here creates secrets
+# Enablement gate (Billy, Dec 26-30, 2026): merging this file to
+# main does NOT turn the nightly cron on. Every scheduled job
+# (both backups, the failure alert, the freshness watchdog) is
+# gated on the repository variable BACKUP_NIGHTLY_ENABLED == 'true';
+# while it is absent or any other value the cron fires and every
+# job is skipped — no run against production, no failure, no alert
+# issue. Manual dispatch is unaffected, which is what makes the
+# enablement sequence possible: merge dark (pin + environment split
+# land first), Billy enables R2 and places the secrets himself,
+# the manual staging + production execute + restore-verify drill
+# passes green from main, and only then Billy sets
+# BACKUP_NIGHTLY_ENABLED=true (docs/operations/
+# BACKUP_NIGHTLY_WORKFLOW.md). A manual dispatch fails closed
+# (BLOCKED, names only) while any required secret is absent.
+# Nothing here creates secrets
 # or signs up for anything. The source side is read-only (pg_dump +
 # the #1654 storage exporter); the destination side adds new dated
 # objects to the backup bucket and, after a successful upload only,
@@ -39,16 +45,23 @@ name: Backup (DB + storage, encrypted, nightly)
 # backup job is read-only against production and writes only to the
 # R2 bucket; the restore-verify drill, which decrypts a production
 # backup in CI, stays on the reviewer-gated `production`
-# environment. Founder approval for scheduled production export is
-# the merge of this PR plus that environment setup.
+# environment (Billy creates `backup-production` before placing
+# production secrets in it; an auto-created environment has no
+# branch policy). Founder approval for scheduled production export
+# is Billy setting BACKUP_NIGHTLY_ENABLED=true after the drill.
 #   BACKUP_DATABASE_URL        session-pooler Postgres URL (port 5432;
 #                              transaction pooler 6543 breaks pg_dump)
 #   BACKUP_SUPABASE_URL        https://<ref>.supabase.co
 #   BACKUP_SUPABASE_SERVICE_ROLE_KEY
-# Shared values (same for both targets) may be repo secrets
-# (Settings -> Secrets and variables -> Actions), or duplicated per
-# environment:
-#   BACKUP_AGE_RECIPIENT       age1... public key
+# Shared values (same for both targets):
+#   BACKUP_AGE_RECIPIENT       age1... public key; repo secret, or
+#                              duplicated per environment
+# The four R2 values MUST be repo secrets (Settings -> Secrets and
+# variables -> Actions): the freshness-watchdog job declares no
+# environment (a reviewer gate would pend it nightly), so values
+# stored only per environment resolve empty there and the
+# stale-backup alert could never fire. Environment jobs inherit
+# repo secrets, so one repo-level set serves every job:
 #   BACKUP_R2_ACCESS_KEY_ID / BACKUP_R2_SECRET_ACCESS_KEY (bucket-scoped)
 #   BACKUP_R2_ENDPOINT         https://<account-id>.r2.cloudflarestorage.com
 #   BACKUP_R2_BUCKET           e.g. tradeos-backups
@@ -65,7 +78,8 @@ name: Backup (DB + storage, encrypted, nightly)
 #   production job bodies are intentionally identical copies; edit
 #   both when changing steps. Per-target differences live in job env
 #   (TARGET, retention keep counts), never in step text.
-# - Nightly schedule 06:17 UTC (~01:17 EST) executes BOTH targets;
+# - Nightly schedule 06:17 UTC (~01:17 EST) executes BOTH targets
+#   once BACKUP_NIGHTLY_ENABLED=true (see enablement gate above);
 #   the watchdog cron 08:47 UTC checks the newest complete backup per
 #   target is <= 26 h old and opens/updates ONE deduped alert issue
 #   when it is not (or when a scheduled backup job fails). A schedule
@@ -80,15 +94,18 @@ name: Backup (DB + storage, encrypted, nightly)
 # - pg_dump client is pinned to PostgreSQL 17 from PGDG (D3): the
 #   ubuntu-latest default client is older and aborts against a PG17
 #   server; a 17 client also dumps older servers, so the pin is safe
-#   in both directions. The install step asserts the major version.
+#   in both directions. The install step calls the 17 binary by
+#   explicit path (/usr/lib/postgresql/17/bin) and prepends it to
+#   PATH for later steps: bare `pg_dump` is a pg_wrapper link that
+#   runs the default cluster's client, not necessarily 17.
 # - Dispatch mode defaults to dry-run (inventory + connectivity
 #   only); the schedule always executes.
 # - Production export passes the exporter's gate in every mode:
 #   dry-run listing passes --founder-approved + --confirm-source-ref
 #   (the exporter requires both for any production access), execute
 #   adds --execute. Founder approval is Billy's dispatch for manual
-#   runs, and the merge of the schedule PR + `backup-production`
-#   environment setup for nightly runs.
+#   runs, and Billy setting BACKUP_NIGHTLY_ENABLED=true (after the
+#   green drill) for nightly runs.
 # - Absent secret, ref mismatch, verify failure, or upload failure is
 #   a non-zero BLOCKED/FAIL, never a skip-as-pass. Secret values are
 #   never printed; logs carry names, sizes, counts, hashes only.
@@ -150,7 +167,8 @@ jobs:
   backup-staging:
     name: Backup staging DB + storage to R2 (age-encrypted)
     if: >-
-      (github.event_name == 'schedule' && github.event.schedule == '17 6 * * *') ||
+      (github.event_name == 'schedule' && github.event.schedule == '17 6 * * *' &&
+       vars.BACKUP_NIGHTLY_ENABLED == 'true') ||
       (github.event_name == 'workflow_dispatch' && inputs.target == 'staging' && inputs.mode != 'restore-verify')
     runs-on: ubuntu-latest
     environment: staging
@@ -235,11 +253,17 @@ jobs:
           sudo apt-get install -y -qq age rclone postgresql-common
           sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
           sudo apt-get install -y -qq postgresql-client-17
-          age --version; rclone version | head -1; pg_dump --version
-          pg_dump --version | grep -Eq '\(PostgreSQL\) 17\.' || {
+          # Bare pg_dump is a pg_wrapper link that runs the default
+          # cluster's client (not necessarily 17); call the pinned
+          # binary by explicit path and put it first on PATH for
+          # every later step (pg_dump/pg_restore/psql/pg_isready).
+          pg17_bin=/usr/lib/postgresql/17/bin
+          age --version; rclone version | head -1; "$pg17_bin/pg_dump" --version
+          "$pg17_bin/pg_dump" --version | grep -Eq '\(PostgreSQL\) 17\.' || {
             echo "::error::BLOCKED: pg_dump is not major 17 (D3 pin failed); refusing to dump with an unpinned client."
             exit 1
           }
+          echo "$pg17_bin" >> "$GITHUB_PATH"
 
       - name: Dry-run — inventory + connectivity only, writes nothing
         if: env.MODE == 'dry-run'
@@ -341,16 +365,23 @@ jobs:
             echo "Pruning $prefix"
             rclone purge "r2:$BACKUP_R2_BUCKET/$prefix"
           done < "$plan"
-          bytes="$(rclone size "r2:$BACKUP_R2_BUCKET" --json | node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>console.log(JSON.parse(d).bytes))')"
-          echo "Bucket size: $bytes bytes (free tier 10 GB, warn over 7 GB)."
-          if [ "$bytes" -gt 7000000000 ]; then
+          # Bucket size is a warning signal only: best-effort, so a
+          # size/parse failure never fails a job whose backup (or
+          # stale alert, in the watchdog) already succeeded.
+          bytes="unavailable"
+          if size_json="$(rclone size "r2:$BACKUP_R2_BUCKET" --json)"; then
+            bytes="$(node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>console.log(JSON.parse(d).bytes))' <<< "$size_json")" || bytes="unavailable"
+          fi
+          echo "Bucket size: $bytes (free tier 10 GB, warn over 7 GB)."
+          if [ "$bytes" != "unavailable" ] && [ "$bytes" -gt 7000000000 ]; then
             echo "::warning::Backup bucket is over 7 GB of the 10 GB R2 free tier; tighten retention or expect the \$1 billing alert."
           fi
 
   backup-production:
     name: Backup production DB + storage to R2 (age-encrypted)
     if: >-
-      (github.event_name == 'schedule' && github.event.schedule == '17 6 * * *') ||
+      (github.event_name == 'schedule' && github.event.schedule == '17 6 * * *' &&
+       vars.BACKUP_NIGHTLY_ENABLED == 'true') ||
       (github.event_name == 'workflow_dispatch' && inputs.target == 'production' && inputs.mode != 'restore-verify')
     runs-on: ubuntu-latest
     # No required reviewers (nightly schedule); main-only branch
@@ -437,11 +468,17 @@ jobs:
           sudo apt-get install -y -qq age rclone postgresql-common
           sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
           sudo apt-get install -y -qq postgresql-client-17
-          age --version; rclone version | head -1; pg_dump --version
-          pg_dump --version | grep -Eq '\(PostgreSQL\) 17\.' || {
+          # Bare pg_dump is a pg_wrapper link that runs the default
+          # cluster's client (not necessarily 17); call the pinned
+          # binary by explicit path and put it first on PATH for
+          # every later step (pg_dump/pg_restore/psql/pg_isready).
+          pg17_bin=/usr/lib/postgresql/17/bin
+          age --version; rclone version | head -1; "$pg17_bin/pg_dump" --version
+          "$pg17_bin/pg_dump" --version | grep -Eq '\(PostgreSQL\) 17\.' || {
             echo "::error::BLOCKED: pg_dump is not major 17 (D3 pin failed); refusing to dump with an unpinned client."
             exit 1
           }
+          echo "$pg17_bin" >> "$GITHUB_PATH"
 
       - name: Dry-run — inventory + connectivity only, writes nothing
         if: env.MODE == 'dry-run'
@@ -543,9 +580,15 @@ jobs:
             echo "Pruning $prefix"
             rclone purge "r2:$BACKUP_R2_BUCKET/$prefix"
           done < "$plan"
-          bytes="$(rclone size "r2:$BACKUP_R2_BUCKET" --json | node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>console.log(JSON.parse(d).bytes))')"
-          echo "Bucket size: $bytes bytes (free tier 10 GB, warn over 7 GB)."
-          if [ "$bytes" -gt 7000000000 ]; then
+          # Bucket size is a warning signal only: best-effort, so a
+          # size/parse failure never fails a job whose backup (or
+          # stale alert, in the watchdog) already succeeded.
+          bytes="unavailable"
+          if size_json="$(rclone size "r2:$BACKUP_R2_BUCKET" --json)"; then
+            bytes="$(node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>console.log(JSON.parse(d).bytes))' <<< "$size_json")" || bytes="unavailable"
+          fi
+          echo "Bucket size: $bytes (free tier 10 GB, warn over 7 GB)."
+          if [ "$bytes" != "unavailable" ] && [ "$bytes" -gt 7000000000 ]; then
             echo "::warning::Backup bucket is over 7 GB of the 10 GB R2 free tier; tighten retention or expect the \$1 billing alert."
           fi
 
@@ -623,11 +666,17 @@ jobs:
           sudo apt-get install -y -qq age rclone postgresql-common
           sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
           sudo apt-get install -y -qq postgresql-client-17
-          age --version; rclone version | head -1; pg_dump --version
-          pg_dump --version | grep -Eq '\(PostgreSQL\) 17\.' || {
+          # Bare pg_dump is a pg_wrapper link that runs the default
+          # cluster's client (not necessarily 17); call the pinned
+          # binary by explicit path and put it first on PATH for
+          # every later step (pg_dump/pg_restore/psql/pg_isready).
+          pg17_bin=/usr/lib/postgresql/17/bin
+          age --version; rclone version | head -1; "$pg17_bin/pg_dump" --version
+          "$pg17_bin/pg_dump" --version | grep -Eq '\(PostgreSQL\) 17\.' || {
             echo "::error::BLOCKED: pg_dump is not major 17 (D3 pin failed); refusing to dump with an unpinned client."
             exit 1
           }
+          echo "$pg17_bin" >> "$GITHUB_PATH"
 
       - name: Download latest backup, decrypt, restore, verify
         shell: bash
@@ -803,11 +852,17 @@ jobs:
           sudo apt-get install -y -qq age rclone postgresql-common
           sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
           sudo apt-get install -y -qq postgresql-client-17
-          age --version; rclone version | head -1; pg_dump --version
-          pg_dump --version | grep -Eq '\(PostgreSQL\) 17\.' || {
+          # Bare pg_dump is a pg_wrapper link that runs the default
+          # cluster's client (not necessarily 17); call the pinned
+          # binary by explicit path and put it first on PATH for
+          # every later step (pg_dump/pg_restore/psql/pg_isready).
+          pg17_bin=/usr/lib/postgresql/17/bin
+          age --version; rclone version | head -1; "$pg17_bin/pg_dump" --version
+          "$pg17_bin/pg_dump" --version | grep -Eq '\(PostgreSQL\) 17\.' || {
             echo "::error::BLOCKED: pg_dump is not major 17 (D3 pin failed); refusing to dump with an unpinned client."
             exit 1
           }
+          echo "$pg17_bin" >> "$GITHUB_PATH"
 
       - name: Download latest backup, decrypt, restore, verify
         shell: bash
@@ -916,6 +971,7 @@ jobs:
     if: >-
       always() && github.event_name == 'schedule' &&
       github.event.schedule == '17 6 * * *' &&
+      vars.BACKUP_NIGHTLY_ENABLED == 'true' &&
       (needs.backup-staging.result == 'failure' || needs.backup-production.result == 'failure')
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -960,7 +1016,9 @@ jobs:
 
   freshness-watchdog:
     name: Watchdog — newest complete backup per target <= 26 h
-    if: github.event_name == 'schedule' && github.event.schedule == '47 8 * * *'
+    if: >-
+      github.event_name == 'schedule' && github.event.schedule == '47 8 * * *' &&
+      vars.BACKUP_NIGHTLY_ENABLED == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -1034,10 +1092,15 @@ jobs:
             echo "- $target: \`$line\`" >> "$report"
             if [ "$status" -ne 0 ]; then stale=1; fi
           done
-          bytes="$(rclone size "r2:$BACKUP_R2_BUCKET" --json | node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>console.log(JSON.parse(d).bytes))')"
-          echo "Bucket size: $bytes bytes (free tier 10 GB, warn over 7 GB)."
-          echo "- bucket size: $bytes bytes (warn over 7 GB of the 10 GB free tier)" >> "$report"
-          if [ "$bytes" -gt 7000000000 ]; then
+          # Best-effort: a size/parse failure must not suppress the
+          # stale-backup alert below (set -e would end the step).
+          bytes="unavailable"
+          if size_json="$(rclone size "r2:$BACKUP_R2_BUCKET" --json)"; then
+            bytes="$(node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>console.log(JSON.parse(d).bytes))' <<< "$size_json")" || bytes="unavailable"
+          fi
+          echo "Bucket size: $bytes (free tier 10 GB, warn over 7 GB)."
+          echo "- bucket size: $bytes (warn over 7 GB of the 10 GB free tier)" >> "$report"
+          if [ "$bytes" != "unavailable" ] && [ "$bytes" -gt 7000000000 ]; then
             echo "::warning::Backup bucket is over 7 GB of the 10 GB R2 free tier."
           fi
           if [ "$stale" -eq 0 ]; then

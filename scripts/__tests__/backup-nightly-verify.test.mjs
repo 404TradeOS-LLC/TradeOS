@@ -311,6 +311,23 @@ test("freshness: incomplete newest prefix does not count as a backup", () => {
   assert.equal(freshnessReport([], "bogus", { now: NOW }).ok, false);
 });
 
+test("freshness: future-dated newest complete backup is rejected, skew tolerated", () => {
+  const future = freshnessReport(
+    completeListing("production", ["2026/12/29/061700", "2027/01/01/061700"]),
+    "production",
+    { now: NOW },
+  );
+  assert.equal(future.ok, false);
+  assert.match(future.reason, /future-dated/);
+  // Within the 5 min clock-skew tolerance still counts as fresh.
+  const skewed = freshnessReport(
+    completeListing("production", ["2026/12/29/085000"]),
+    "production",
+    { now: NOW },
+  );
+  assert.equal(skewed.ok, true);
+});
+
 test("retention: keeps daily window + weekly tail + newest, deletes the rest", () => {
   // Daily backups Dec 1..29; keep-daily 7 (Dec 23..29), keep-weekly 4
   // (weeks of Dec 7, 14, 21, 28 -> newest per week Dec 13, 20, 27, 29).
@@ -388,6 +405,26 @@ test("workflow: nightly schedule + watchdog cron + dispatch", () => {
     assert.equal(workflow.jobs[job].env.MODE, "${{ inputs.mode || 'execute' }}", job);
   }
   assert.match(workflow.jobs["freshness-watchdog"].if, /'47 8 \* \* \*'/);
+  // Dark-merge gate: every scheduled job requires the repo variable,
+  // so merging before Billy's R2/secret clicks + green drill runs
+  // nothing on schedule; manual dispatch stays available for the drill.
+  for (const job of [
+    "backup-staging", "backup-production",
+    "alert-on-scheduled-failure", "freshness-watchdog",
+  ]) {
+    assert.match(
+      workflow.jobs[job].if,
+      /vars\.BACKUP_NIGHTLY_ENABLED == 'true'/,
+      `${job}: schedule gate missing`,
+    );
+  }
+  for (const job of ["backup-staging", "backup-production"]) {
+    assert.match(workflow.jobs[job].if, /workflow_dispatch/, job);
+  }
+  // Watchdog declares no environment, so the R2 values it reads must
+  // be repo secrets (header + runbook say so); an environment here
+  // would pend it on a reviewer click.
+  assert.equal(workflow.jobs["freshness-watchdog"].environment, undefined);
   // Drill jobs stay dispatch-only (inputs are empty on schedule).
   for (const job of ["restore-verify-staging", "restore-verify-production"]) {
     assert.match(workflow.jobs[job].if, /inputs\.mode == 'restore-verify'/, job);
@@ -416,6 +453,13 @@ test("workflow: pg_dump client pinned to 17 in all four jobs (D3)", () => {
       `${job}: unpinned distro postgresql-client is back`,
     );
     assert.ok(text.includes("pg_dump is not major 17"), `${job}: major assertion missing`);
+    // Bare pg_dump is a pg_wrapper link to the default cluster's
+    // client; the pin must call the 17 binary by explicit path and
+    // prepend it to PATH for later steps.
+    assert.ok(text.includes('pg17_bin=/usr/lib/postgresql/17/bin'), `${job}: explicit PG17 path missing`);
+    assert.ok(text.includes('"$pg17_bin/pg_dump" --version'), `${job}: explicit pg_dump call missing`);
+    assert.ok(text.includes('echo "$pg17_bin" >> "$GITHUB_PATH"'), `${job}: GITHUB_PATH prepend missing`);
+    assert.ok(!/^\s*pg_dump --version/m.test(text), `${job}: bare pg_dump --version is back`);
   }
 });
 
@@ -431,6 +475,16 @@ test("workflow: retention prune + watchdog + failure alert wired (D4)", () => {
   const watchdog = runText("freshness-watchdog");
   assert.ok(watchdog.includes("freshness-report"), "watchdog freshness check missing");
   assert.ok(watchdog.includes("--max-age-hours 26"), "watchdog 26h limit missing");
+  // Bucket size is best-effort everywhere: a size failure must not
+  // fail a completed backup or suppress the stale-backup alert.
+  for (const job of ["backup-staging", "backup-production", "freshness-watchdog"]) {
+    const text = runText(job);
+    assert.ok(text.includes('bytes="unavailable"'), `${job}: best-effort bucket size missing`);
+    assert.ok(
+      !text.includes('bytes="$(rclone size'),
+      `${job}: unguarded rclone size assignment is back`,
+    );
+  }
   assert.equal(workflow.jobs["freshness-watchdog"].permissions.issues, "write");
   const alert = workflow.jobs["alert-on-scheduled-failure"];
   assert.deepEqual(alert.needs, ["backup-staging", "backup-production"]);
