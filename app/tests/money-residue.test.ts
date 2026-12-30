@@ -165,3 +165,31 @@ describe("bank sync scaffold fails closed", () => {
     expect(() => moneyReportQuerySchema.parse({ orgId: "org-2" })).toThrow();
   });
 });
+
+describe("parseReceiptOcrText provider-free improvements (Dec 30)", () => {
+  it("reads tax amount after a rate, named dates, tender and masked card", () => {
+    const draft = parseReceiptOcrText([
+      "MENARDS #3312", "1234 Wabash Ave", "Dec 2, 2026 4:15 PM",
+      "Lumber 40.00", "Subtotal 40.00", "Sales Tax 7.00% 2.80",
+      "Amount Paid $42.80", "VISA ****1234",
+    ].join("\n"));
+    expect(draft).toMatchObject({
+      vendor: "MENARDS", incurredOn: "2026-12-02", totalCents: 4280,
+      taxCents: 280, subtotalCents: 4000, paymentMethod: "visa", cardLast4: "1234",
+    });
+    expect(draft.warnings).toEqual([]);
+  });
+
+  it("normalizes OCR digit confusions and derives subtotal with a warning", () => {
+    const draft = parseReceiptOcrText("Jones and Sons\n12-02-26\nTax 2.8O\nTOTAL $42.80");
+    expect(draft).toMatchObject({ incurredOn: "2026-12-02", taxCents: 280, subtotalCents: 4000 });
+    expect(draft.warnings.join(" ")).toMatch(/derived/);
+  });
+
+  it("falls back to largest amount at medium confidence, warned", () => {
+    const draft = parseReceiptOcrText("Shell\nFuel 45.10\nCoffee 2.00");
+    expect(draft.totalCents).toBe(4510);
+    expect(draft.confidence.totalCents).toBe("medium");
+    expect(draft.warnings.join(" ")).toMatch(/largest amount/);
+  });
+});

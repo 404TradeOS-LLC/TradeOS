@@ -12,6 +12,11 @@ import {
   isReceiptOcrIntakeEnabled,
   parseReceiptOcrText,
 } from "../../modules/money/service";
+import {
+  MAX_CSV_CHARS,
+  isMoneyCsvImportEnabled,
+  parseMoneyCsv,
+} from "../../modules/money/csvImport";
 
 const service = new MoneyReportsService();
 
@@ -31,6 +36,12 @@ export const moneyReportQuerySchema = z.object({
 // chosen OCR provider fails closed below; no provider is called here.
 export const receiptOcrIntakeSchema = z.object({
   ocrText: z.string().min(1).max(20_000).optional(),
+}).strict();
+
+// CSV text the caller exported themselves. Preview only: no record is
+// written and no provider or bank credential is involved.
+export const moneyCsvImportSchema = z.object({
+  csvText: z.string().min(1).max(MAX_CSV_CHARS),
 }).strict();
 
 // Bank credentials must never reach this scaffold: any field is rejected.
@@ -67,6 +78,13 @@ export const moneyController = {
       );
     }
     res.json(parseReceiptOcrText(body.ocrText));
+  },
+
+  async csvImportPreview(req: Request, res: Response) {
+    assertMoneySurfaceEnabled(isMoneyCsvImportEnabled());
+    requirePermissions(req, ["billing.write"]);
+    const body = moneyCsvImportSchema.parse(req.body ?? {});
+    res.json(parseMoneyCsv(body.csvText));
   },
 
   async bankSyncStatus(req: Request, res: Response) {
