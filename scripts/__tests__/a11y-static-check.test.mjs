@@ -44,7 +44,14 @@ test("placeholder-only control requires an accessible name source", () => {
   assert.equal(scanSource('<Input id="code" placeholder="Code" />').length, 0);
   assert.equal(scanSource('<label>Code<Input placeholder="EA" /></label>').length, 0);
   assert.equal(scanSource('<Field label="Unit"><Input placeholder="EA" /></Field>').length, 0);
-  assert.equal(scanSource("<Input value={v} />").length, 0);
+  // Tightened 2026-12-30 (S095 remainder): the name rule no longer
+  // requires a placeholder — an unnamed control is unnamed either way.
+  assert.equal(scanSource("<Input value={v} />").length, 1);
+  assert.equal(scanSource('<input type="hidden" name="id" value={v} />').length, 0);
+  assert.equal(scanSource('<input type="file" aria-label="Add a photo" className="hidden" />').length, 0);
+  assert.equal(scanSource("<textarea {...props} />").length, 0); // primitive spread
+  assert.equal(scanSource('<select value={v}><option value="a">A</option></select>').length, 1);
+  assert.equal(scanSource('<label>Status<select value={v} /></label>').length, 0);
 });
 
 test("icon-only button requires aria-label", () => {
@@ -70,4 +77,54 @@ test("error paragraph requires role=alert unless it is a describedby target", ()
     scanSource('<p className={cn("font-semibold", overdue ? "text-destructive" : "text-foreground")}>$5</p>').length,
     0,
   );
+});
+
+test("nav landmark and iframe require names", () => {
+  assert.equal(scanSource('<nav className="flex"><a href="/a">A</a></nav>').length, 1);
+  assert.equal(scanSource('<nav aria-label="Sections"><a href="/a">A</a></nav>').length, 0);
+  assert.equal(scanSource('<nav aria-label={label}><a href="/a">A</a></nav>').length, 0);
+  assert.equal(scanSource('<iframe src={url} className="w-full" />').length, 1);
+  assert.equal(scanSource('<iframe src={url} title="Proposal PDF Preview" />').length, 0);
+  // Prose mentions in full-line comments are not markup.
+  assert.equal(scanSource("// the <nav> below and an <iframe> embed\n<div />").length, 0);
+});
+
+test("dialog role requires an accessible name", () => {
+  assert.equal(scanSource('<div role="dialog" aria-modal="true">Hi</div>').length, 1);
+  assert.equal(scanSource('<div role="dialog" aria-label="What\'s new">Hi</div>').length, 0);
+  assert.equal(
+    scanSource('<div role="alertdialog" aria-labelledby="t"><h2 id="t">Sure?</h2></div>').length,
+    0,
+  );
+});
+
+test("icon-only link requires aria-label", () => {
+  assert.equal(scanSource('<Link href="/settings"><Settings className="size-4" /></Link>').length, 1);
+  assert.equal(
+    scanSource('<Link href="/settings" aria-label="Settings"><Settings className="size-4" /></Link>').length,
+    0,
+  );
+  assert.equal(scanSource('<a href="/jobs"><Briefcase /> Jobs</a>').length, 0);
+});
+
+test("positive tabIndex and disabled zoom are refused", () => {
+  assert.equal(scanSource("<div tabIndex={2}>x</div>").length, 1);
+  assert.equal(scanSource('<div tabIndex="1">x</div>').length, 1);
+  assert.equal(scanSource("<div tabIndex={0}>x</div>").length, 0);
+  assert.equal(scanSource("<main tabIndex={-1}>x</main>").length, 0);
+  assert.equal(scanSource("export const viewport = { maximumScale: 1 };").length, 1);
+  assert.equal(scanSource("export const viewport = { userScalable: false };").length, 1);
+  assert.equal(scanSource("export const viewport = { width: 'device-width' };").length, 0);
+});
+
+test("component-level main nests inside the layout landmark", () => {
+  assert.equal(
+    scanSource("<main><h1>Notes</h1></main>", "web/src/components/athena/athena-review-notes.tsx").length,
+    1,
+  );
+  assert.equal(
+    scanSource("<main>{children}</main>", "web/src/components/customer-portal/portal-access-shell.tsx").length,
+    0,
+  );
+  assert.equal(scanSource("<main><h1>Page</h1></main>", "web/src/app/login/page.tsx").length, 0);
 });

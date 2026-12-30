@@ -3258,7 +3258,7 @@ function PricingPanel({
               {setPricingMode.isPending ? "Applying…" : "Apply"}
             </Button>
             {setPricingMode.isSuccess && !setPricingMode.isPending ? (
-              <span className="text-xs text-success">Saved</span>
+              <span role="status" className="text-xs text-success">Saved</span>
             ) : null}
           </div>
         </div>
@@ -3270,7 +3270,7 @@ function PricingPanel({
           <Button type="button" variant="outline" onClick={() => updateSettings.mutate()} disabled={!isDraft || updateSettings.isPending || statedTotalSettingsBlocked}>
             {updateSettings.isPending ? "Saving settings…" : "Save overhead / tax"}
           </Button>
-          {updateSettings.isSuccess && !updateSettings.isPending ? <span className="text-xs text-success">Saved</span> : null}
+          {updateSettings.isSuccess && !updateSettings.isPending ? <span role="status" className="text-xs text-success">Saved</span> : null}
         </div>
         {Number(tax) > 0 && !hasTaxableLineItems ? (
           <p className="rounded-lg border border-warning/40 bg-warning/10 p-3 text-sm text-warning" role="alert">

@@ -1092,6 +1092,7 @@ Required implementation validation: focused registry/scenario tests (percentile 
 ### S095 — Accessibility certification
 
 Status: PLANNED
+Implementation note (2026-12-30): the automatable remainder is merged in slices — static guard baseline #1625, audit slice #1776 (`b5c284441`, accessible names, error alerts, guard rules), and the remainder slice (nested-`<main>` removal, labelled Brand Studio nav with 44px targets, named hidden file input, `role="status"` loading/Saved announcements, decorative spinner icons hidden from assistive tech, guard extended to unnamed controls generally, nav/iframe/dialog names, icon-only links, positive tabIndex, zoom-disable, and component-level `<main>`). Status stays `PLANNED` only because dependency S070 is still `PLANNED` (no sprint is DONE ahead of a non-DONE dependency); on S070 reaching DONE, S095 flips to DONE under merged=done with manual keyboard/screen-reader evidence at 1440/768/390 as post-hoc certification, not a gate.
 Dependencies: S061, S062, S063, S064, S065, S066, S067, S068, S069, S070
 Objective: Certify keyboard, focus, semantics, contrast, zoom/reflow, reduced motion, and error messaging across release-critical staff and customer workflows.
 Acceptance: automated checks and manual keyboard/screen-reader evidence cover 1440/768/390 without weakening the TradeOS visual system.

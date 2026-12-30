@@ -531,7 +531,7 @@ export function AIEstimateAssist({
               <Button onClick={runReview} disabled={reviewLocked || !scopeOfWork.trim()}>
                 {regenerateSuggestions.isPending ? (
                   <>
-                    <RefreshCw className="size-4 animate-spin" />
+                    <RefreshCw className="size-4 animate-spin" aria-hidden="true" />
                     Generating…
                   </>
                 ) : (
@@ -783,7 +783,7 @@ export function AIEstimateAssist({
                 placeholder={`Search ${searchMode === "assemblies" ? "assemblies" : "cost items"}...`}
               />
               <Button type="button" variant="outline" onClick={() => searchKnowledge.mutate()} disabled={!searchQuery.trim() || searchKnowledge.isPending}>
-                {searchKnowledge.isPending ? <RefreshCw className="size-4 animate-spin" /> : <Search className="size-4" />}
+                {searchKnowledge.isPending ? <RefreshCw className="size-4 animate-spin" aria-hidden="true" /> : <Search className="size-4" />}
                 Search
               </Button>
             </div>
@@ -1008,7 +1008,7 @@ function SuggestionCard({
                 placeholder={`Search ${targetSearchMode === "assembly" ? "assemblies" : "cost items"} in the estimate database`}
               />
               <Button type="button" variant="outline" aria-label="Search estimate database" onClick={() => searchTargets.mutate()} disabled={!targetSearchQuery.trim() || searchTargets.isPending}>
-                {searchTargets.isPending ? <RefreshCw className="size-4 animate-spin" /> : <Search className="size-4" />}
+                {searchTargets.isPending ? <RefreshCw className="size-4 animate-spin" aria-hidden="true" /> : <Search className="size-4" />}
               </Button>
             </div>
             {targetSearchResults.length > 0 ? (
