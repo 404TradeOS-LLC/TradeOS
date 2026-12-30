@@ -195,31 +195,86 @@ export class MoneyReportsService {
 // Bounded quantifiers only: user-supplied OCR text must not drive
 // backtracking regexes (CodeQL js/redos, Dec 30 2026).
 const MONEY_RE = /(-?)\$?\s{0,3}(\d[\d,]{0,14}\.\d{2})\b/;
+const MONEY_RE_G = /(-?)\$?\s{0,3}(\d[\d,]{0,14}\.\d{2})\b/g;
 
-function parseMoneyCents(line: string): number | null {
-  const match = MONEY_RE.exec(line);
-  if (!match) return null;
-  const cents = Math.round(Number(match[2].replace(/,/g, "")) * 100);
-  if (!Number.isSafeInteger(cents)) return null;
-  return match[1] === "-" ? -cents : cents;
+/**
+ * OCR commonly reads 0 as O and 1 as l/I inside amounts ("42.8O",
+ * "$l2.00"). Normalize only digit-adjacent confusions so vendor text is
+ * untouched; the draft still requires human review.
+ */
+function normalizeOcrMoney(line: string): string {
+  return line
+    .replace(/(\d)[Oo](?=[\d.,\s]|$)/g, "$10")
+    .replace(/(^|[\s$])[lI](?=\d)/g, "$11")
+    .replace(/(\d),(?=\d{2}\b)/g, "$1.");
 }
 
-function parseReceiptDate(text: string): string | null {
-  const iso = /\b(\d{4})-(\d{2})-(\d{2})\b/.exec(text);
-  const us = /\b(\d{1,2})\/(\d{1,2})\/(\d{4})\b/.exec(text);
-  const parts = iso
-    ? [Number(iso[1]), Number(iso[2]), Number(iso[3])]
-    : us
-      ? [Number(us[3]), Number(us[1]), Number(us[2])]
-      : null;
-  if (!parts) return null;
-  const [y, m, d] = parts;
+function moneyMatches(line: string): number[] {
+  const out: number[] = [];
+  const normalized = normalizeOcrMoney(line);
+  for (const match of normalized.matchAll(MONEY_RE_G)) {
+    // A rate is not money: "Sales Tax $2.80 (7.00%)" taxes 2.80, not 7.00.
+    let after = (match.index ?? 0) + match[0].length;
+    while (normalized[after] === " ") after++;
+    if (normalized[after] === "%") continue;
+    const cents = Math.round(Number(match[2].replace(/,/g, "")) * 100);
+    if (Number.isSafeInteger(cents)) out.push(match[1] === "-" ? -cents : cents);
+  }
+  return out;
+}
+
+/** Last amount on the line: "Sales Tax 7.00% 2.80" means tax is 2.80. */
+function parseMoneyCents(line: string): number | null {
+  const all = moneyMatches(line);
+  return all.length ? all[all.length - 1] : null;
+}
+
+const RECEIPT_MONTHS: Record<string, number> = {
+  jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6,
+  jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12,
+};
+
+function validReceiptDate(y: number, m: number, d: number): string | null {
+  if (y < 1990 || y > 2100) return null;
   const date = new Date(Date.UTC(y, m - 1, d));
   if (date.getUTCFullYear() !== y || date.getUTCMonth() !== m - 1 || date.getUTCDate() !== d) {
     return null;
   }
   return date.toISOString().slice(0, 10);
 }
+
+function parseReceiptDate(text: string): string | null {
+  // Collect every candidate and take the first VALID one by position:
+  // an order number like 12-34-56 must not shadow the real receipt date.
+  const candidates: Array<{ index: number; value: string | null }> = [];
+  for (const m of text.matchAll(/\b(\d{4})-(\d{1,2})-(\d{1,2})\b/g)) {
+    candidates.push({ index: m.index, value: validReceiptDate(Number(m[1]), Number(m[2]), Number(m[3])) });
+  }
+  for (const m of text.matchAll(/\b(\d{1,2})[/-](\d{1,2})[/-](\d{2,4})\b/g)) {
+    const year = Number(m[3]) < 100 ? 2000 + Number(m[3]) : Number(m[3]);
+    candidates.push({ index: m.index, value: validReceiptDate(year, Number(m[1]), Number(m[2])) });
+  }
+  for (const m of text.matchAll(/\b([A-Za-z]{3,9})\.?\s+(\d{1,2}),?\s+(\d{4})\b/g)) {
+    const month = RECEIPT_MONTHS[m[1].slice(0, 3).toLowerCase()];
+    if (month) candidates.push({ index: m.index, value: validReceiptDate(Number(m[3]), month, Number(m[2])) });
+  }
+  for (const m of text.matchAll(/\b(\d{1,2})\s+([A-Za-z]{3,9})\.?\s+(\d{4})\b/g)) {
+    const month = RECEIPT_MONTHS[m[2].slice(0, 3).toLowerCase()];
+    if (month) candidates.push({ index: m.index, value: validReceiptDate(Number(m[3]), month, Number(m[1])) });
+  }
+  candidates.sort((a, b) => a.index - b.index);
+  return candidates.find((c) => c.value !== null)?.value ?? null;
+}
+
+const PAYMENT_METHODS: Array<[RegExp, string]> = [
+  [/\bvisa\b/i, "visa"],
+  [/\bmastercard\b/i, "mastercard"],
+  [/\bamex|american express\b/i, "amex"],
+  [/\bdiscover\b/i, "discover"],
+  [/\bdebit\b/i, "debit"],
+  [/\bcash\b/i, "cash"],
+  [/\bcheck\b/i, "check"],
+];
 
 /**
  * Deterministic parse of OCR text the caller already obtained (device OCR,
@@ -235,6 +290,7 @@ export function parseReceiptOcrText(ocrText: string): ReceiptIntakeDraftDTO {
   let totalCents: number | null = null;
   let taxCents: number | null = null;
   let subtotalCents: number | null = null;
+  let largestCandidate: number | null = null;
   for (const line of lines) {
     const cents = parseMoneyCents(line);
     if (cents === null) continue;
@@ -245,14 +301,36 @@ export function parseReceiptOcrText(ocrText: string): ReceiptIntakeDraftDTO {
     // amount paid; never let them overwrite the payable total.
     else if (
       !/\b(savings?|discount|change|tendered|cash|card|points?)\b/i.test(line) &&
-      /\b(grand\s{1,3}total|total\s{1,3}due|amount\s{1,3}due|balance\s{1,3}due|total)\b/i.test(line)
+      /\b(grand\s{1,3}total|total\s{1,3}due|amount\s{1,3}due|balance\s{1,3}due|amount\s{1,3}paid|total\s{1,3}usd|total)\b/i.test(line)
     ) {
       totalCents = cents;
+    } else if (
+      cents > 0 &&
+      !/\b(savings?|discount|change|tendered|cash|card|points?|subtotal|tax|vat)\b/i.test(line)
+    ) {
+      // Fallback candidate only (medium confidence, warned) when no
+      // explicit total line exists.
+      if (largestCandidate === null || cents > largestCandidate) largestCandidate = cents;
     }
+  }
+  let totalConfidence: ReceiptIntakeDraftDTO["confidence"]["totalCents"] =
+    totalCents !== null && totalCents > 0 ? "high" : "none";
+  if (totalCents === null && largestCandidate !== null) {
+    totalCents = largestCandidate;
+    totalConfidence = "medium";
+    warnings.push("No total line found; using the largest amount as a guess — verify it.");
   }
   if (totalCents === null) warnings.push("No total line found; enter the amount manually.");
   if (totalCents !== null && totalCents <= 0) {
     warnings.push("Parsed total is not positive (refund/void?); verify before saving.");
+  }
+  // Derive the missing third figure only when the other two are explicit.
+  if (subtotalCents === null && totalCents !== null && totalCents > 0 && taxCents !== null && taxCents >= 0 && taxCents < totalCents) {
+    subtotalCents = totalCents - taxCents;
+    warnings.push("Subtotal derived as total minus tax; verify it.");
+  } else if (taxCents === null && totalCents !== null && subtotalCents !== null && totalCents > subtotalCents) {
+    taxCents = totalCents - subtotalCents;
+    warnings.push("Tax derived as total minus subtotal; verify it.");
   }
   if (
     totalCents !== null && subtotalCents !== null && taxCents !== null &&
@@ -265,11 +343,25 @@ export function parseReceiptOcrText(ocrText: string): ReceiptIntakeDraftDTO {
   if (!incurredOn) warnings.push("No receipt date found; enter the date manually.");
 
   const vendorLine = lines.find(
-    (l) => !MONEY_RE.test(l) && !/\b(total|tax|subtotal|receipt|invoice)\b/i.test(l) &&
+    (l) => !MONEY_RE.test(normalizeOcrMoney(l)) &&
+      !/\b(total|tax|subtotal|receipt|invoice|thank|welcome)\b/i.test(l) &&
+      !/^store\s*#/i.test(l) && !/^(tel|phone)\s*[:#]/i.test(l) &&
+      !/^(www\.|https?:)/i.test(l) &&
+      !/^\d{1,6}\s+\w+\s+(st|street|ave|avenue|rd|road|blvd|dr|drive|ln|lane)\b/i.test(l) &&
+      !/\b\d{3}[-.]\d{3}[-.]\d{4}\b/.test(l) &&
       parseReceiptDate(l) === null,
   );
-  const vendor = vendorLine ? vendorLine.slice(0, 200) : null;
+  const vendor = vendorLine
+    ? vendorLine.replace(/\s+#\d{1,8}\s*$/, "").trim().slice(0, 200) || null
+    : null;
   if (!vendor) warnings.push("No vendor line found; enter the vendor manually.");
+
+  const tenderText = lines.filter((l) => !/\baccept/i.test(l)).join("\n");
+  const paymentMethod = PAYMENT_METHODS
+    .map(([pattern, name]) => ({ name, index: tenderText.search(pattern) }))
+    .filter((m) => m.index >= 0)
+    .sort((a, b) => a.index - b.index)[0]?.name ?? null;
+  const last4 = /(?:\*{2,}|x{2,}|ending\s{1,3}in)\s{0,3}(\d{4})\b/i.exec(ocrText)?.[1] ?? null;
 
   return {
     requiresHumanReview: true,
@@ -279,10 +371,12 @@ export function parseReceiptOcrText(ocrText: string): ReceiptIntakeDraftDTO {
     totalCents,
     taxCents,
     subtotalCents,
+    paymentMethod,
+    cardLast4: last4,
     confidence: {
       vendor: vendor ? "medium" : "none",
       incurredOn: incurredOn ? "high" : "none",
-      totalCents: totalCents !== null && totalCents > 0 ? "high" : "none",
+      totalCents: totalConfidence,
     },
     warnings,
   };

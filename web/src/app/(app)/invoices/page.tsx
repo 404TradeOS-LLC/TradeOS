@@ -4,6 +4,7 @@ import { getInvoice, listInvoiceQueue, type Invoice, type InvoiceQueueItem } fro
 import { getSessionToken } from "@/lib/session";
 import { formatInvoiceCurrency } from "@/lib/document-workflow";
 import { PageHeader } from "@/components/shared/page-header";
+import { isMoneyReportsUiEnabled } from "@/lib/money-config";
 import { StatusBadge } from "@/components/shared/status-badge";
 import { EmptyState } from "@/components/ui/empty-state";
 import { buttonVariants } from "@/components/ui/button";
@@ -329,10 +330,17 @@ export default async function InvoicesPage({
         title="Invoices"
         description="Who owes you money, what is overdue, and what has actually been paid — across every project."
         action={
+          <div className="flex flex-wrap items-center gap-2">
+          {isMoneyReportsUiEnabled() ? (
+            <Link href="/money" className={cn(buttonVariants({ variant: "outline" }), "shrink-0")}>
+              Money reports
+            </Link>
+          ) : null}
           <Link href="/projects" className={cn(buttonVariants({ variant: "default" }), "shrink-0")}>
             <Plus className="size-4" aria-hidden="true" />
             New invoice from a project
           </Link>
+          </div>
         }
       />
 
