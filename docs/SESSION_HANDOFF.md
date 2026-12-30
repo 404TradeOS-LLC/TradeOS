@@ -35,6 +35,11 @@ evidence-order queues as blockers). Those sections remain history.
   dark) → S096 → S098. S089 stays `PARTLY DONE` (quantity/rate and
   change-cost remainder unmerged). Hard-gate `BLOCKED` sprints stay
   blocked.
+- Update (2026-12-30, S101 reconciliation): S101 DONE (tour merged
+  #1738 `ce99f7d90`; S048 DONE #1775; post-hoc signed-in 390/1440
+  evidence owed). S095 automatable remainder is PR #1783; S095 stays
+  `PLANNED` only on dependency S070, manual certification post-hoc
+  under merged=done.
 - Live queue at reconciliation: `main` `9630eda7e`; open PRs #1621
   (S097, held draft being rebuilt), #1771 (TOTP flake, held draft),
   #1772 (purchase-order renderer dark, held draft), #1773 (Prisma 7
