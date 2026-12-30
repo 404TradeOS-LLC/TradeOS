@@ -52,7 +52,7 @@ export function ChangeOrderCreateForm({
           </select>
         </div>
       </div>
-      {state?.error && <p className="text-sm text-destructive">{state.error}</p>}
+      {state?.error && <p role="alert" className="text-sm text-destructive">{state.error}</p>}
       <div>
         <Button type="submit" disabled={isPending}>
           {isPending ? "Saving…" : "Create change order"}
@@ -70,14 +70,14 @@ export function ChangeOrderLineItemForm({ projectId, changeOrderId }: { projectI
       <input type="hidden" name="projectId" value={projectId} />
       <input type="hidden" name="changeOrderId" value={changeOrderId} />
       <div className="grid gap-3 md:grid-cols-[1.6fr_0.7fr_0.7fr_auto]">
-        <Input name="description" placeholder="Line item description" />
-        <Input name="quantity" type="number" min="0" step="0.01" placeholder="Qty" />
-        <Input name="unitCost" type="number" step="0.01" placeholder="Unit cost (negative = credit)" />
+        <Input name="description" aria-label="Line item description" placeholder="Line item description" />
+        <Input name="quantity" type="number" min="0" step="0.01" aria-label="Line item quantity" placeholder="Qty" />
+        <Input name="unitCost" type="number" step="0.01" aria-label="Line item unit cost (negative = credit)" placeholder="Unit cost (negative = credit)" />
         <Button type="submit" disabled={isPending}>
           {isPending ? "Adding…" : "Add line"}
         </Button>
       </div>
-      {state?.error && <p className="text-sm text-destructive">{state.error}</p>}
+      {state?.error && <p role="alert" className="text-sm text-destructive">{state.error}</p>}
     </form>
   );
 }

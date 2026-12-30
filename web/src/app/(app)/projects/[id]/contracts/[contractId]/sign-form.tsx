@@ -69,7 +69,7 @@ export function SignContractForm({ contractId, projectId, portal = false }: { co
           </span>
         </label>
       )}
-      {state?.error && <p className="text-sm text-destructive">{state.error}</p>}
+      {state?.error && <p role="alert" className="text-sm text-destructive">{state.error}</p>}
       <Button type="submit" disabled={isPending || !staffReady}>
         {isPending ? "Signing…" : portal ? "Sign contract" : "Record in-person signature"}
       </Button>
