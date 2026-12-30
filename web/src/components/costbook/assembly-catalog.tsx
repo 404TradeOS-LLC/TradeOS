@@ -310,10 +310,10 @@ export function AssemblyCatalog({ initialAssemblies, childAssemblies, costItems,
     <aside className="grid content-start gap-4">
       {canWrite ? <form onSubmit={createAssembly} className="grid gap-3 rounded-lg border border-border/70 bg-card p-4">
         <div><h2 className="font-semibold text-foreground">New Assembly</h2><p className="mt-1 text-sm text-muted-foreground">Create a reusable Costbook composition.</p></div>
-        <Input placeholder="Code" value={form.code} onChange={(event) => setForm({ ...form, code: event.target.value })} required disabled={saving} />
-        <Input placeholder="Name" value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} required disabled={saving} />
-        <Input placeholder="Unit (EA, SF...)" value={form.unitOfMeasure} onChange={(event) => setForm({ ...form, unitOfMeasure: event.target.value })} required disabled={saving} />
-        <Input placeholder="Description (optional)" value={form.description} onChange={(event) => setForm({ ...form, description: event.target.value })} disabled={saving} />
+        <Input aria-label="Assembly code" placeholder="Code" value={form.code} onChange={(event) => setForm({ ...form, code: event.target.value })} required disabled={saving} />
+        <Input aria-label="Assembly name" placeholder="Name" value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} required disabled={saving} />
+        <Input aria-label="Assembly unit of measure" placeholder="Unit (EA, SF...)" value={form.unitOfMeasure} onChange={(event) => setForm({ ...form, unitOfMeasure: event.target.value })} required disabled={saving} />
+        <Input aria-label="Assembly description (optional)" placeholder="Description (optional)" value={form.description} onChange={(event) => setForm({ ...form, description: event.target.value })} disabled={saving} />
         <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={form.isTemplate} onChange={(event) => setForm({ ...form, isTemplate: event.target.checked })} disabled={saving} />Reusable template</label>
         <Button type="submit" disabled={saving}><Plus className="size-4" aria-hidden="true" />{saving ? "Saving" : "Create Assembly"}</Button>
       </form> : <div className="rounded-lg border border-border/70 bg-card p-4 text-sm text-muted-foreground">{canManage ? "You can manage assembly lifecycle, but create and edit controls are hidden for this role." : "Read-only Costbook access. Assembly mutations are hidden."}</div>}

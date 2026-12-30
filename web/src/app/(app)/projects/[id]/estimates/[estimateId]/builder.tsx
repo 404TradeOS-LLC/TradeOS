@@ -407,7 +407,7 @@ export function EstimateBuilder({ projectId, projectName, estimateId, simpleScop
   }, [estimate]);
 
   if (isLoading) return <p className="text-sm text-muted-foreground">Loading estimate…</p>;
-  if (isError) return <p className="text-sm text-destructive">Unable to load this estimate. {error instanceof Error ? error.message : "Check your session and try again."}</p>;
+  if (isError) return <p role="alert" className="text-sm text-destructive">Unable to load this estimate. {error instanceof Error ? error.message : "Check your session and try again."}</p>;
   if (!estimate || !runningTotals) return <p className="text-sm text-muted-foreground">Estimate not found.</p>;
 
   const isDraft = estimate.status === "draft";
@@ -3363,7 +3363,7 @@ function PricingPanel({
         <p className="text-xs text-muted-foreground">
           Tax is allocated across taxable scope using the same estimate-wide pricing basis. Finalized estimates are read-only; duplicate the version from the project history to revise it.
         </p>
-        {error && <p className="text-sm text-destructive">{error}</p>}
+        {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       </CardContent>
     </Card>
   );

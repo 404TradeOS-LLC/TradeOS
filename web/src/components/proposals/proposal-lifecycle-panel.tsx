@@ -107,7 +107,7 @@ export function ProposalLifecyclePanel({ projectId, proposal, customer }: Propos
                 </p>
               </>
             )}
-            {sendState?.error && <p className="text-sm text-destructive">{sendState.error}</p>}
+            {sendState?.error && <p role="alert" className="text-sm text-destructive">{sendState.error}</p>}
           </form>
         )}
 
@@ -172,7 +172,7 @@ export function ProposalLifecyclePanel({ projectId, proposal, customer }: Propos
               <Button type="submit" variant="outline" className="w-full" disabled={isPending || !recipient}>
                 {resendPending ? "Resending…" : "Resend proposal"}
               </Button>
-              {resendState?.error && <p className="text-sm text-destructive">{resendState.error}</p>}
+              {resendState?.error && <p role="alert" className="text-sm text-destructive">{resendState.error}</p>}
             </form>
             <StaffProposalAcceptanceForm projectId={projectId} proposalId={proposal.id} />
             <form action={rejectFormAction} className="space-y-3">
@@ -180,7 +180,7 @@ export function ProposalLifecyclePanel({ projectId, proposal, customer }: Propos
               <Button type="submit" variant="outline" className="w-full" disabled={isPending}>
                 {rejectPending ? "Saving…" : "Mark declined"}
               </Button>
-              {rejectState?.error && <p className="text-sm text-destructive">{rejectState.error}</p>}
+              {rejectState?.error && <p role="alert" className="text-sm text-destructive">{rejectState.error}</p>}
             </form>
           </div>
         )}
@@ -192,7 +192,7 @@ export function ProposalLifecyclePanel({ projectId, proposal, customer }: Propos
               {contractPending ? "Creating…" : "Create contract"}
             </Button>
             <p className="text-sm text-muted-foreground">Carry the approved scope and terms directly into a signable contract.</p>
-            {contractState?.error && <p className="text-sm text-destructive">{contractState.error}</p>}
+            {contractState?.error && <p role="alert" className="text-sm text-destructive">{contractState.error}</p>}
           </form>
         )}
 
@@ -223,14 +223,14 @@ export function ProposalLifecyclePanel({ projectId, proposal, customer }: Propos
               <Button type="submit" variant="outline" className="w-full" disabled={isPending || !recipient}>
                 {resendPending ? "Resending…" : "Resend revised proposal"}
               </Button>
-              {resendState?.error && <p className="text-sm text-destructive">{resendState.error}</p>}
+              {resendState?.error && <p role="alert" className="text-sm text-destructive">{resendState.error}</p>}
             </form>
             <form action={duplicateFormAction} className="space-y-3">
               <HiddenFields projectId={projectId} proposalId={proposal.id} expectedUpdatedAt={revision} />
               <Button type="submit" variant="outline" className="w-full" disabled={isPending}>
                 {duplicatePending ? "Duplicating…" : "Duplicate proposal into new draft"}
               </Button>
-              {duplicateState?.error && <p className="text-sm text-destructive">{duplicateState.error}</p>}
+              {duplicateState?.error && <p role="alert" className="text-sm text-destructive">{duplicateState.error}</p>}
             </form>
           </div>
         )}
@@ -242,7 +242,7 @@ export function ProposalLifecyclePanel({ projectId, proposal, customer }: Propos
               {duplicatePending ? "Duplicating…" : "Duplicate proposal into new draft"}
             </Button>
             <p className="text-sm text-muted-foreground">Revise scope or pricing on a clean copy and resend when you are ready to re-engage.</p>
-            {duplicateState?.error && <p className="text-sm text-destructive">{duplicateState.error}</p>}
+            {duplicateState?.error && <p role="alert" className="text-sm text-destructive">{duplicateState.error}</p>}
           </form>
         )}
       </CardContent>

@@ -52,7 +52,7 @@ export function PermitTaskSubmitButton({
       >
         {busy ? "Submitting…" : "Submit permit"}
       </button>
-      {error ? <p className="text-sm text-destructive">{error}</p> : null}
+      {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
     </div>
   );
 }

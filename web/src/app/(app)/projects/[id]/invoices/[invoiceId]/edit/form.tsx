@@ -172,7 +172,7 @@ export function EditInvoiceForm({
             <Textarea id="notes" name="notes" defaultValue={invoice.notes ?? ""} maxLength={2000} placeholder="e.g. Labor only — owner supplies paint, primer, and caulk." aria-describedby="notes-hint" />
             <p id="notes-hint" className="text-xs text-muted-foreground">Optional. Printed on the invoice PDF. Clear the field to remove the note.</p>
           </div>
-          {state?.error && <p className="text-sm text-destructive">{state.error}</p>}
+          {state?.error && <p role="alert" className="text-sm text-destructive">{state.error}</p>}
           <Button type="submit" disabled={isPending}>
             {isPending ? "Saving…" : "Save changes"}
           </Button>

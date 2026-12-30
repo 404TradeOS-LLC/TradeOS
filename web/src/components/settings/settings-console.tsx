@@ -523,6 +523,12 @@ export function SettingsConsole({ supplierWorkflowIdentity, authSubject, athenaD
                 }
               }}
               className="h-11 rounded-xl pl-10 pr-24"
+              aria-label="Search settings"
+              role="combobox"
+              aria-expanded={Boolean(searchQuery && filteredResults.length)}
+              aria-controls="settings-search-listbox"
+              aria-autocomplete="list"
+              aria-activedescendant={searchQuery && filteredResults[highlightedResult] ? `settings-search-option-${filteredResults[highlightedResult].id}` : undefined}
               placeholder="Search settings: timezone, labor rate, brand, security..."
               style={{ ["--settings-accent" as string]: draft.accentColor }}
             />
@@ -533,10 +539,14 @@ export function SettingsConsole({ supplierWorkflowIdentity, authSubject, athenaD
             {searchQuery ? (
               <div className="absolute inset-x-0 top-[calc(100%+0.5rem)] rounded-2xl border border-border/80 bg-popover p-2 shadow-(--elev-3)">
                 {filteredResults.length ? (
-                  <div className="space-y-1">
+                  <div className="space-y-1" role="listbox" id="settings-search-listbox" aria-label="Matching settings">
                     {filteredResults.map((result, index) => (
                       <button
                         key={result.id}
+                        id={`settings-search-option-${result.id}`}
+                        role="option"
+                        aria-selected={index === highlightedResult}
+                        tabIndex={-1}
                         type="button"
                         onClick={() => {
                           jumpToAnchor(result.sectionId, result.anchorId);

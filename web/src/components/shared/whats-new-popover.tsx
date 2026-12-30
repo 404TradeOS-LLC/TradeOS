@@ -84,7 +84,7 @@ export function WhatsNewPopover() {
           className="absolute top-full right-0 z-50 mt-2 w-80 overflow-hidden rounded-2xl border border-border bg-card p-4 shadow-(--elev-4) animate-in fade-in-0 zoom-in-95 duration-(--dur-2) ease-(--ease-emphasized)"
         >
           <h2 className="text-sm font-semibold text-foreground">What&apos;s new</h2>
-          <div className="mt-3 max-h-80 space-y-4 overflow-y-auto">
+          <div className="mt-3 max-h-80 space-y-4 overflow-y-auto outline-none focus-visible:ring-3 focus-visible:ring-ring" tabIndex={0} aria-label="Recent updates">
             {CHANGELOG.map((entry) => (
               <div key={entry.id}>
                 <p className="text-xs font-medium uppercase tracking-[0.14em] text-muted-foreground">{entry.date}</p>

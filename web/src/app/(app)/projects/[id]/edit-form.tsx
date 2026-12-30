@@ -81,7 +81,7 @@ export function EditProjectForm({
           <Input id="source" name="source" placeholder="Referral" defaultValue={project.source ?? ""} />
         </div>
       </div>
-      {state?.error && <p className="text-sm text-destructive">{state.error}</p>}
+      {state?.error && <p role="alert" className="text-sm text-destructive">{state.error}</p>}
       <Button type="submit" disabled={isPending}>
         {isPending ? "Saving…" : "Save changes"}
       </Button>

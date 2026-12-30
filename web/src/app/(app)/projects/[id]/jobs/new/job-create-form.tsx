@@ -257,7 +257,7 @@ export function JobCreateForm({
 
         {!loadingAddresses && addressLoadFailed ? (
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-destructive/30 bg-destructive/5 p-3">
-            <p className="text-sm text-destructive">Service addresses could not be loaded. Retry before creating a job.</p>
+            <p role="alert" className="text-sm text-destructive">Service addresses could not be loaded. Retry before creating a job.</p>
             <button type="button" className="rounded-sm text-sm font-medium underline outline-none focus-visible:ring-3 focus-visible:ring-ring" onClick={retryAddressLoad}>
               Retry address load
             </button>
