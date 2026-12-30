@@ -91,12 +91,19 @@ names/sizes/counts/hashes only — secret values are never printed,
 and plaintext dumps/exports never leave the runner.
 
 Schedule + alerting (Dec 29, dark-gated Dec 30): nightly cron
-06:17 UTC executes both targets and a watchdog cron at 08:47 UTC
-checks the newest **complete** backup per target is ≤ 26 h old
-(`freshness-report`, future-dated prefixes rejected) and opens or
-updates one deduped `[backup] Nightly backup stale or missing
-(26 h RPO)` issue when it is not; a failed scheduled backup job
+06:17 UTC executes both targets and watchdog crons at 08:47 and
+14:47 UTC check the newest **complete** backup per target is
+≤ 26 h old (`freshness-report`, future-dated prefixes rejected;
+a bucket-listing failure also alerts — freshness unknown is not
+freshness ok) and open or update one deduped `[backup] Nightly
+backup stale or missing (26 h RPO)` issue when it is not. The
+14:47 check closes the one-night-gap hole: a dropped run whose
+previous stamp was late enough to pass at 08:47 is ~30 h old by
+14:47 and alerts the same day. A failed scheduled backup job
 opens/updates `[backup] Nightly backup run failed` the same way.
+Concurrency is scoped per run class (backup / drill / watchdog),
+so a production drill waiting on environment approval cannot
+block the scheduled backups or watchdog.
 All four scheduled jobs require `BACKUP_NIGHTLY_ENABLED=true`;
 manual dispatch does not. Manual dispatch failures do not open
 issues (the dispatcher is watching). Bucket-size reporting is

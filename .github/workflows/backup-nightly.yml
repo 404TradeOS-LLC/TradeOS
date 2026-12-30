@@ -80,7 +80,8 @@ name: Backup (DB + storage, encrypted, nightly)
 #   (TARGET, retention keep counts), never in step text.
 # - Nightly schedule 06:17 UTC (~01:17 EST) executes BOTH targets
 #   once BACKUP_NIGHTLY_ENABLED=true (see enablement gate above);
-#   the watchdog cron 08:47 UTC checks the newest complete backup per
+#   the watchdog crons 08:47 + 14:47 UTC check the newest complete
+#   backup per
 #   target is <= 26 h old and opens/updates ONE deduped alert issue
 #   when it is not (or when a scheduled backup job fails). A schedule
 #   without the watchdog would let a silently failing nightly pass
@@ -134,8 +135,14 @@ on:
     # Nightly backup, both targets (06:17 UTC = 01:17 EST / 02:17 EDT).
     - cron: "17 6 * * *"
     # Freshness watchdog, 2.5 h later: newest complete backup per
-    # target must be <= 26 h old or the alert issue opens.
+    # target must be <= 26 h old or the alert issue opens. The
+    # second check at 14:47 UTC closes the one-night-gap hole: a
+    # dropped 06:17 run whose previous stamp was late enough to
+    # pass the 08:47 check at <= 26 h is ~30 h old by 14:47 and
+    # alerts the same day, instead of being masked by the next
+    # night's success.
     - cron: "47 8 * * *"
+    - cron: "47 14 * * *"
   workflow_dispatch:
     inputs:
       target:
@@ -159,8 +166,21 @@ on:
 permissions:
   contents: read
 
+# Concurrency is scoped per run class, never one shared group: a
+# production drill waiting on its environment approval (up to 30
+# days) must not hold the scheduled backups/watchdog hostage, and
+# a watchdog run must not cancel a queued backup. Backup runs
+# (scheduled + dispatched dry-run/execute) still serialize with
+# each other; drills serialize with drills. A drill concurrent
+# with an execute still verifies a complete backup either way —
+# the completion-marker protocol means the prefix it selects is
+# whole, and retention never deletes the newest complete backup.
 concurrency:
-  group: backup-nightly
+  group: >-
+    backup-nightly-${{
+      (github.event_name == 'workflow_dispatch' && inputs.mode == 'restore-verify' && 'drill') ||
+      ((github.event.schedule == '47 8 * * *' || github.event.schedule == '47 14 * * *') && 'watchdog') ||
+      'backup' }}
   cancel-in-progress: false
 
 jobs:
@@ -1001,7 +1021,7 @@ jobs:
             echo "- Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
             echo
             echo "RPO is at risk until a green execute lands: the watchdog"
-            echo "cron (08:47 UTC) alerts again if the newest complete"
+            echo "crons (08:47 + 14:47 UTC) alert again if the newest complete"
             echo "backup passes 26 h. See docs/operations/BACKUP_NIGHTLY_WORKFLOW.md."
           } > "$body"
           existing="$(gh issue list --state open --search "Nightly backup run failed in:title" --json number,title \
@@ -1017,7 +1037,8 @@ jobs:
   freshness-watchdog:
     name: Watchdog — newest complete backup per target <= 26 h
     if: >-
-      github.event_name == 'schedule' && github.event.schedule == '47 8 * * *' &&
+      github.event_name == 'schedule' &&
+      (github.event.schedule == '47 8 * * *' || github.event.schedule == '47 14 * * *') &&
       vars.BACKUP_NIGHTLY_ENABLED == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -1044,8 +1065,8 @@ jobs:
           done
           if [ "${#missing[@]}" -gt 0 ]; then
             # Not-yet-enabled is a red BLOCKED, not an alert issue:
-            # this cron only exists on main after the enablement
-            # merge, so missing secrets mean placement regressed.
+            # this job only runs once BACKUP_NIGHTLY_ENABLED=true,
+            # so missing secrets mean placement regressed.
             echo "::error::BLOCKED: watchdog R2 secrets not placed: ${missing[*]}. See docs/operations/BACKUP_NIGHTLY_WORKFLOW.md."
             exit 1
           fi
@@ -1073,15 +1094,23 @@ jobs:
         run: |
           set -euo pipefail
           listing="$RUNNER_TEMP/bucket-listing.txt"
-          # Bucket-root listing: the freshness parser requires the
-          # "<target>/..." prefix (same rule as the drill selector).
-          rclone lsf "r2:$BACKUP_R2_BUCKET/" --recursive --files-only > "$listing"
           stale=0
           report="$RUNNER_TEMP/freshness-report.md"
           {
             echo "Backup freshness watchdog (limit: newest complete backup <= 26 h per target)."
             echo
           } > "$report"
+          # Bucket-root listing: the freshness parser requires the
+          # "<target>/..." prefix (same rule as the drill selector).
+          # A listing failure (R2 access error) must still open the
+          # alert issue below — freshness unknown is not freshness
+          # ok — so it is captured, not left to set -e.
+          if ! rclone lsf "r2:$BACKUP_R2_BUCKET/" --recursive --files-only > "$listing"; then
+            echo "::error::FAIL: bucket listing failed; freshness could not be checked."
+            echo "- bucket listing FAILED (R2 access error); freshness could not be checked" >> "$report"
+            stale=1
+            : > "$listing"
+          fi
           for target in staging production; do
             set +e
             line="$(node scripts/backup-nightly-verify.mjs freshness-report \

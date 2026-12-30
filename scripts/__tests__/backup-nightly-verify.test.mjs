@@ -397,7 +397,7 @@ test("workflow: nightly schedule + watchdog cron + dispatch", () => {
   assert.deepEqual(Object.keys(workflow.on).sort(), ["schedule", "workflow_dispatch"]);
   assert.deepEqual(
     workflow.on.schedule.map((entry) => entry.cron),
-    ["17 6 * * *", "47 8 * * *"],
+    ["17 6 * * *", "47 8 * * *", "47 14 * * *"],
   );
   // Scheduled runs execute both targets; dispatch keeps target/mode.
   for (const job of ["backup-staging", "backup-production"]) {
@@ -405,6 +405,15 @@ test("workflow: nightly schedule + watchdog cron + dispatch", () => {
     assert.equal(workflow.jobs[job].env.MODE, "${{ inputs.mode || 'execute' }}", job);
   }
   assert.match(workflow.jobs["freshness-watchdog"].if, /'47 8 \* \* \*'/);
+  // Second watchdog check closes the one-night-gap hole.
+  assert.match(workflow.jobs["freshness-watchdog"].if, /'47 14 \* \* \*'/);
+  // Concurrency is scoped per run class: an approval-waiting drill
+  // must not block scheduled backups/watchdog, nor a watchdog a
+  // queued backup.
+  assert.match(workflow.concurrency.group, /'drill'/);
+  assert.match(workflow.concurrency.group, /'watchdog'/);
+  assert.match(workflow.concurrency.group, /'backup'/);
+  assert.equal(workflow.concurrency["cancel-in-progress"], false);
   // Dark-merge gate: every scheduled job requires the repo variable,
   // so merging before Billy's R2/secret clicks + green drill runs
   // nothing on schedule; manual dispatch stays available for the drill.
@@ -475,6 +484,13 @@ test("workflow: retention prune + watchdog + failure alert wired (D4)", () => {
   const watchdog = runText("freshness-watchdog");
   assert.ok(watchdog.includes("freshness-report"), "watchdog freshness check missing");
   assert.ok(watchdog.includes("--max-age-hours 26"), "watchdog 26h limit missing");
+  // A bucket-listing failure must reach the alert issue, not die
+  // on set -e before it.
+  assert.ok(
+    watchdog.includes('if ! rclone lsf "r2:$BACKUP_R2_BUCKET/"'),
+    "watchdog listing failure is not captured for the alert",
+  );
+  assert.ok(watchdog.includes("freshness could not be checked"));
   // Bucket size is best-effort everywhere: a size failure must not
   // fail a completed backup or suppress the stale-backup alert.
   for (const job of ["backup-staging", "backup-production", "freshness-watchdog"]) {
