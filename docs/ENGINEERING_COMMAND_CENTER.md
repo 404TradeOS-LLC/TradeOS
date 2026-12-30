@@ -1,8 +1,7 @@
 ---
 status: current
 owner: platform
-last_verified: 2026-12-26
-last_verified: 2026-12-25
+last_verified: 2026-12-30
 source_of_truth: true
 related_code:
   - AGENTS.md
@@ -52,6 +51,10 @@ related_code:
 ---
 
 # TradeOS Engineering Command Center
+
+## Sprint evidence gates removed — merged = DONE (2026-12-30)
+
+Billy (2026-12-30 13:42 EST) removed sprint evidence/certification gates as DONE/sequencing blockers: merged implementation = DONE, certification post-hoc, hard gates and merge bar unchanged, DONE ≠ enabled. S048, S061, S062, S063, S094, S102, and S103 are DONE on merged evidence (post-hoc certification owed per sprint in `docs/SPRINT_BACKLOG.md`); S097 is sole `READY` (PR #1621 being rebased/rebuilt onto `main` `9630eda7e`, merges only on the merge bar). Chain next as dependencies clear: S070 → S050 → S101 → S095 (a11y lane building dark) → S096 → S098. This supersedes the sprint-gate claims in the dated sections below.
 
 ## Sprint state reconciliation — 2026-12-26
 
