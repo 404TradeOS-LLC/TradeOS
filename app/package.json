@@ -70,10 +70,7 @@
     "typescript": "^6.0.3"
   },
   "overrides": {
-    "deepmerge-ts": "8.0.0",
-    "effect": "3.22.1",
-    "qs": "6.16.1",
-    "zod": "$zod"
+    "mysql2": "3.27.0"
   },
   "engines": {
     "node": "24.x"

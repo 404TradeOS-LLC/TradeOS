@@ -5,7 +5,7 @@ import { createHash, randomUUID } from "node:crypto";
 let mockAfterTokenRead: () => Promise<void> = async () => {};
 jest.mock("../db/client", () => {
   const { createPrismaClient } = jest.requireActual("../db/createPrismaClient");
-  const client = createPrismaClient(process.env.TEST_DATABASE_URL);
+  const client = createPrismaClient(process.env.TEST_DATABASE_URL, { max: 4 }); // concurrent-consumption subject
   const extended = client.$extends({ query: {
     passwordResetToken: { async findUnique({ args, query }: { args: unknown; query: (args: unknown) => Promise<unknown> }) {
       const result = await query(args); await mockAfterTokenRead(); return result;

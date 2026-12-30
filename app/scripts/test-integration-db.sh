@@ -49,4 +49,7 @@ export TEST_IMPORTER_DATABASE_URL="postgresql://tradeos_importer:${IMPORTER_PASS
 # sealing key; integration evidence uses a clearly test-only key.
 export EMAIL_OUTBOX_SEALING_KEY="$(node -e 'console.log(Buffer.alloc(32, 11).toString("base64"))')"
 export DATABASE_URL="$TEST_DATABASE_URL"
-node --max-old-space-size=4096 ./node_modules/jest/bin/jest.js --config jest.integration.config.js --runInBand
+# Prisma 7's generated client is in-repo TypeScript that ts-jest transforms
+# per suite; the runInBand integration process OOMed at 4096 MB after ~47
+# suites in CI (2026-12-30). 8192 fits the 16 GB runner with headroom.
+node --max-old-space-size=8192 ./node_modules/jest/bin/jest.js --config jest.integration.config.js --runInBand
