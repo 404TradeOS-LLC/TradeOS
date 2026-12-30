@@ -26,7 +26,76 @@ export function ProjectDocumentUpload({ projectId }: { projectId: string }) {
   const [isPending, startTransition] = useTransition();
   const [isDragging, setIsDragging] = useState(false);
   const [selectedNames, setSelectedNames] = useState<string[]>([]);
+  // Files whose upload failed stay held here so retry re-sends only them —
+  // never the whole selection (which would duplicate successes) and never
+  // forcing a re-pick from the device (field-offline packet, decision 5).
+  const [failedFiles, setFailedFiles] = useState<File[]>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const uploadFiles = (files: File[], fileType: string) => {
+    startTransition(async () => {
+      // One bounded request per file: a single multipart request with
+      // every file would exceed the server-action request limit and be
+      // rejected before any per-file result could be reported. Each
+      // request runs the same session/tenant/permission gates.
+      const results: DocumentUploadResult[] = [];
+      const stillFailed: File[] = [];
+      for (const file of files) {
+        if (file.size > 4 * 1024 * 1024) {
+          results.push({
+            fileName: file.name,
+            status: "failed",
+            error: "Each document must be 4MB or smaller.",
+          });
+          continue;
+        }
+        const formData = new FormData();
+        formData.set("projectId", projectId);
+        formData.set("fileType", fileType);
+        formData.set("file", file);
+        try {
+          const result = await uploadProjectDocumentAction(undefined, formData);
+          if (result?.uploadResults?.length) {
+            results.push(...result.uploadResults);
+            if (result.uploadResults.some((r) => r.status !== "uploaded")) {
+              stillFailed.push(file);
+            }
+          } else {
+            results.push({
+              fileName: file.name,
+              status: "failed",
+              error: result?.error ?? "Upload failed.",
+            });
+            stillFailed.push(file);
+          }
+        } catch {
+          results.push({ fileName: file.name, status: "failed", error: "Upload failed." });
+          stillFailed.push(file);
+        }
+        setState({ uploadResults: [...results] });
+      }
+      const uploaded = results.filter((result) => result.status === "uploaded").length;
+      const failed = results.length - uploaded;
+      const message =
+        failed === 0
+          ? uploaded === 1
+            ? "1 document uploaded."
+            : `${uploaded} documents uploaded.`
+          : uploaded === 0
+            ? "None of the documents could be uploaded."
+            : `${uploaded} of ${results.length} documents uploaded. ${failed} failed — see the list below.`;
+      setState({
+        ...(failed > 0 ? { error: message } : {}),
+        uploadMessage: message,
+        uploadResults: results,
+      });
+      setFailedFiles(stillFailed);
+      if (stillFailed.length === 0) {
+        fileInputRef.current?.form?.reset();
+        setSelectedNames([]);
+      }
+    });
+  };
 
   return (
     <form
@@ -39,59 +108,7 @@ export function ProjectDocumentUpload({ projectId }: { projectId: string }) {
           setState({ error: "Select at least one file to upload." });
           return;
         }
-        startTransition(async () => {
-          // One bounded request per file: a single multipart request with
-          // every file would exceed the server-action request limit and be
-          // rejected before any per-file result could be reported. Each
-          // request runs the same session/tenant/permission gates.
-          const results: DocumentUploadResult[] = [];
-          for (const file of files) {
-            if (file.size > 4 * 1024 * 1024) {
-              results.push({
-                fileName: file.name,
-                status: "failed",
-                error: "Each document must be 4MB or smaller.",
-              });
-              continue;
-            }
-            const formData = new FormData();
-            formData.set("projectId", projectId);
-            formData.set("fileType", fileType);
-            formData.set("file", file);
-            try {
-              const result = await uploadProjectDocumentAction(undefined, formData);
-              if (result?.uploadResults?.length) {
-                results.push(...result.uploadResults);
-              } else {
-                results.push({
-                  fileName: file.name,
-                  status: "failed",
-                  error: result?.error ?? "Upload failed.",
-                });
-              }
-            } catch {
-              results.push({ fileName: file.name, status: "failed", error: "Upload failed." });
-            }
-            setState({ uploadResults: [...results] });
-          }
-          const uploaded = results.filter((result) => result.status === "uploaded").length;
-          const failed = results.length - uploaded;
-          const message =
-            failed === 0
-              ? uploaded === 1
-                ? "1 document uploaded."
-                : `${uploaded} documents uploaded.`
-              : uploaded === 0
-                ? "None of the documents could be uploaded."
-                : `${uploaded} of ${results.length} documents uploaded. ${failed} failed — see the list below.`;
-          setState({
-            ...(failed > 0 ? { error: message } : {}),
-            uploadMessage: message,
-            uploadResults: results,
-          });
-          form.reset();
-          setSelectedNames([]);
-        });
+        uploadFiles(files, fileType);
       }}
       className="grid gap-4 rounded-2xl border border-dashed border-border/70 bg-muted/20 p-5">
       <input type="hidden" name="projectId" value={projectId} />
@@ -186,7 +203,27 @@ export function ProjectDocumentUpload({ projectId }: { projectId: string }) {
           ))}
         </ul>
       )}
-      <div>
+      <div className="flex flex-wrap gap-2">
+        {failedFiles.length > 0 && (
+          <Button
+            type="button"
+            variant="outline"
+            disabled={isPending}
+            onClick={(event) => {
+              const form = event.currentTarget.form;
+              const fileType = String(
+                (form ? new FormData(form).get("fileType") : null) ?? "document",
+              );
+              uploadFiles(failedFiles, fileType);
+            }}
+          >
+            {isPending
+              ? "Retrying…"
+              : failedFiles.length === 1
+                ? "Retry 1 failed file"
+                : `Retry ${failedFiles.length} failed files`}
+          </Button>
+        )}
         <Button type="submit" disabled={isPending}>
           {isPending
             ? "Uploading…"
