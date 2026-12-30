@@ -100,6 +100,14 @@ related_code:
   - .github/workflows/verify-repository.yml
 ---
 
+## Portal link display absolute origin (2026-12-29)
+
+Issued customer-portal links now display absolute with the public
+origin (`resolvePublicRedirectOrigin`, fail-closed when unconfigured)
+instead of a relative `/customer-portal/access?token=…` path. Prisma
+guard #1755 merged holding prisma below 7; #1719 closed. Flags OFF,
+nothing sent.
+
 ## Portal link sealing 503 + login redirect origin (2026-12-29)
 
 Render staging portal-link creation failed closed with an opaque 500
