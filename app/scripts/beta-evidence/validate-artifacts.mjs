@@ -19,6 +19,7 @@ import { isAcceptedS052AdminRole } from "./lib/s052-admin-role.mjs";
 import { assessGapRecords } from "./lib/s081-pricing-policy.mjs";
 import { assessGapRecords as assessS102GapRecords } from "./lib/s102-payment-terms.mjs";
 import { INSTANCE_COLD_GAP, assessVerdicts } from "./lib/s094-performance.mjs";
+import { CHECKS as S098_CHECKS, ROLE_MATRIX as S098_ROLE_MATRIX, assessReport as assessS098Report } from "./lib/s098-multi-role.mjs";
 
 const outDir = process.env.BETA_EVIDENCE_DIR || "../artifacts/beta-evidence";
 const summaryPath = process.env.GITHUB_STEP_SUMMARY;
@@ -91,6 +92,7 @@ const s077OperatorEvidence = await readJsonIfPresent(path.join(outDir, "s077-ope
 const s081PricingPolicyEvidence = await readJsonIfPresent(path.join(outDir, "s081-pricing-policy-report.json"));
 const s094PerformanceEvidence = await readJsonIfPresent(path.join(outDir, "s094-performance-report.json"));
 const s102PaymentTermsEvidence = await readJsonIfPresent(path.join(outDir, "s102-payment-terms-report.json"));
+const s098MultiRoleEvidence = await readJsonIfPresent(path.join(outDir, "s098-multi-role-report.json"));
 
 const viewportReports = {};
 for (const viewport of viewports) {
@@ -126,7 +128,7 @@ const isolationResult = isolation?.result === "PASS" ? "PASS" : "FAIL";
 const artifactResult = validation.ok ? "PASS" : "FAIL";
 
 const scenarioFailures = [];
-if (!["canonical", "s052", "s053", "s054", "s055", "s056", "s057", "s058", "s060", "s061", "s062", "s063", "s064", "s065", "s066", "s067", "s076", "s077", "s081", "s094", "s102", "beta_pdf"].includes(scenario)) scenarioFailures.push("unknown evidence scenario");
+if (!["canonical", "s052", "s053", "s054", "s055", "s056", "s057", "s058", "s060", "s061", "s062", "s063", "s064", "s065", "s066", "s067", "s076", "s077", "s081", "s094", "s098", "s102", "beta_pdf"].includes(scenario)) scenarioFailures.push("unknown evidence scenario");
 if (scenario === "beta_pdf") {
   for (const [name, report] of [["target", target], ["authentication", auth], ["tenant isolation", isolation]]) {
     if (!expectedRunId || report?.runId !== expectedRunId) scenarioFailures.push(`${name}: stale or missing run identity`);
@@ -1187,6 +1189,24 @@ const boundedScenarioGates = {
     ],
     screenshots: [],
   },
+  s098: {
+    label: "S098",
+    shaMessage: "deployment identity: S098 certification requires exact SHA correlation",
+    evidence: s098MultiRoleEvidence,
+    reportFile: "s098-multi-role-report.json",
+    staleMessage: "multi-role evidence: S098 multi-role report is stale or belongs to another run",
+    passMessage: "multi-role evidence: S098 multi-role multi-viewport report did not pass",
+    checkPrefix: "multi-role evidence: S098 check",
+    probes: [],
+    checks: S098_CHECKS,
+    screenshots: S098_ROLE_MATRIX.filter(
+      (entry) =>
+        entry.role !== "dispatcher" ||
+        (s098MultiRoleEvidence?.cells ?? []).some(
+          (cell) => cell?.role === "dispatcher" && cell?.status === "pass",
+        ),
+    ).flatMap((entry) => entry.viewports.map((name) => [name, "09x", `s098-${entry.role}`])),
+  },
   s102: {
     label: "S102",
     shaMessage: "deployment identity: S102 certification requires exact SHA correlation",
@@ -1376,6 +1396,15 @@ if (boundedScenarioGates[scenario]) {
       scenarioFailures.push(`pricing policy evidence: S081 ${problem}`);
     }
   }
+  if (scenario === "s098") {
+    // Full matrix assessment: every role/viewport cell accounted for,
+    // dispatcher gap exact or exercised, console/network retained,
+    // credential scan clean. Dispatcher screenshots are required
+    // only when the leg was exercised (see gate screenshot list).
+    for (const problem of assessS098Report(s098MultiRoleEvidence ?? {})) {
+      scenarioFailures.push(`multi-role evidence: S098 ${problem}`);
+    }
+  }
   if (scenario === "s102") {
     // Exact gap records for legs main cannot support; no gap for an
     // exercised leg (the contract-PDF leg is probed live). Reuse the
@@ -1487,6 +1516,7 @@ const metadata = {
     s081PricingPolicyEvidence: scenario === "s081" ? (s081PricingPolicyEvidence?.result ?? "FAIL") : null,
     s094PerformanceEvidence: scenario === "s094" ? (s094PerformanceEvidence?.result ?? "FAIL") : null,
     s102PaymentTermsEvidence: scenario === "s102" ? (s102PaymentTermsEvidence?.result ?? "FAIL") : null,
+    s098MultiRoleEvidence: scenario === "s098" ? (s098MultiRoleEvidence?.result ?? "FAIL") : null,
     viewports: Object.fromEntries(viewports.map((viewport) => [viewport.width, viewportResult(viewport.name)])),
   },
   screenshotCount: captured.length,

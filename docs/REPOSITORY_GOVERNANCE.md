@@ -59,6 +59,9 @@ related_code:
 
 # Repository Governance
 
+S098 update (2026-12-30, lane D): multi-role multi-viewport contractor evidence implemented as bounded `s098` beta-evidence scenario (owner/admin/dispatcher/technician/customer matrix, console/network + credential scan + tenant denial, validator-gated; dispatcher fixture unprovisioned = exact gap, retained staging run post-hoc). DONE flip follows merge (merged=DONE). Contract: `docs/testing/S098_MULTI_ROLE_EVIDENCE.md`.
+
+
 ## Dec 25 note — serving pause changes no gate (2026-12-25)
 
 The 2026-12-24 Vercel serving pause (402 `DEPLOYMENT_DISABLED` until 2027-01-23 unless Billy chooses an upgrade) does not loosen any rule in this document: merge bar, standing founder authorization scope, and hard gates (passwords, money, invoices/payments, production deletion beyond clearly synthetic records, pushing straight to main, Crowell Condo Two stop, production-environment approval as Billy's click) are unchanged. Local-only work while serving is paused still lands through the same PR/evidence path once serving returns; a local commit is not merged, promoted, or verified live. See CURRENT_STATE.md "Dec 25 state".

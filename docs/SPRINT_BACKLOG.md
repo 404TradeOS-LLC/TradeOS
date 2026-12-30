@@ -1118,6 +1118,7 @@ Status: PLANNED
 Dependencies: S052, S053, S054, S055, S056, S057, S058, S059, S060, S095, S096
 Objective: Certify owner/admin, office/dispatcher, technician, and customer handoffs at their supported desktop/tablet/mobile viewports.
 Acceptance: one correlated release-candidate run retains business assertions, responsive checks, tenant denials, console/network failures, and artifact credential scanning.
+Implementation note (2026-12-30, this PR; DONE flip in the governance follow-up after merge per Billy's merged=DONE rule): bounded `s098` beta-evidence scenario certifies owner/admin/dispatcher/technician/customer cells at supported viewports in one correlated staging run on the synthetic TEST Org (business assertion + responsive screenshot + console/network lists per cell, foreign/unauthenticated denial, report credential scan, validator-gated). Dispatcher fixture is not provisioned today, so its cells record the exact `dispatcher-fixture-not-provisioned` gap until Billy provisions a TEST Org dispatcher + `BETA_RC_S098_DISPATCHER_EMAIL`/`_PASSWORD` secrets; retained staging run is post-hoc certification. See `docs/testing/S098_MULTI_ROLE_EVIDENCE.md`.
 
 ### S099 — Production-like release rehearsal
 
