@@ -106,8 +106,8 @@ Billy (2026-12-30 13:42 EST) removed sprint evidence/certification
 gates as DONE/sequencing blockers: merged implementation = DONE,
 certification post-hoc. S048, S061, S062, S063, S094, S102, and S103
 are DONE on merged evidence (post-hoc certification owed per sprint
-in `docs/SPRINT_BACKLOG.md`); S097 is sole `READY` with PR #1621 being
-rebased/rebuilt onto `main` `9630eda7e`. This supersedes the
+in `docs/SPRINT_BACKLOG.md`); S097 DONE via PR #1621 merged
+`a34fc901b`, S050/S070/S095 DONE on merged evidence. No numbered sprint is `READY` — remaining PLANNED sprints wait on BLOCKED dependencies. This supersedes the
 "S094 merged but not DONE / S097 gated / S048 not DONE" claims in the
 dated sections below. Hard gates, merge bar, budgets, and
 DONE ≠ enabled are unchanged; nothing was enabled, sent, or spent by
@@ -4117,6 +4117,8 @@ Note (2026-12-30, D10 estimator hybrid, merged via integration batch): shared Es
 Note (2026-12-30, Purchase Order renderer, merged dark): `renderPurchaseOrderPdf` (`app/modules/documents/pdf-copperline-purchase-order.ts`) adds the vendor-facing Copperline Purchase Order as a renderer-only, synthetic-tested module — no PO model, migration, route, send path, persistence, or flag enablement. Cent-exact totals (subtotal = exact sum of visible lines; total only when tax/freight/discount all supplied; absent amounts render "Amount unavailable", never $0), cover default OFF, D2 verbatim label, removed lines absent from table and totals, terms configured-only or gated placeholder. Nothing sent/enabled/published; wiring to a vendor flow remains a separate gated decision.
 
 Note (2026-12-30, Money gap lane B): provider-free bank CSV import preview (`POST /api/v1/money/csv-import/preview`, MONEY_CSV_IMPORT_ENABLED OFF, production-fenced, writes nothing) as the bank-sync alternative — no provider/spend/credentials, bank sync stays fail-closed; receipt OCR parser improvements (tax-after-rate, named dates, OCR digit confusions, tender/last-4, derived subtotal/tax, warned largest-amount fallback); dark `/money` reports UI (MONEY_REPORTS_ENABLED OFF outside production, 404 otherwise) with CSV/receipt tools under their own flags. Staging enablement only after proof; production untouched, no payments.
+
+Note (2026-12-30, Money CSV commit, dark): `POST /api/v1/money/csv-import/commit` records reviewed CSV expense rows on one caller-chosen job via JobExpensesService, own flag MONEY_CSV_COMMIT_ENABLED OFF + production-fenced (preview enablement never enables writes), expense exact-role gate, income rows skipped (never payments), dedupeKey-derived idempotency UUID makes re-import replay-safe. No UI/provider/spend/payment; staging enablement Billy's word, production untouched.
 
 Note (2026-12-30, S070 cross-workflow state continuity): status labels now have one canonical source — `lifecycleStatusLabels`/`getStatusLabel` in `app/domain/contracts.ts`, with web `formatStatusLabel` (`web/src/components/shared/status-badge.tsx`) delegating to it and no second web-only label map. Today, CRM, Projects, Dispatch, customer detail, intake, Athena trace filter, billing-plan milestones, and the customer-portal payment schedule all render through it, ending raw snake_case (`pending_signature`, `changes_requested`, `partially_paid`) and divergent wording (`Todo`/`To Do`, `Partially paid`/`Partially Paid`, lowercase dispatch options). Every canonical workflow status has an explicit label, pinned by `app/tests/domain.contracts.test.ts` and the S070 contract test in `status-badge.test.ts`. Presentation only: no status values, transitions, permissions, or data change; nothing enabled or sent.
 

@@ -9,6 +9,7 @@ export const moneyRouter = Router();
 moneyRouter.get("/reports/summary", asyncHandler(moneyController.getReport));
 moneyRouter.post("/receipt-ocr/intake", asyncHandler(moneyController.receiptOcrIntake));
 moneyRouter.post("/csv-import/preview", asyncHandler(moneyController.csvImportPreview));
+moneyRouter.post("/csv-import/commit", asyncHandler(moneyController.csvImportCommit));
 moneyRouter.get("/bank-sync/status", asyncHandler(moneyController.bankSyncStatus));
 moneyRouter.post("/bank-sync/connect", asyncHandler(moneyController.bankSyncConnect));
 moneyRouter.post("/bank-sync/sync", asyncHandler(moneyController.bankSyncRun));
