@@ -87,7 +87,7 @@ export function ProposalReviewForm({ projectId, proposal }: { projectId: string;
         totalCents={proposal.finalPrice != null ? Math.round(Number(proposal.finalPrice) * 100) : null}
       />
 
-      {state?.error && <p className="text-sm text-destructive">{state.error}</p>}
+      {state?.error && <p role="alert" className="text-sm text-destructive">{state.error}</p>}
 
       <Button type="submit" disabled={isPending} className="w-full md:w-auto">
         {isPending ? "Saving proposal…" : "Save proposal"}

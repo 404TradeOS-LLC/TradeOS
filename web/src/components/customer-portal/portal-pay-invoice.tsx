@@ -111,7 +111,7 @@ export function PortalPayInvoice({ invoiceId }: { invoiceId: string }) {
               You will be charged exactly <span className="font-medium">{exactDollars(amountCents)}</span> by card or
               bank account (ACH) on our payment provider&apos;s secure page.
             </p>
-            {error ? <p className="text-destructive">{error}</p> : null}
+            {error ? <p role="alert" className="text-destructive">{error}</p> : null}
             <div>
               <Button onClick={pay} disabled={busy || !amountValid}>
                 {busy ? "Starting secure checkout…" : `Pay ${exactDollars(amountCents)}`}

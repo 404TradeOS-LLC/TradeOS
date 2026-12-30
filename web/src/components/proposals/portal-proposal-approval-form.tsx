@@ -64,7 +64,7 @@ export function PortalProposalApprovalForm({ proposalId, projectId, expectedUpda
             Your signature is recorded with this proposal, together with the name above and the portal link it was signed from.
           </p>
         </div>
-        {acceptState?.error && <p className="text-sm text-destructive">{acceptState.error}</p>}
+        {acceptState?.error && <p role="alert" className="text-sm text-destructive">{acceptState.error}</p>}
         <Button type="submit" disabled={!canAccept}>
           {acceptPending ? "Recording acceptance…" : "Accept proposal"}
         </Button>
@@ -78,7 +78,7 @@ export function PortalProposalApprovalForm({ proposalId, projectId, expectedUpda
           <Label htmlFor="portal-decline-reason">Decline reason (optional)</Label>
           <Textarea id="portal-decline-reason" name="reason" maxLength={500} rows={3} />
         </div>
-        {declineState?.error && <p className="text-sm text-destructive">{declineState.error}</p>}
+        {declineState?.error && <p role="alert" className="text-sm text-destructive">{declineState.error}</p>}
         <Button type="submit" variant="outline" disabled={isPending}>
           {declinePending ? "Recording decline…" : "Decline proposal"}
         </Button>
@@ -105,7 +105,7 @@ export function PortalProposalApprovalForm({ proposalId, projectId, expectedUpda
               placeholder="What should change — scope, materials, timing, or price?"
             />
           </div>
-          {requestChangesState?.error && <p className="text-sm text-destructive">{requestChangesState.error}</p>}
+          {requestChangesState?.error && <p role="alert" className="text-sm text-destructive">{requestChangesState.error}</p>}
           <Button type="submit" variant="secondary" disabled={isPending || changeNote.trim().length === 0}>
             {requestChangesPending ? "Recording request…" : "Request changes"}
           </Button>

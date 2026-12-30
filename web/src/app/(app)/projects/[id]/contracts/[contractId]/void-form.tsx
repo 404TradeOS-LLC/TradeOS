@@ -46,7 +46,7 @@ export function VoidContractForm({ contractId, projectId }: { contractId: string
           placeholder="e.g. Superseded by a revised agreement"
         />
       </div>
-      {state?.error && <p className="text-sm text-destructive">{state.error}</p>}
+      {state?.error && <p role="alert" className="text-sm text-destructive">{state.error}</p>}
       <div className="flex flex-wrap gap-2">
         <Button type="submit" variant="destructive" disabled={isPending || reason.trim().length < 3}>
           {isPending ? "Voiding…" : "Confirm void"}

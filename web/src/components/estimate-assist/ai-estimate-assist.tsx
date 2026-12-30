@@ -779,6 +779,7 @@ export function AIEstimateAssist({
               <Input
                 value={searchQuery}
                 onChange={(event) => setSearchQuery(event.target.value)}
+                aria-label={`Search ${searchMode === "assemblies" ? "assemblies" : "cost items"}`}
                 placeholder={`Search ${searchMode === "assemblies" ? "assemblies" : "cost items"}...`}
               />
               <Button type="button" variant="outline" onClick={() => searchKnowledge.mutate()} disabled={!searchQuery.trim() || searchKnowledge.isPending}>
@@ -1003,9 +1004,10 @@ function SuggestionCard({
               <Input
                 value={targetSearchQuery}
                 onChange={(event) => setTargetSearchQuery(event.target.value)}
+                aria-label={`Search ${targetSearchMode === "assembly" ? "assemblies" : "cost items"} in the estimate database`}
                 placeholder={`Search ${targetSearchMode === "assembly" ? "assemblies" : "cost items"} in the estimate database`}
               />
-              <Button type="button" variant="outline" onClick={() => searchTargets.mutate()} disabled={!targetSearchQuery.trim() || searchTargets.isPending}>
+              <Button type="button" variant="outline" aria-label="Search estimate database" onClick={() => searchTargets.mutate()} disabled={!targetSearchQuery.trim() || searchTargets.isPending}>
                 {searchTargets.isPending ? <RefreshCw className="size-4 animate-spin" /> : <Search className="size-4" />}
               </Button>
             </div>

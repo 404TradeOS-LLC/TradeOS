@@ -46,7 +46,7 @@ export function RemoveCustomerForm({ customerId, customerName }: { customerId: s
           autoComplete="off"
         />
       </div>
-      {state?.error && <p className="text-sm text-destructive">{state.error}</p>}
+      {state?.error && <p role="alert" className="text-sm text-destructive">{state.error}</p>}
       <div className="flex flex-wrap gap-2">
         <Button type="submit" variant="destructive" disabled={isPending || !matches}>
           {isPending ? "Removing…" : "Confirm removal"}

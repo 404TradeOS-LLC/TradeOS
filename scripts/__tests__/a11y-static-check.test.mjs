@@ -37,3 +37,37 @@ test("current web tree is clean (S095 baseline pinned)", () => {
   });
   assert.match(out, /clean/);
 });
+
+test("placeholder-only control requires an accessible name source", () => {
+  assert.equal(scanSource('<Input placeholder="Code" value={v} onChange={(e) => set(e)} />').length, 1);
+  assert.equal(scanSource('<Input aria-label="Code" placeholder="Code" />').length, 0);
+  assert.equal(scanSource('<Input id="code" placeholder="Code" />').length, 0);
+  assert.equal(scanSource('<label>Code<Input placeholder="EA" /></label>').length, 0);
+  assert.equal(scanSource('<Field label="Unit"><Input placeholder="EA" /></Field>').length, 0);
+  assert.equal(scanSource("<Input value={v} />").length, 0);
+});
+
+test("icon-only button requires aria-label", () => {
+  assert.equal(scanSource('<Button onClick={go}><Search className="size-4" /></Button>').length, 1);
+  assert.equal(
+    scanSource('<Button aria-label="Search" onClick={go}><Search className="size-4" /></Button>').length,
+    0,
+  );
+  assert.equal(
+    scanSource('<Button onClick={go}>{pending ? <Loader2 /> : <Search />}</Button>').length,
+    1,
+  );
+  assert.equal(scanSource('<Button onClick={go}><Search /> Search</Button>').length, 0);
+  assert.equal(scanSource('<button onClick={go}><X /><span className="sr-only">Close</span></button>').length, 0);
+});
+
+test("error paragraph requires role=alert unless it is a describedby target", () => {
+  assert.equal(scanSource('<p className="text-sm text-destructive">{error}</p>').length, 1);
+  assert.equal(scanSource('<p role="alert" className="text-sm text-destructive">{error}</p>').length, 0);
+  assert.equal(scanSource('<p id="quantity-error" className="text-xs text-destructive">Bad qty</p>').length, 0);
+  // Conditional cn() emphasis (overdue amount) is not an error message.
+  assert.equal(
+    scanSource('<p className={cn("font-semibold", overdue ? "text-destructive" : "text-foreground")}>$5</p>').length,
+    0,
+  );
+});
