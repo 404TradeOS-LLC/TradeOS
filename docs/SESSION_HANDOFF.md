@@ -40,7 +40,7 @@ related_docs:
   DONE flip follows merge (merged=DONE). Details:
   `docs/testing/S098_MULTI_ROLE_EVIDENCE.md`.
 
-## Sprint gates removed — merged = DONE; S097 READY (2026-12-30)
+## Sprint gates removed — merged = DONE; S097 DONE, no READY (2026-12-30)
 
 This section supersedes every sprint-gate claim below it ("S094 merged
 but not DONE", "S097 stays behind S094 DONE", "S048 remains not DONE",
@@ -57,10 +57,8 @@ evidence-order queues as blockers). Those sections remain history.
   S094, S102, S103 (post-hoc certification owed per sprint in
   `docs/SPRINT_BACKLOG.md`; S103 livemode stays hard-gated OFF, S094
   budgets unchanged with retained re-run owed post-hoc).
-- S097 is sole `READY`; PR #1621 is being rebased/rebuilt onto current
-  `main` by its lane and merges only on the merge bar. Chain next, as
-  dependencies clear: S070 → S050 → S101 → S095 (a11y lane building
-  dark) → S096 → S098. S089 stays `PARTLY DONE` (quantity/rate and
+- S097 DONE via PR #1621 merged `a34fc901b`; S050/S070/S095 DONE
+  on merged evidence. No numbered sprint is `READY`. S089 stays `PARTLY DONE` (quantity/rate and
   change-cost remainder unmerged). Hard-gate `BLOCKED` sprints stay
   blocked.
 - Update (2026-12-30, S101 reconciliation): S101 DONE (tour merged
@@ -979,8 +977,8 @@ S048 remains IN_REVIEW on its founder-owned PENDING rows.
 Note (2026-12-28): #1655 sprint-backlog reconciliation split from Train C batch 5 into a governance-only PR per the sprint scope guard — S094 sole READY, S102/S103 IN_REVIEW, evidence owed at serving return. Batch 5 carries the remaining docs/fixall constituents.
 
 ## Next Eligible Sprint
-Sprint ID: S097
-Eligibility: S097 is sole `READY` in the backlog (promoted 2026-12-30 under Billy's merged=done rule after S094 reached DONE on merged evidence); PR #1621 is being rebased/rebuilt onto current `main` by its lane and merges only on the merge bar, after which S097 is DONE with the retained staging `s097` run as post-hoc certification. Chain next as dependencies clear: S070, then S050, then S101, then S095, then S096, then S098.
-Dependencies: S054 DONE, S055 DONE, S058 DONE, S059 DONE, S074 DONE.
-Overlap check: S097 scope is owned by the PR #1621 rebuild lane (`feat/s097-customer-portal-beta-evidence` / `feat/s097-rebuild-dec30` worktrees) — do not duplicate it; recheck live PRs/branches/worktrees before starting any chain sprint and repair/advance existing work rather than creating a competing branch.
-Startup prompt: Advance S097 via PR #1621 per `docs/architecture/S097_CUSTOMER_PORTAL_BETA_EVIDENCE_PLAN.md` — rebase onto current `main`, resolve registry conflicts as unions, exact-head CI green, zero unresolved threads, merge on the bar, then promote S070 with a fresh eligibility and overlap check. Hard gates unchanged: no production enablement/livemode/sends/payments, no secrets or money, budgets never loosened; certification evidence is post-hoc and never blocks the chain.
+Sprint ID: NONE
+Eligibility: No numbered sprint is `READY`. S097 DONE via PR #1621 merged `a34fc901b` (2026-12-30, merged=done, retained staging s097 run post-hoc); S050/S070/S095 DONE on merged evidence. Remaining PLANNED sprints wait on BLOCKED dependencies (hard gates).
+Dependencies: none eligible.
+Overlap check: recheck live PRs/branches/worktrees before promoting any sprint when a BLOCKED dependency clears.
+Startup prompt: No READY sprint to advance. When a hard gate clears, promote the lowest-numbered PLANNED sprint whose dependencies are all DONE, with fresh eligibility and overlap check. Hard gates unchanged: no production enablement/livemode/sends/payments, no secrets or money, budgets never loosened; certification evidence is post-hoc.

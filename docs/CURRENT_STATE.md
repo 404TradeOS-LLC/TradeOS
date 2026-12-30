@@ -106,8 +106,8 @@ Billy (2026-12-30 13:42 EST) removed sprint evidence/certification
 gates as DONE/sequencing blockers: merged implementation = DONE,
 certification post-hoc. S048, S061, S062, S063, S094, S102, and S103
 are DONE on merged evidence (post-hoc certification owed per sprint
-in `docs/SPRINT_BACKLOG.md`); S097 is sole `READY` with PR #1621 being
-rebased/rebuilt onto `main` `9630eda7e`. This supersedes the
+in `docs/SPRINT_BACKLOG.md`); S097 DONE via PR #1621 merged
+`a34fc901b`, S050/S070/S095 DONE on merged evidence. No numbered sprint is `READY` — remaining PLANNED sprints wait on BLOCKED dependencies. This supersedes the
 "S094 merged but not DONE / S097 gated / S048 not DONE" claims in the
 dated sections below. Hard gates, merge bar, budgets, and
 DONE ≠ enabled are unchanged; nothing was enabled, sent, or spent by
