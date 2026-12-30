@@ -2,7 +2,7 @@ import Link from "next/link";
 import { buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { SelectField } from "@/components/ui/select-field";
-import { jobStatuses } from "@/domain";
+import { getStatusLabel, jobStatuses } from "@/domain";
 import { cn } from "@/lib/utils";
 
 const VIEW_OPTIONS = [
@@ -23,12 +23,8 @@ const ASSIGNED_OPTIONS = [
   { value: "unassigned", label: "Unassigned" },
 ];
 
-// Same "capitalize + replace underscores" rendering StatusBadge already
-// uses for any job status it doesn't have an explicit label override for -
-// kept identical here rather than inventing a second label source.
-function formatStatusOptionLabel(status: string) {
-  return status.replaceAll("_", " ");
-}
+// S070: option labels use the canonical domain label source, identical
+// to StatusBadge — no local underscore/capitalize derivation.
 
 interface DispatchFilterBarProps {
   view: "attention" | "all" | "invoice-ready";
@@ -64,8 +60,8 @@ export function DispatchFilterBar({ view, status, scheduled, assigned, q }: Disp
       <SelectField label="Status" name="status" defaultValue={status ?? ""}>
         <option value="">All statuses</option>
         {jobStatuses.map((jobStatus) => (
-          <option key={jobStatus} value={jobStatus} className="capitalize">
-            {formatStatusOptionLabel(jobStatus)}
+          <option key={jobStatus} value={jobStatus}>
+            {getStatusLabel(jobStatus)}
           </option>
         ))}
       </SelectField>

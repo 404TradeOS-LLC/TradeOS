@@ -345,3 +345,11 @@ and Supabase `session_id`-bound proof, org `mfa_policy` default
 key placement, Billy-approved production migration, and Billy's own
 enrollment custody step.
 S102 payment terms (prep, local only, 2026-12-21): terms/plan reads require `billing.read`; terms authoring and org defaults require `documents.manage`; milestone bill/mark-due/waive require `billing.write`. Portal customers read only their own project's terms/plan under restrictive RLS scope policies and may insert the frozen plan/milestones only inside their own proposal-acceptance transaction; they get no update/delete on any S102 table and no pay action (S103). Lane B (2026-12-25, local/unpushed, no migration): milestone split, clear org defaults, dark fixed-date cron sweep (flag off, no vercel.json entry), credit change orders end to end, contract PDF renders the frozen milestone snapshot; S050 readiness contract written in the backlog + `docs/architecture/S050_LAUNCH_STABILIZATION_PLAN.md` (S050 stays PLANNED behind S048 DONE + READY-slot gates).
+
+## Status-label presentation (S070, 2026-12-30)
+
+Canonical status labels (`getStatusLabel` in `app/domain/contracts.ts`)
+are presentation only: they grant no permission, change no role mapping,
+and expose no status a surface could not already read. Portal milestone
+statuses render with the same wording as staff billing surfaces; portal
+scope and RLS posture are unchanged.

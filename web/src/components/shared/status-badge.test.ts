@@ -18,3 +18,37 @@ test("settings billing/payments use the canonical status label formatter", async
   const billing = await readFile(new URL("../../app/(app)/settings/billing/page.tsx", import.meta.url), "utf8");
   assert.match(billing, /"No subscription"/);
 });
+
+// S070: one canonical label source across Today, CRM, Projects, Dispatch,
+// customers, portal, and financial surfaces. Pin that none of these
+// surfaces re-derives a status label with replaceAll/capitalize and that
+// formatStatusLabel delegates to the domain table instead of keeping a
+// second web-only label map.
+test("cross-workflow surfaces use the canonical status label formatter (S070)", async () => {
+  const badge = await readFile(new URL("./status-badge.tsx", import.meta.url), "utf8");
+  assert.match(badge, /import \{ getStatusLabel \} from "@\/domain";/);
+  assert.match(badge, /return getStatusLabel\(status\);/);
+  assert.doesNotMatch(badge, /const STATUS_LABELS/);
+
+  const surfaces = [
+    "../dashboard/today-experience.tsx",
+    "../dashboard/today-task-editor.tsx",
+    "../crm/crm-overview.tsx",
+    "../dispatch/dispatch-filter-bar.tsx",
+    "../customer-portal/portal-payment-schedule.tsx",
+    "../projects/billing-plan-card.tsx",
+    "../intake/ai-conversation-header.tsx",
+    "../athena/athena-trace-filter-bar.tsx",
+    "../../app/(app)/customers/[id]/page.tsx",
+    "../../app/(app)/projects/page.tsx",
+  ];
+  for (const surface of surfaces) {
+    const source = await readFile(new URL(surface, import.meta.url), "utf8");
+    assert.doesNotMatch(
+      source,
+      /\.status\.replaceAll\("_", " "\)|status\.replaceAll\("_", " "\)|value\.replaceAll\("_", " "\)|state\.replaceAll\("_", " "\)/,
+      surface,
+    );
+    assert.match(source, /formatStatusLabel|getStatusLabel/, surface);
+  }
+});

@@ -1,4 +1,5 @@
 import { Badge } from "@/components/ui/badge";
+import { getStatusLabel } from "@/domain";
 import { cn } from "@/lib/utils";
 
 interface StatusBadgeProps {
@@ -118,31 +119,12 @@ const STATUS_TONES: Record<string, string> = {
   partially_succeeded: TONE_WARNING,
 };
 
-const STATUS_LABELS: Record<string, string> = {
-  cancelled: "Cancelled",
-  changes_requested: "Changes Requested",
-  declined: "Declined",
-  dispatched: "Dispatched",
-  expired: "Expired",
-  on_site: "On Site",
-  partially_paid: "Partially Paid",
-  pending_signature: "Awaiting Signature",
-  proposal_draft: "Proposal Draft",
-  proposal_sent: "Proposal Sent",
-  unscheduled: "Unscheduled",
-  ok: "OK",
-  context_building: "Building Context",
-  policy_check: "Policy Check",
-  awaiting_approval: "Awaiting Approval",
-  needs_clarification: "Needs Clarification",
-  partially_succeeded: "Partially Succeeded",
-};
-
+// S070: labels come from the one canonical domain table
+// (lifecycleStatusLabels via getStatusLabel) so a status reads identically
+// on Today, CRM, Projects, Estimates, Dispatch, Field, Portal, and
+// financial surfaces. This wrapper keeps the established web import path.
 export function formatStatusLabel(status: string): string {
-  const normalizedStatus = status.toLowerCase().replaceAll(" ", "_");
-  const labeled = STATUS_LABELS[normalizedStatus];
-  if (labeled) return labeled;
-  return status.replaceAll("_", " ").replace(/\b\w/g, (char) => char.toUpperCase());
+  return getStatusLabel(status);
 }
 
 export function StatusBadge({ status, className }: StatusBadgeProps) {
