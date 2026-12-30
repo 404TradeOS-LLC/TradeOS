@@ -18,6 +18,7 @@ import { AssembliesDatabaseService } from "../assemblies-database/service";
 import { CostDatabaseService } from "../cost-database/service";
 import { round2 } from "../estimate-engine/formulas";
 import { computeStatedTotalVariance, isOwnerStatedSourceKey, parseOwnerStatedClauseIndex } from "../estimate-engine/statedTotal";
+import type { ResolvedDocumentEstimator } from "../documents/estimator";
 
 /**
  * Customer-estimate send-path claim rebuilding (design
@@ -116,6 +117,12 @@ export interface SendProposalTextInput {
   exclusions: string | null;
   timeline: string | null;
   termsAndConditions: string | null;
+  /**
+   * D10 estimator resolved at send (override > Settings default) and
+   * frozen with the text. Present-with-null = issued with no estimator;
+   * absent (older callers) keeps the legacy absent-field snapshot shape.
+   */
+  estimator?: ResolvedDocumentEstimator | null;
 }
 
 export interface BuildSendClaimsInput {
@@ -198,6 +205,11 @@ export interface SendSnapshot {
    */
   discountAmount?: number;
   taxAmount?: number;
+  /**
+   * D10 estimator frozen at send. Absent on legacy snapshots (renderers
+   * fall through to override/Settings); frozen null suppresses.
+   */
+  estimator?: ResolvedDocumentEstimator | null;
 }
 
 export interface SendGateBuild {
@@ -864,6 +876,9 @@ function finishBuild(
           exclusions: input.proposalText.exclusions,
           timeline: input.proposalText.timeline,
           termsAndConditions: input.proposalText.termsAndConditions,
+          ...("estimator" in input.proposalText
+            ? { estimator: input.proposalText.estimator ?? null }
+            : {}),
         }
       : {}),
     discountAmount,

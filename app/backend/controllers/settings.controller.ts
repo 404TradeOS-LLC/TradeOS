@@ -44,6 +44,10 @@ const organizationSettingsFieldsSchema = z.object({
   typography: stringField.max(120),
   pdfAppearance: stringField.max(120),
   emailSignature: stringField.max(1000),
+  // D10 estimator default; optional so older clients omit and preserve.
+  estimatorName: stringField.max(160).optional(),
+  estimatorMobile: stringField.max(64).optional(),
+  estimatorEmail: stringField.max(240).optional(),
   proposalStyle: stringField.max(120),
   invoiceStyle: stringField.max(120),
   contractStyle: stringField.max(120),

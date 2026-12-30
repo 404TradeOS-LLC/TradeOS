@@ -624,3 +624,5 @@ Draft note (2026-12-27, Copperline pixel-pass defects, stacked on #1669, status:
 Note (2026-12-28, Train C-M2): S103 dispute lifecycle surface lands dark/sandbox only (#1662, portal-silent, gated re-request never auto-sent, livemode constrained false); field offline note outbox lifecycle lands dark (#1661/#1702, clientMutationId dedupe, SW app-shell). No lifecycle is enabled in production by this batch; staging apply proof post-merge, production migration approval Billy's click.
 
 Note (2026-12-29, Tier 2 batch C, held draft): dark field outbox lifecycle — a transport-failure retry now schedules the next flush with the existing exponential backoff (5 min cap, attempt cap parks), instead of waiting for another online event; ABC delta lifecycle ends partial without advancing the watermark when provider totals do not reconcile. Nothing enabled or sent.
+
+Note (2026-12-30, D10 estimator hybrid, held draft): the estimator printed on an issued proposal/contract is frozen at send/creation (frozen null = issued with none) and does not change when Settings later changes; legacy snapshots without the field fall through to live layers. No lifecycle state changes.

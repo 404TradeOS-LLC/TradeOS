@@ -37,11 +37,18 @@
  * hardcoded (in particular no source-estimate/Riverside wording): terms
  * render only when configured text is supplied, or when a caller
  * explicitly enables the labelled placeholder (synthetic/demo use). The
- * estimator block renders only when an estimator is supplied, or the
- * labelled placeholder is explicitly enabled. Source of either (Settings
- * vs signed-in user vs per-document) is Billy's open decision.
+ * estimator block follows the D10 hybrid (Billy Dec 30): frozen at
+ * issue > per-document override > Settings default, name + mobile +
+ * email under the "Estimator" label; absent everywhere renders nothing
+ * unless the labelled placeholder is explicitly enabled.
  */
 import { loadPDFDocument } from "./pdfkit-loader";
+import {
+  documentEstimatorLines,
+  resolveDocumentEstimator,
+  type DocumentEstimator,
+  type DocumentEstimatorInput,
+} from "./estimator";
 import {
   formatDocumentCurrency,
   formatDocumentDate,
@@ -89,11 +96,9 @@ export interface CopperlineTermsConfig {
   showPlaceholder?: boolean;
 }
 
-export interface CopperlineEstimator {
-  name: string;
-  phone?: string | null;
-  email?: string | null;
-}
+/** @deprecated Use DocumentEstimator (name + mobile + email); `phone`
+ * remains accepted as the mobile alias for existing callers. */
+export type CopperlineEstimator = DocumentEstimator;
 
 export interface CopperlineRemainingOptions {
   brand: CopperlineRemainingBrand;
@@ -105,8 +110,15 @@ export interface CopperlineRemainingOptions {
   coverImage?: Buffer | null;
   coverImageRef?: CopperlineCoverImageRef | null;
   terms?: CopperlineTermsConfig | null;
-  /** Estimator block; absent = omitted unless placeholder enabled. */
-  estimator?: CopperlineEstimator | null;
+  /**
+   * D10 estimator hybrid: per-document override (null suppresses the
+   * Settings default), frozen-at-issue value (outranks both), and the
+   * Settings default. Absent everywhere = omitted unless the labelled
+   * placeholder is explicitly enabled (synthetic/demo only).
+   */
+  estimator?: DocumentEstimatorInput;
+  frozenEstimator?: DocumentEstimatorInput;
+  estimatorDefault?: DocumentEstimatorInput;
   showEstimatorPlaceholder?: boolean;
 }
 
@@ -124,17 +136,25 @@ export function resolveCopperlineTerms(
   return terms?.showPlaceholder ? COPPERLINE_TERMS_PLACEHOLDER : null;
 }
 
-/** Estimator lines to render, or null. Supplied estimator only, else gated placeholder. */
+/** Estimator lines to render, or null. Hybrid resolution
+ * (frozen > override > Settings default); an explicit null layer
+ * suppresses even the placeholder. Else the gated placeholder. */
 export function resolveCopperlineEstimatorLines(
-  opts: Pick<CopperlineRemainingOptions, "estimator" | "showEstimatorPlaceholder">,
+  opts: Pick<
+    CopperlineRemainingOptions,
+    "estimator" | "frozenEstimator" | "estimatorDefault" | "showEstimatorPlaceholder"
+  >,
 ): string[] | null {
-  const name = opts.estimator?.name?.trim();
-  if (name) {
-    return [name, opts.estimator?.phone?.trim(), opts.estimator?.email?.trim()].filter(
-      (line): line is string => Boolean(line),
-    );
-  }
-  return opts.showEstimatorPlaceholder ? [COPPERLINE_ESTIMATOR_PLACEHOLDER] : null;
+  const lines = documentEstimatorLines(resolveDocumentEstimator({
+    frozen: opts.frozenEstimator,
+    override: opts.estimator,
+    settingsDefault: opts.estimatorDefault,
+  }));
+  if (lines) return lines;
+  const suppressed = opts.frozenEstimator === null || opts.estimator === null;
+  return !suppressed && opts.showEstimatorPlaceholder
+    ? [COPPERLINE_ESTIMATOR_PLACEHOLDER]
+    : null;
 }
 
 type Disposition = "included" | "removed";

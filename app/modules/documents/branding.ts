@@ -1,6 +1,7 @@
 import { BrandStudioService, isTradeosDefaultUrl } from "../brand-studio/service";
 import { prisma } from "../../db/client";
 import type { DocumentFrameBrand } from "./frame";
+import { documentEstimatorFromSettings, type ResolvedDocumentEstimator } from "./estimator";
 
 const DEFAULT_BRAND = {
   primary: "#0f172a",
@@ -79,6 +80,22 @@ export async function resolveOrganizationCompanyName(orgId: string, fallbackComp
 }
 
 /**
+ * Organization Settings estimator default only (D10) — the value frozen
+ * into a proposal/contract snapshot at issue when no per-document
+ * override exists. Reads only the settings row; no Brand Studio fetch.
+ */
+export async function getOrganizationEstimatorDefault(
+  orgId?: string,
+): Promise<ResolvedDocumentEstimator | null> {
+  if (!orgId) return null;
+  const row = await prisma.organizationSettings.findUnique({
+    where: { orgId },
+    select: { settingsJson: true },
+  });
+  return documentEstimatorFromSettings(row?.settingsJson);
+}
+
+/**
  * Resolve document branding from the authenticated organization context.
  *
  * The company name follows `resolveCompanyNameFromRows` (see above). The
@@ -134,6 +151,10 @@ export async function getDocumentBrand(orgId?: string, fallbackCompanyName?: str
     showInsuranceSummary: settings.showInsuranceSummary,
     includeCoverDefault: includeCoverDefaultFromCoverMode(settings.defaultCoverMode),
     defaultCoverMode: settings.defaultCoverMode,
+    // D10: Settings estimator default rides the brand so every live
+    // renderer (proposal/contract/invoice) inherits it as the lowest
+    // hybrid layer. Empty settings = null = no block (dark by default).
+    estimatorDefault: documentEstimatorFromSettings(legacySettings?.settingsJson),
   };
 }
 

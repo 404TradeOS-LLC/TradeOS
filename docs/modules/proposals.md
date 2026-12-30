@@ -466,3 +466,5 @@ As of 2026-12-27, the following draft PRs were `status:do-not-merge` — not mer
 Draft note (2026-12-27, Copperline pixel-pass defects, stacked on #1669, status:do-not-merge): proposal/contract PDFs omit placeholder terms/payment-schedule sections when unsupplied, proposal subtotal foots to displayed lines, D2 label prints once, invoice PDFs drop raw UUID with Progress/Final titles. Not merged/deployed/enabled.
 
 Note (2026-12-29, integration C-M4): #1631 enable stack merged dark via integration batch; flags OFF, leads dark, staging proof post-merge, production click remains Billy's. Nothing enabled or sent.
+
+Draft note (2026-12-30, D10 estimator hybrid, status:do-not-merge): proposal send freezes the resolved estimator into the send snapshot; proposal PDFs render frozen > per-document override > Settings default under the "Estimator" label (name + mobile + email). Not merged/deployed/enabled.

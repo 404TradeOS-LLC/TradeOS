@@ -426,3 +426,5 @@ answers 404 while OFF (`MONEY_REPORTS_ENABLED`,
 Pinned by `app/tests/money-residue.test.ts` (flags OFF, tenant isolation
 in query + aggregation, voided/non-recorded exclusion, parser warnings,
 credential rejection). No schema migration, UI, send, or enablement.
+
+Draft note (2026-12-30, D10 estimator hybrid, status:do-not-merge): invoice PDF accepts the estimator hybrid (per-document override > Settings default via brand; renderer accepts a frozen value). Invoice record has no snapshot column yet, so freeze-at-issue persistence is a gated follow-up. No money behavior changes.

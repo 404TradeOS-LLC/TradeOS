@@ -206,3 +206,5 @@ wired — those stay separately gated, so no customer-facing credit note
 can be issued from this draft.
 
 Draft note (2026-12-27, Copperline pixel-pass defects, stacked on #1669, status:do-not-merge): proposal/contract PDFs omit placeholder terms/payment-schedule sections when unsupplied, proposal subtotal foots to displayed lines, D2 label prints once, invoice PDFs drop raw UUID with Progress/Final titles. Not merged/deployed/enabled.
+
+Draft note (2026-12-30, D10 estimator hybrid, status:do-not-merge): document brand resolution now carries the Settings estimator default (`estimatorDefault`) as the lowest hybrid layer for proposal/contract/invoice PDFs; empty settings render no Estimator block. Not merged/deployed/enabled.
