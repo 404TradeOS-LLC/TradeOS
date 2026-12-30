@@ -425,4 +425,32 @@ answers 404 while OFF (`MONEY_REPORTS_ENABLED`,
 
 Pinned by `app/tests/money-residue.test.ts` (flags OFF, tenant isolation
 in query + aggregation, voided/non-recorded exclusion, parser warnings,
-credential rejection). No schema migration, UI, send, or enablement.
+credential rejection). No schema migration, send, or enablement.
+
+### Money CSV import + reports UI + receipt improvements (dark, Dec 30 2026)
+
+Billy's bank-sync alternative: manual CSV import with no provider,
+spend, or credentials. `POST /csv-import/preview`
+(`MONEY_CSV_IMPORT_ENABLED`, exact `true`, fenced out of production)
+parses a bank-export CSV the caller downloaded themselves (signed
+amount or debit/credit columns, quoted fields, duplicate flagging via
+a stable content hash, per-row warnings, cent-exact amounts) into a
+human-review preview. It writes nothing: recording a row still goes
+through the existing expense/payment flows (expenses require a job).
+Bank sync itself remains fail-closed with no provider.
+
+Receipt OCR intake stays provider-free; the parser now also reads
+tax-after-rate lines ("Sales Tax 7.00% 2.80"), named and 2-digit-year
+dates, OCR digit confusions (O/0, l/1) inside amounts, tender word +
+masked card last-4, derives the missing subtotal/tax figure with a
+warning, and falls back to the largest amount at medium confidence
+(warned) when no total line exists.
+
+Reports UI: `/money` (web) renders only when `MONEY_REPORTS_ENABLED`
+is `true` outside production (404 otherwise, linked from Invoices
+only while enabled): range presets, expense/payment totals, receipt
+coverage, category/vendor/month/method buckets, and the no-profit
+disclaimer. CSV preview and receipt draft tools render under their
+own flags. Staging enablement only after proof; production untouched.
+Pinned by `app/tests/money-csv-import.test.ts`, the receipt cases in
+`app/tests/money-residue.test.ts`, and `web/src/lib/money-*.test.ts`.
