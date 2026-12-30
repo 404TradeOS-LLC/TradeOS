@@ -6,6 +6,7 @@ import { PageHeader } from "@/components/shared/page-header";
 import { buttonVariants } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import {
+  getOrganizationSettings,
   listActivityEvents,
   listCustomers,
   listOrganizationProjectTasks,
@@ -18,7 +19,13 @@ import {
   type ProposalQueueItem,
 } from "@/lib/api";
 import { getSessionToken } from "@/lib/session";
+import { hasPermission } from "@/domain";
+import {
+  isCrmPipelineCardActionsEnabled,
+  pipelineCardActionNotice,
+} from "@/lib/crm-pipeline-card-actions";
 import { loadCrmPageData } from "@/lib/customer-page-load";
+import { logActionError } from "@/lib/action-errors";
 
 export const metadata: Metadata = {
   title: "Customers | TradeOS",
@@ -29,7 +36,11 @@ function resultValue<T>(result: PromiseSettledResult<T>, fallback: T): T {
   return result.status === "fulfilled" ? result.value : fallback;
 }
 
-export default async function CrmPage() {
+export default async function CrmPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ pipelineAction?: string }>;
+}) {
   const token = await getSessionToken();
   if (!token) {
     return <EmptyState title="Sign in to view Customers" description="Your customer and pre-job work appear here after authentication." />;
@@ -76,6 +87,24 @@ export default async function CrmPage() {
   if (proposalsResult.status === "rejected") sourceErrors.push("Proposal pipeline status is temporarily unavailable.");
   if (siteVisitsResult.status === "rejected") sourceErrors.push("Site-visit milestones are temporarily unavailable.");
 
+  // Dark in-card pipeline actions: the role read happens only when the
+  // flag is on, so flag-off rendering (and its reads) is unchanged. A
+  // failed settings read fails closed — no card controls — while the
+  // backend still re-checks crm.write on every commit.
+  const pipelineCardActionsEnabled = isCrmPipelineCardActionsEnabled();
+  let canActOnPipeline = false;
+  let notice: string | null = null;
+  if (pipelineCardActionsEnabled) {
+    notice = pipelineCardActionNotice((await searchParams).pipelineAction);
+    try {
+      const settings = await getOrganizationSettings(token);
+      canActOnPipeline = hasPermission(settings.currentRole, "crm.write");
+    } catch (err) {
+      logActionError(err, { action: "crmPipelineCardActionsRole" });
+      canActOnPipeline = false;
+    }
+  }
+
   return (
     <div className="flex flex-col gap-5">
       <PageHeader
@@ -95,6 +124,9 @@ export default async function CrmPage() {
         proposals={proposals}
         siteVisitEvents={siteVisitEvents}
         sourceErrors={sourceErrors}
+        pipelineCardActionsEnabled={pipelineCardActionsEnabled}
+        canActOnPipeline={canActOnPipeline}
+        pipelineActionNotice={notice}
       />
       {/* Merged landing (Dec 27 pages audit §8): the searchable directory
           that used to be the separate /customers page lives here; that
