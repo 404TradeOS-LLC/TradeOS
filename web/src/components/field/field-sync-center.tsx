@@ -41,6 +41,7 @@ import {
 } from "@/lib/field-photo-queue";
 import { prepareSiteVisitPhoto } from "@/lib/site-visit-photo-upload";
 import { flushFieldPhotoAction } from "@/app/actions/field-sync";
+import { useOnlineStatus } from "./use-online-status";
 
 const STATE_LABEL: Record<FieldSyncState, string> = {
   queued: "Queued",
@@ -80,7 +81,7 @@ export function FieldSyncCenter({
   const [photos, setPhotos] = useState<QueuedFieldPhoto[]>([]);
   const [otherScopeCount, setOtherScopeCount] = useState(0);
   const [cachedDay, setCachedDay] = useState<FieldDayCacheEntry | null>(null);
-  const [online, setOnline] = useState(true);
+  const online = useOnlineStatus();
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const flushingRef = useRef(false);
@@ -147,23 +148,20 @@ export function FieldSyncCenter({
   }, [refresh, userScope, orgScope]);
 
   useEffect(() => {
-    setOnline(navigator.onLine);
+    // Bootstrap synchronizes the view with the on-device IndexedDB queue.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     void refresh().then(() => flush());
     const onOnline = () => {
-      setOnline(true);
       void flush();
     };
-    const onOffline = () => setOnline(false);
     const onVisible = () => {
       if (document.visibilityState === "visible") void flush();
     };
     window.addEventListener("online", onOnline);
-    window.addEventListener("offline", onOffline);
     document.addEventListener("visibilitychange", onVisible);
     if (navigator.storage?.persist) void navigator.storage.persist().catch(() => false);
     return () => {
       window.removeEventListener("online", onOnline);
-      window.removeEventListener("offline", onOffline);
       document.removeEventListener("visibilitychange", onVisible);
     };
   }, [refresh, flush]);
