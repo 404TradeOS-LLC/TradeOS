@@ -57,7 +57,7 @@ export function ProjectTaskForm({ projectId, jobs = [], members = [], canAssignI
           <Textarea id="notes" name="notes" rows={3} placeholder="Access details, dependencies, or materials to bring." />
         </div>
       </div>
-      {state?.error && <p className="text-sm text-destructive">{state.error}</p>}
+      {state?.error && <p role="alert" className="text-sm text-destructive">{state.error}</p>}
       <div>
         <Button type="submit" disabled={isPending}>
           {isPending ? "Saving…" : "Create task"}

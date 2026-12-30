@@ -91,7 +91,7 @@ function MilestoneActions({ projectId, milestone }: { projectId: string; milesto
           </Button>
         </form>
       )}
-      {error && <p className="text-sm text-destructive">{error}</p>}
+      {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
     </div>
   );
 }

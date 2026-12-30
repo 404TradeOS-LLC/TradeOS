@@ -78,7 +78,7 @@ function SelectionRow({
               />
             </div>
           </div>
-          {updateState?.error && <p className="text-sm text-destructive">{updateState.error}</p>}
+          {updateState?.error && <p role="alert" className="text-sm text-destructive">{updateState.error}</p>}
           <div className="flex gap-2">
             <Button type="submit" disabled={updatePending} size="sm">
               {updatePending ? "Saving…" : "Save selection"}
@@ -129,7 +129,7 @@ function SelectionRow({
           )}
         </div>
       )}
-      {deleteState?.error && <p className="mt-2 text-sm text-destructive">{deleteState.error}</p>}
+      {deleteState?.error && <p role="alert" className="mt-2 text-sm text-destructive">{deleteState.error}</p>}
     </li>
   );
 }
@@ -185,7 +185,7 @@ function SelectionAddForm({ projectId, proposalId }: { projectId: string; propos
           <Input id="new-selection-due" name="dueDate" type="date" />
         </div>
       </div>
-      {state?.error && <p className="text-sm text-destructive">{state.error}</p>}
+      {state?.error && <p role="alert" className="text-sm text-destructive">{state.error}</p>}
       <Button type="submit" disabled={isPending} size="sm" className="w-full md:w-auto">
         {isPending ? "Adding selection…" : "Add selection"}
       </Button>
@@ -247,7 +247,7 @@ function AllowanceRow({
               />
             </div>
           </div>
-          {updateState?.error && <p className="text-sm text-destructive">{updateState.error}</p>}
+          {updateState?.error && <p role="alert" className="text-sm text-destructive">{updateState.error}</p>}
           <div className="flex gap-2">
             <Button type="submit" disabled={updatePending} size="sm">
               {updatePending ? "Saving…" : "Save allowance"}
@@ -292,7 +292,7 @@ function AllowanceRow({
           )}
         </div>
       )}
-      {deleteState?.error && <p className="mt-2 text-sm text-destructive">{deleteState.error}</p>}
+      {deleteState?.error && <p role="alert" className="mt-2 text-sm text-destructive">{deleteState.error}</p>}
     </li>
   );
 }
@@ -338,7 +338,7 @@ function AllowanceAddForm({ projectId, proposalId }: { projectId: string; propos
           <Input id="new-allowance-amount" name="amount" inputMode="decimal" placeholder="0.00" required />
         </div>
       </div>
-      {state?.error && <p className="text-sm text-destructive">{state.error}</p>}
+      {state?.error && <p role="alert" className="text-sm text-destructive">{state.error}</p>}
       <Button type="submit" disabled={isPending} size="sm" className="w-full md:w-auto">
         {isPending ? "Adding allowance…" : "Add allowance"}
       </Button>

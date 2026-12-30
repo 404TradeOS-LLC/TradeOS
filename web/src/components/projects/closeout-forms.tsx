@@ -33,7 +33,7 @@ export function CloseoutStartForm({ projectId, hasCompletedJob }: { projectId: s
             : "Closeout starts once a job on this project is completed. If the backend disagrees, its reason will be shown here."}
         </p>
       </div>
-      {state?.error && <p className="text-sm text-destructive">{state.error}</p>}
+      {state?.error && <p role="alert" className="text-sm text-destructive">{state.error}</p>}
       <div>
         <Button type="submit" disabled={isPending}>
           {isPending ? "Starting…" : "Start closeout"}
@@ -109,7 +109,7 @@ export function PunchItemCreateForm({
           <Input id="punch-due-date" name="dueDate" type="date" />
         </div>
       </div>
-      {state?.error && <p className="text-sm text-destructive">{state.error}</p>}
+      {state?.error && <p role="alert" className="text-sm text-destructive">{state.error}</p>}
       <div>
         <Button type="submit" disabled={isPending}>
           {isPending ? "Adding…" : "Add punch item"}
@@ -194,7 +194,7 @@ export function WarrantyCreateForm({
           <Input id="warranty-ends" name="endsAt" type="date" />
         </div>
       </div>
-      {state?.error && <p className="text-sm text-destructive">{state.error}</p>}
+      {state?.error && <p role="alert" className="text-sm text-destructive">{state.error}</p>}
       <div>
         <Button type="submit" disabled={isPending}>
           {isPending ? "Saving…" : "Record warranty"}
@@ -244,7 +244,7 @@ export function MarkCloseoutReadyForm({
     <form action={formAction}>
       <input type="hidden" name="projectId" value={projectId} />
       <UnpaidBalanceAcknowledgement unpaidBalance={unpaidBalance} />
-      {state?.error && <p className="mb-2 text-sm text-destructive">{state.error}</p>}
+      {state?.error && <p role="alert" className="mb-2 text-sm text-destructive">{state.error}</p>}
       <Button type="submit" disabled={disabled || isPending}>
         {isPending ? "Marking ready…" : "Mark ready"}
       </Button>
@@ -265,7 +265,7 @@ export function RecordCloseoutHandoffForm({
     <form action={formAction}>
       <input type="hidden" name="projectId" value={projectId} />
       <UnpaidBalanceAcknowledgement unpaidBalance={unpaidBalance} />
-      {state?.error && <p className="mb-2 text-sm text-destructive">{state.error}</p>}
+      {state?.error && <p role="alert" className="mb-2 text-sm text-destructive">{state.error}</p>}
       <Button type="submit" disabled={isPending}>
         {isPending ? "Recording handoff…" : "Record handoff"}
       </Button>
@@ -295,7 +295,7 @@ export function PunchItemTransitionForm({
     <form action={formAction}>
       <input type="hidden" name="projectId" value={projectId} />
       <input type="hidden" name="punchItemId" value={punchItemId} />
-      {state?.error && <p className="mb-2 text-sm text-destructive">{state.error}</p>}
+      {state?.error && <p role="alert" className="mb-2 text-sm text-destructive">{state.error}</p>}
       <Button type="submit" variant={variant} size="sm" disabled={isPending}>
         {isPending ? pendingLabel : label}
       </Button>
@@ -317,7 +317,7 @@ export function DeleteWarrantyForm({ projectId, warrantyId, warrantyTitle }: { p
     >
       <input type="hidden" name="projectId" value={projectId} />
       <input type="hidden" name="warrantyId" value={warrantyId} />
-      {state?.error && <p className="mb-2 text-sm text-destructive">{state.error}</p>}
+      {state?.error && <p role="alert" className="mb-2 text-sm text-destructive">{state.error}</p>}
       <Button type="submit" variant="ghost" size="sm" disabled={isPending}>
         {isPending ? "Removing…" : "Remove"}
       </Button>

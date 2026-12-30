@@ -84,7 +84,7 @@ export function StaffProposalAcceptanceForm({
         />
         <span>The customer provided this name and signature.</span>
       </label>
-      {acceptState?.error && <p className="text-sm text-destructive">{acceptState.error}</p>}
+      {acceptState?.error && <p role="alert" className="text-sm text-destructive">{acceptState.error}</p>}
       <Button type="submit" className="w-full" disabled={!canAccept}>
         {acceptPending ? "Recording acceptance…" : submitLabel}
       </Button>
