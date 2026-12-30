@@ -151,6 +151,25 @@ describe("purchase order renderer (dark)", () => {
     expect(text).toContain("$43.75"); // 100 × 0.4375, not 100 × $0.44
   });
 
+  it("blank unit price is absent, never $0; quantity keeps supplied precision", async () => {
+    const pdf = await renderPurchaseOrderPdf(
+      {
+        ...base,
+        taxAmount: null, freightAmount: null, discountAmount: null,
+        lines: [
+          { description: "Demo blank-priced line", quantity: 2, unitOfMeasure: "ea", unitPrice: "  " },
+          { description: "Demo fractional line", quantity: 0.125, unitOfMeasure: "ton", unitPrice: 100 },
+        ],
+      },
+      opts,
+    );
+    const text = extractPdfText(pdf);
+    expect(text).toContain("Amount unavailable");
+    expect(text).not.toContain("$0.00");
+    expect(text).toContain("0.125 ton"); // not rounded to 0.13
+    expect(text).toContain("$12.50"); // 0.125 × 100
+  });
+
   it("SVG logo bytes fall back without throwing (#870)", async () => {
     const pdf = await renderPurchaseOrderPdf(base, { ...opts, logoImage: svg });
     expect(extractPdfText(pdf)).toContain("Purchase Order #1042");
