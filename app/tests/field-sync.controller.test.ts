@@ -22,7 +22,7 @@ jest.mock("../db/client", () => ({
       findFirst: jest.fn(),
       findMany: jest.fn(),
       createMany: jest.fn(),
-      update: jest.fn(),
+      updateMany: jest.fn(),
     },
   },
 }));
@@ -239,6 +239,27 @@ describe("fieldSyncController.receivePhoto", () => {
     );
   });
 
+  it("parks a technician photo when the job was archived while offline", async () => {
+    db.jobAssignment.findFirst.mockResolvedValue({ id: "assignment-1" });
+    db.job.findFirst.mockResolvedValue({
+      id: JOB,
+      status: "on_site",
+      archivedAt: new Date("2026-12-30T13:00:00.000Z"),
+    });
+    const res = responseDouble();
+    await fieldSyncController.receivePhoto(request(receiptBody(), "technician"), res);
+    expect(db.jobAssignment.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          job: expect.not.objectContaining({ archivedAt: null }),
+        }),
+      }),
+    );
+    expect(res.json).toHaveBeenCalledWith(
+      expect.objectContaining({ status: "parked", verdict: "parked" }),
+    );
+  });
+
   it("404s a project outside the session org", async () => {
     db.project.findFirst.mockResolvedValue(null);
     await expect(
@@ -314,11 +335,7 @@ describe("fieldSyncController office review", () => {
     db.fieldSyncRecord.findFirst.mockResolvedValue(
       recordedRow({ status: "parked", parkedReason: "Job completed while offline." }),
     );
-    db.fieldSyncRecord.update.mockResolvedValue({
-      id: recordedRow().id,
-      status: "discarded",
-      reviewedAt: new Date(),
-    });
+    db.fieldSyncRecord.updateMany.mockResolvedValue({ count: 1 });
     const res = responseDouble();
     await fieldSyncController.decideOfficeReview(
       request({ action: "discard", reason: "Duplicate of office copy" }, "owner", {
@@ -326,8 +343,9 @@ describe("fieldSyncController office review", () => {
       }),
       res,
     );
-    expect(db.fieldSyncRecord.update).toHaveBeenCalledWith(
+    expect(db.fieldSyncRecord.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
+        where: expect.objectContaining({ status: "parked" }),
         data: expect.objectContaining({
           status: "discarded",
           discardReason: "Duplicate of office copy",
@@ -342,6 +360,20 @@ describe("fieldSyncController office review", () => {
       }),
     );
     expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ status: "discarded" }));
+  });
+
+  it("concurrent decision 409s with no audit event", async () => {
+    db.fieldSyncRecord.findFirst.mockResolvedValue(
+      recordedRow({ status: "parked", parkedReason: "Job completed while offline." }),
+    );
+    db.fieldSyncRecord.updateMany.mockResolvedValue({ count: 0 });
+    await expect(
+      fieldSyncController.decideOfficeReview(
+        request({ action: "apply" }, "owner", { recordId: recordedRow().id }),
+        responseDouble(),
+      ),
+    ).rejects.toMatchObject({ statusCode: 409 });
+    expect(recordActivity).not.toHaveBeenCalled();
   });
 
   it("apply only works on parked items", async () => {

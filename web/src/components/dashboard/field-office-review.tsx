@@ -47,8 +47,18 @@ export function FieldOfficeReview({ items }: { items: FieldOfficeReviewFeedItem[
       return;
     }
     setBusyId(item.id);
-    const result = await decideFieldOfficeReviewAction(item.id, action, reason);
-    setBusyId(null);
+    let result: Awaited<ReturnType<typeof decideFieldOfficeReviewAction>>;
+    try {
+      result = await decideFieldOfficeReviewAction(item.id, action, reason);
+    } catch {
+      setErrors((current) => ({
+        ...current,
+        [item.id!]: "That decision could not be recorded.",
+      }));
+      return;
+    } finally {
+      setBusyId(null);
+    }
     if (result.ok) {
       setDecided((current) => ({
         ...current,

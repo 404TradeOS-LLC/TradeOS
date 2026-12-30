@@ -34,8 +34,10 @@ import {
   enqueueFieldPhoto,
   fieldQueueStore,
   flushFieldPhotos,
+  isFieldDayCacheFresh,
   listQueuedPhotos,
   readCachedFieldDay,
+  resetQueuedPhotoForResend,
   type FieldDayCacheEntry,
   type QueuedFieldPhoto,
 } from "@/lib/field-photo-queue";
@@ -90,10 +92,12 @@ export function FieldSyncCenter({
   const noteItems = fieldSyncItemsFromNotes(entries, scope, new Date());
   const items: FieldSyncItem[] = [...noteItems, ...photos.map((photo) => photo.item)];
   const summary = summarizeFieldSync(items);
-  const captureJob =
-    jobs.find((job) => job.jobId === selectedJobId && job.projectId) ??
-    jobs.find((job) => job.projectId) ??
-    null;
+  // An explicitly selected job is never silently replaced with a
+  // different job; fallback to the first assigned job only when no
+  // selection was made.
+  const captureJob = selectedJobId
+    ? (jobs.find((job) => job.jobId === selectedJobId && job.projectId) ?? null)
+    : (jobs.find((job) => job.projectId) ?? null);
 
   const refresh = useCallback(async () => {
     try {
@@ -121,6 +125,7 @@ export function FieldSyncCenter({
         formData.set("clientMutationId", photo.item.clientMutationId);
         formData.set("label", photo.item.label);
         formData.set("queuedAt", photo.item.queuedAt);
+        formData.set("queuedByUserId", scope.userId);
         const receipt = await flushFieldPhotoAction(formData);
         const verdict: FieldSyncServerVerdict =
           receipt.verdict === "accepted"
@@ -170,7 +175,8 @@ export function FieldSyncCenter({
   // money figures). Only the server-rendered assignment list is
   // cached; other scopes' caches are purged on account switch.
   useEffect(() => {
-    if (jobs.length === 0) return;
+    // Cache even an empty assignment list: a successful empty
+    // response replaces yesterday's cached day instead of leaving it.
     void cacheFieldDay(fieldQueueStore(), {
       scope,
       cachedAt: new Date().toISOString(),
@@ -225,7 +231,25 @@ export function FieldSyncCenter({
     await refresh();
   }
 
-  const showCachedDay = !online && cachedDay !== null;
+  async function onResend(clientMutationId: string) {
+    if (await resetQueuedPhotoForResend(fieldQueueStore(), scope, clientMutationId)) {
+      await refresh();
+      void flush();
+    }
+  }
+
+  // Re-evaluate cache freshness while mounted so a field day that
+  // ends (midnight/TTL) stops presenting as current.
+  const [nowTick, setNowTick] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = window.setInterval(() => setNowTick(Date.now()), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
+  const showCachedDay =
+    !online &&
+    cachedDay !== null &&
+    cachedDay.jobs.length > 0 &&
+    isFieldDayCacheFresh(cachedDay, new Date(nowTick));
 
   return (
     <section
@@ -327,6 +351,15 @@ export function FieldSyncCenter({
               <span className="text-xs text-muted-foreground">
                 {new Date(item.queuedAt).toLocaleString()}
               </span>
+              {item.kind === "photo" && item.state === "parked" ? (
+                <button
+                  type="button"
+                  onClick={() => void onResend(item.clientMutationId)}
+                  className="min-h-11 text-xs font-medium text-muted-foreground underline-offset-4 hover:underline"
+                >
+                  Send again
+                </button>
+              ) : null}
               {item.kind === "photo" && item.state === "parked" ? (
                 <button
                   type="button"

@@ -118,8 +118,9 @@ FOR SELECT USING (
 );
 
 -- Insert: authored as the session user, project (and job, when named)
--- in the session org; technicians need an active assignment on a
--- non-archived job of that project, mirroring field photo capture.
+-- in the session org; technicians need an active assignment on a job
+-- of that project. An archived job is reachable only as a parked
+-- receipt (queued evidence for office review), never as accepted.
 CREATE POLICY field_sync_records_insert_policy ON public.field_sync_records
 FOR INSERT WITH CHECK (
   org_id = (SELECT public.current_app_org_id())
@@ -147,7 +148,7 @@ FOR INSERT WITH CHECK (
       JOIN public.job_assignments a ON a.job_id = j.id
       WHERE j.project_id = field_sync_records.project_id
         AND j.org_id = (SELECT public.current_app_org_id())
-        AND j.archived_at IS NULL
+        AND (j.archived_at IS NULL OR field_sync_records.status = 'parked')
         AND (field_sync_records.job_id IS NULL OR field_sync_records.job_id = j.id)
         AND a.org_id = (SELECT public.current_app_org_id())
         AND a.user_id = (SELECT public.current_app_user_id())
@@ -198,5 +199,29 @@ DROP TRIGGER IF EXISTS field_sync_records_receipt_immutable_trigger ON public.fi
 CREATE TRIGGER field_sync_records_receipt_immutable_trigger
   BEFORE UPDATE ON public.field_sync_records
   FOR EACH ROW EXECUTE FUNCTION public.field_sync_records_receipt_immutable();
+
+-- Queued-photo file inserts for an archived job: the technician
+-- photo policy (20261227120000) excludes archived jobs, which would
+-- block preserving parked evidence. Widen it only for rows carrying
+-- a client mutation id (the offline receipt path); ordinary capture
+-- on archived jobs stays refused.
+DROP POLICY IF EXISTS project_files_technician_photo_insert_policy ON public.project_files;
+CREATE POLICY project_files_technician_photo_insert_policy ON public.project_files
+FOR INSERT WITH CHECK (
+  (SELECT public.current_app_role()) = 'technician'
+  AND (project_files.file_type = 'photo' OR project_files.file_type LIKE 'image/%')
+  AND EXISTS (
+    SELECT 1
+    FROM public.jobs j
+    JOIN public.job_assignments a ON a.job_id = j.id
+    WHERE j.project_id = project_files.project_id
+      AND j.org_id = (SELECT public.current_app_org_id())
+      AND (j.archived_at IS NULL OR project_files.client_mutation_id IS NOT NULL)
+      AND a.org_id = (SELECT public.current_app_org_id())
+      AND a.user_id = (SELECT public.current_app_user_id())
+      AND a.removed_at IS NULL
+      AND a.declined_at IS NULL
+  )
+);
 
 -- No DELETE policy: receipts and review decisions are the audit trail.

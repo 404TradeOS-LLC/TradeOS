@@ -1093,4 +1093,6 @@ the parent project), `clientMutationId`, and `contentHash` with a
 unique `(orgId, clientMutationId)` dedupe key; online uploads leave
 them null. Behind `FIELD_JOBS_FIELD_TARGET_ENABLED` +
 `FIELD_SYNC_RECEIPT_ENABLED`, hard-off in production on any host;
-staging enablement after proof, production untouched.
+staging enablement after proof, production untouched. Production
+serving from any host must set `TRADEOS_ENVIRONMENT=production`
+(or `VERCEL_ENV=production`) for the fence to trip.

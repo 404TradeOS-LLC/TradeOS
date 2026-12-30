@@ -86,8 +86,15 @@ export function parseFieldDayCache(value: unknown): FieldDayCacheEntry | null {
 }
 
 export function isFieldDayCacheFresh(entry: FieldDayCacheEntry, now: Date): boolean {
-  const age = now.getTime() - Date.parse(entry.cachedAt);
-  return age >= 0 && age <= FIELD_DAY_CACHE_TTL_MS;
+  const cachedAt = new Date(entry.cachedAt);
+  const age = now.getTime() - cachedAt.getTime();
+  // A field day ends at local midnight: yesterday's assignments must
+  // not present as today's even inside the TTL window.
+  return (
+    age >= 0 &&
+    age <= FIELD_DAY_CACHE_TTL_MS &&
+    cachedAt.toDateString() === now.toDateString()
+  );
 }
 
 export interface FieldQueueStore {
@@ -425,6 +432,13 @@ export async function flushFieldPhotos(
       await store.deleteBlob(item.clientMutationId);
       result.confirmed += 1;
     } else {
+      // A concurrent flush may have confirmed and deleted this
+      // envelope while we waited; never resurrect it as retry/parked.
+      const stillQueued = (await store.listEnvelopes()).some((raw) => {
+        const parsed = parseFieldSyncItem(raw);
+        return parsed?.clientMutationId === item.clientMutationId;
+      });
+      if (!stillQueued) continue;
       await store.putEnvelope(updated, entry.fileName);
       if (outcome.state === "parked") result.parked += 1;
       else result.retry += 1;
@@ -447,6 +461,26 @@ export async function purgeFieldScopeCache(
   scope: FieldSyncScope,
 ): Promise<void> {
   await store.deleteFieldDay(scope);
+}
+
+/**
+ * Explicit resend of one of their own parked photos (e.g. transport
+ * attempts exhausted): back to queued with a fresh attempt budget.
+ * Bytes are untouched; the server dedupe makes a resend safe even if
+ * an earlier attempt actually landed.
+ */
+export async function resetQueuedPhotoForResend(
+  store: FieldQueueStore,
+  scope: FieldSyncScope,
+  clientMutationId: string,
+): Promise<boolean> {
+  const { mine } = await listQueuedPhotos(store, scope);
+  const entry = mine.find((candidate) => candidate.item.clientMutationId === clientMutationId);
+  if (!entry || entry.item.state !== "parked") return false;
+  const reset: FieldSyncItem = { ...entry.item, state: "queued", attempts: 0 };
+  delete reset.parkedReason;
+  await store.putEnvelope(reset, entry.fileName);
+  return true;
 }
 
 /** Explicit user discard of one of their own queued photos. */

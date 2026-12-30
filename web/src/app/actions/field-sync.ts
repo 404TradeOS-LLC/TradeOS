@@ -12,8 +12,9 @@
  */
 import { createHash } from "crypto";
 import { revalidatePath } from "next/cache";
-import { apiFetch, ApiClientError } from "@/lib/api";
+import { apiFetch, ApiClientError, getOrganizationSettings } from "@/lib/api";
 import { getSessionToken } from "@/lib/session";
+import { logActionError } from "@/lib/action-errors";
 import { createSupabaseAdminClient } from "@/lib/supabase/admin";
 import { buildStorageObjectUrl, isPublicStorageBucket, PROJECT_FILES_BUCKET } from "@/lib/storage";
 import { buildProjectFilePath, isSafeProjectId } from "@/lib/projectFileStorage";
@@ -58,6 +59,22 @@ export async function flushFieldPhotoAction(formData: FormData): Promise<FieldPh
       verdict: "auth-expired",
       message: "Sign in again to finish sending. Nothing was sent under another account.",
     };
+  }
+  // The queued photo belongs to the account that captured it. If the
+  // session changed since queueing, halt instead of sending another
+  // account's evidence under this sign-in.
+  const queuedByUserId = String(formData.get("queuedByUserId") ?? "").trim();
+  if (queuedByUserId) {
+    const settings = await getOrganizationSettings(token).catch((err) => {
+      logActionError(err, { action: "flushFieldPhotoAction.identity" });
+      return null;
+    });
+    if (!settings?.currentUserId || settings.currentUserId !== queuedByUserId) {
+      return {
+        verdict: "auth-expired",
+        message: "Sign in again to finish sending. Nothing was sent under another account.",
+      };
+    }
   }
   const projectId = String(formData.get("projectId") ?? "");
   const jobId = String(formData.get("jobId") ?? "").trim();
@@ -142,13 +159,35 @@ export async function flushFieldPhotoAction(formData: FormData): Promise<FieldPh
       await removeUploadedObject(storagePath);
       return { verdict: "content-conflict", message: err.message };
     }
-    if (err instanceof ApiClientError && (err.status === 401 || err.status === 403)) {
-      // Auth/assignment refusal: keep the queue, stop the flush. The
-      // just-uploaded object is unreferenced; remove it.
+    if (err instanceof ApiClientError && err.status === 401) {
       await removeUploadedObject(storagePath);
       return {
         verdict: "auth-expired",
         message: "Sign in again to finish sending. Nothing was sent under another account.",
+      };
+    }
+    if (err instanceof ApiClientError && err.status === 403) {
+      // Permission/assignment refusal for THIS photo only: park it
+      // preserved and let unrelated authorized photos proceed. It is
+      // not an expired session.
+      await removeUploadedObject(storagePath);
+      return {
+        verdict: "parked",
+        message: "You no longer have access to send this photo. It stays saved on this phone for office review.",
+      };
+    }
+    if (
+      err instanceof ApiClientError &&
+      err.status === 404 &&
+      receiptAttempted &&
+      err.message === "Not found"
+    ) {
+      // Receipt endpoint disabled (gate off): retry later, never park
+      // permanently for a flag state.
+      await removeUploadedObject(storagePath);
+      return {
+        verdict: "transport-failed",
+        message: "Field sync is not enabled yet. This photo stays saved on this phone and will retry.",
       };
     }
     if (err instanceof ApiClientError && err.status === 404 && receiptAttempted) {

@@ -176,7 +176,10 @@ async function assertCaptureAccess(req: Request, projectId: string, jobId?: stri
       userId: auth.userId,
       removedAt: null,
       declinedAt: null,
-      job: { projectId, archivedAt: null, ...(jobId ? { id: jobId } : {}) },
+      // Archived jobs stay reachable: queued evidence for a job the
+      // office archived while the phone was offline parks for office
+      // review below instead of being refused (CodeRabbit #1787).
+      job: { projectId, ...(jobId ? { id: jobId } : {}) },
     },
     select: { id: true },
   });
@@ -341,9 +344,9 @@ export const fieldSyncController = {
         queuedAt: row.queuedAt.toISOString(),
         reason: row.parkedReason ?? "Needs review.",
         discardRequiresReason: row.kind === "photo",
-        href: row.jobId
-          ? `/field?job=${encodeURIComponent(row.jobId)}`
-          : `/projects/${encodeURIComponent(row.projectId)}`,
+        // Office-accessible destination: /field rejects archived
+        // jobs, which are exactly the parked receipts under review.
+        href: `/projects/${encodeURIComponent(row.projectId)}`,
       })),
     );
   },
@@ -363,15 +366,20 @@ export const fieldSyncController = {
       throw new ApiError(409, "Only parked items can be reviewed.");
     }
 
-    const updated = await prisma.fieldSyncRecord.update({
-      where: { id: record.id },
+    // Status check inside the write: a concurrent decision matches
+    // nothing and 409s before any audit event is recorded.
+    const reviewedAt = new Date();
+    const status = input.action === "apply" ? "applied" : "discarded";
+    const { count } = await prisma.fieldSyncRecord.updateMany({
+      where: { id: record.id, orgId, status: "parked" },
       data: {
-        status: input.action === "apply" ? "applied" : "discarded",
+        status,
         reviewedById: auth.userId,
-        reviewedAt: new Date(),
+        reviewedAt,
         discardReason: input.action === "discard" ? input.reason!.trim() : null,
       },
     });
+    if (count === 0) throw new ApiError(409, "Only parked items can be reviewed.");
 
     await activityService.record({
       orgId,
@@ -396,10 +404,6 @@ export const fieldSyncController = {
       },
     });
 
-    res.json({
-      id: updated.id,
-      status: updated.status,
-      reviewedAt: updated.reviewedAt?.toISOString() ?? null,
-    });
+    res.json({ id: record.id, status, reviewedAt: reviewedAt.toISOString() });
   },
 };

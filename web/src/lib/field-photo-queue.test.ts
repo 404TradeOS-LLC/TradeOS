@@ -10,6 +10,7 @@ import {
   purgeAllFieldDayCachesIfPresent,
   purgeFieldScopeCache,
   readCachedFieldDay,
+  resetQueuedPhotoForResend,
   type FieldDayCacheEntry,
 } from "./field-photo-queue.ts";
 
@@ -179,4 +180,30 @@ test("account switch purges other scopes' field-day caches, keeps queue count-on
 
 test("purge-all is a no-op without IndexedDB (never creates the database)", async () => {
   await purgeAllFieldDayCachesIfPresent();
+});
+
+test("parked photo can be reset for resend with a fresh attempt budget", async () => {
+  const store = createMemoryFieldQueueStore();
+  await enqueue(store);
+  await flushFieldPhotos(store, scope, async () => ({
+    type: "target-gone",
+    serverSummary: "Job archived.",
+  }));
+  const parked = (await listQueuedPhotos(store, scope)).mine[0];
+  assert.equal(parked.item.state, "parked");
+  assert.equal(await resetQueuedPhotoForResend(store, otherScope, parked.item.clientMutationId), false);
+  assert.equal(await resetQueuedPhotoForResend(store, scope, parked.item.clientMutationId), true);
+  const reset = (await listQueuedPhotos(store, scope)).mine[0];
+  assert.equal(reset.item.state, "queued");
+  assert.equal(reset.item.attempts, 0);
+  assert.equal(reset.item.parkedReason, undefined);
+});
+
+test("cached field day expires at local midnight inside the TTL", async () => {
+  const store = createMemoryFieldQueueStore();
+  const cachedAt = new Date();
+  cachedAt.setHours(23, 30, 0, 0);
+  await cacheFieldDay(store, fieldDay(scope, cachedAt.toISOString()));
+  const nextMorning = new Date(cachedAt.getTime() + 2 * 60 * 60 * 1000);
+  assert.equal(await readCachedFieldDay(store, scope, nextMorning), null);
 });
