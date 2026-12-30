@@ -5950,6 +5950,143 @@ describe("live organization row-level security", () => {
         });
       }
     });
+
+    // Dark-gate A1/A2 (20261229210000): relink must not leak the
+    // previous customer's thread to the new customer, and the portal
+    // send's activity insert must have a lawful narrow path.
+    it("A1/A2: relink hides prior-customer history; portal activity insert is narrowly lawful", async () => {
+      const priorStaff = randomUUID();
+      const priorCustomerMsg = randomUUID();
+      const newCustomer = randomUUID();
+      await adminClient.customer.create({ data: { id: newCustomer, orgId: orgA, name: "Relinked Customer" } });
+      await adminClient.projectMessage.createMany({
+        data: [
+          {
+            id: priorStaff, orgId: orgA, projectId: projectA, customerId: customerA,
+            authorKind: "staff", authorUserId: adminUser, authorName: "Admin", body: "prior thread staff",
+          },
+          {
+            id: priorCustomerMsg, orgId: orgA, projectId: projectA, customerId: customerA,
+            authorKind: "customer", authorUserId: null, authorName: "Org A Customer", body: "prior thread customer",
+          },
+        ],
+      });
+      const portalSession = (customerId: string, orgId = orgA) => ({
+        sessionId: randomUUID(), accessTokenId: randomUUID(), orgId, customerId,
+      });
+      try {
+        // Control: before relink the exchanged-with customer sees both.
+        const before = await runWithPortalDatabaseSession(
+          appClient, portalSession(customerA),
+          async () => currentTransaction().projectMessage.findMany({ where: { projectId: projectA } }),
+        );
+        expect(before.map((row) => row.id).sort()).toEqual([priorCustomerMsg, priorStaff].sort());
+
+        // Relink the project to the new customer.
+        await adminClient.project.update({ where: { id: projectA }, data: { customerId: newCustomer } });
+        try {
+          // A1: new customer sees ZERO prior-customer messages.
+          const newView = await runWithPortalDatabaseSession(
+            appClient, portalSession(newCustomer),
+            async () => currentTransaction().projectMessage.findMany({ where: { projectId: projectA } }),
+          );
+          expect(newView).toEqual([]);
+          // Previous customer scope is not widened: project no longer theirs.
+          const priorView = await runWithPortalDatabaseSession(
+            appClient, portalSession(customerA),
+            async () => currentTransaction().projectMessage.findMany({ where: { projectId: projectA } }),
+          );
+          expect(priorView).toEqual([]);
+          // Staff scope unchanged.
+          const staffView = await inSession(adminUser, orgA, "admin", async () =>
+            currentTransaction().projectMessage.findMany({ where: { projectId: projectA } }),
+          );
+          expect(staffView.map((row) => row.id).sort()).toEqual([priorCustomerMsg, priorStaff].sort());
+          // Cross-org still denied.
+          const foreignView = await inSession(otherUser, orgB, "owner", async () =>
+            currentTransaction().projectMessage.findMany({ where: { projectId: projectA } }),
+          );
+          expect(foreignView).toEqual([]);
+
+          // A2: portal send end-to-end at the DB layer — message row
+          // plus the message-received activity row both insert.
+          const sent = await runWithPortalDatabaseSession(
+            appClient, portalSession(newCustomer),
+            async () => {
+              const message = await currentTransaction().projectMessage.create({
+                data: {
+                  orgId: orgA, projectId: projectA, customerId: newCustomer,
+                  authorKind: "customer", authorName: "Relinked Customer", body: "new thread hello",
+                },
+              });
+              const activity = await currentTransaction().activityEvent.create({
+                data: {
+                  orgId: orgA, entityType: "project", entityId: projectA,
+                  eventType: "project.message_received", title: "Message received from customer",
+                },
+              });
+              return { message, activity };
+            },
+          );
+          expect(sent.activity.eventType).toBe("project.message_received");
+          // New customer now sees only their own message, never the prior thread.
+          const afterSend = await runWithPortalDatabaseSession(
+            appClient, portalSession(newCustomer),
+            async () => currentTransaction().projectMessage.findMany({ where: { projectId: projectA } }),
+          );
+          expect(afterSend.map((row) => row.id)).toEqual([sent.message.id]);
+
+          // A2 negatives: the narrow policy admits nothing else.
+          for (const data of [
+            // wrong event type on own project
+            { orgId: orgA, entityType: "project", entityId: projectA, eventType: "project.message_sent", title: "spoof" },
+            // right event, someone else's project
+            { orgId: orgA, entityType: "project", entityId: projectB, eventType: "project.message_received", title: "spoof" },
+            // actor impersonation
+            { orgId: orgA, entityType: "project", entityId: projectA, eventType: "project.message_received", title: "spoof", actorUserId: adminUser },
+          ]) {
+            await expect(
+              runWithPortalDatabaseSession(
+                appClient, portalSession(newCustomer),
+                async () => currentTransaction().activityEvent.create({ data }),
+              ),
+            ).rejects.toThrow();
+          }
+          // Foreign-org portal session cannot use the path either.
+          await expect(
+            runWithPortalDatabaseSession(
+              appClient, portalSession(customerB, orgB),
+              async () => currentTransaction().activityEvent.create({
+                data: {
+                  orgId: orgA, entityType: "project", entityId: projectA,
+                  eventType: "project.message_received", title: "spoof",
+                },
+              }),
+            ),
+          ).rejects.toThrow();
+
+          // A1 tightening: staff sends must name the project's customer.
+          await expect(
+            inSession(adminUser, orgA, "admin", async () =>
+              currentTransaction().projectMessage.create({
+                data: {
+                  orgId: orgA, projectId: projectA, customerId: null,
+                  authorKind: "staff", authorUserId: adminUser, authorName: "Admin", body: "unbound",
+                },
+              }),
+            ),
+          ).rejects.toThrow();
+        } finally {
+          await adminClient.project.update({ where: { id: projectA }, data: { customerId: customerA } });
+        }
+      } finally {
+        await adminClient.activityEvent.deleteMany({
+          where: { orgId: orgA, entityId: projectA, eventType: "project.message_received" },
+        });
+        await adminClient.projectMessage.deleteMany({ where: { projectId: projectA } });
+        await adminClient.customer.deleteMany({ where: { id: newCustomer } });
+      }
+    });
   });
 
 });

@@ -75,7 +75,7 @@ const FINDING: WebResearchFinding = {
   customerFacingAllowed: false,
 };
 
-function knowledgeRegistry(documents: unknown[]) {
+function knowledgeRegistry(documents: unknown[] | undefined) {
   const registry = createAthenaContextRegistry();
   registry.register(
     createTestContextProvider({
@@ -84,8 +84,10 @@ function knowledgeRegistry(documents: unknown[]) {
       activation: "lazy_intent",
       allowedIntents: ["knowledge_lookup"],
       maxBytes: 32_768,
-      data: { stats: {}, trades: [], results: [], documents },
-      itemCount: documents.length,
+      // E1: documents undefined = search failed/did not run (key absent);
+      // [] = searched, genuine miss.
+      data: { stats: {}, trades: [], results: [], ...(documents ? { documents } : {}) },
+      itemCount: documents?.length ?? 0,
     }),
   );
   return registry;
@@ -93,7 +95,7 @@ function knowledgeRegistry(documents: unknown[]) {
 
 async function chat(options: {
   message: string;
-  documents: unknown[];
+  documents: unknown[] | undefined;
   env: NodeJS.ProcessEnv;
   outcome: WebResearchOutcome;
 }) {
@@ -162,6 +164,15 @@ describe("deriveCorpusOutcome", () => {
     expect(deriveCorpusOutcome(undefined, false)).toBe("not_searched");
     expect(deriveCorpusOutcome(null, true)).toBe("not_searched");
   });
+
+  // Dark-gate E1 (#1738): corpus-search failure is not a miss.
+  it("E1: absent/malformed/error documents derive not_searched, never miss", () => {
+    expect(deriveCorpusOutcome({ stats: {}, trades: [], results: [] }, true)).toBe("not_searched");
+    expect(deriveCorpusOutcome({ documents: undefined }, true)).toBe("not_searched");
+    expect(deriveCorpusOutcome({ documents: "error" }, true)).toBe("not_searched");
+    expect(deriveCorpusOutcome({ documents: [], error: "db down" }, true)).toBe("not_searched");
+    expect(deriveCorpusOutcome({ documents: [] }, true)).toBe("miss");
+  });
 });
 
 describe("automatic in-chat trigger (kernel)", () => {
@@ -205,6 +216,19 @@ describe("automatic in-chat trigger (kernel)", () => {
     expect(runner).not.toHaveBeenCalled();
     expect(generateDraft).toHaveBeenCalled();
     expect(result.webResearch).toBeUndefined();
+  });
+
+  it("E1: corpus-search failure (documents absent) fires zero research, warns as failure", async () => {
+    const { result, runner, generateDraft } = await chat({
+      message: QUESTION,
+      documents: undefined,
+      env: FLAG_ON,
+      outcome: { status: "finding", finding: FINDING },
+    });
+    expect(runner).not.toHaveBeenCalled();
+    expect(generateDraft).toHaveBeenCalled();
+    expect(result.webResearch).toBeUndefined();
+    expect(result.warnings[0]?.message).toContain("could not be searched");
   });
 
   it("flag off (default): zero research calls even on a corpus miss", async () => {

@@ -98,12 +98,22 @@ export function classifyWebResearchTrigger(message: string): WebResearchTrigger 
 interface KnowledgeSectionData {
   documents?: unknown[];
   results?: unknown[];
+  error?: unknown;
 }
 
 /**
  * Corpus outcome from the assembled knowledgeEngine section data.
  * `searched` is whether the provider section is present at all; a
  * missing/degraded section is not a miss, it is not_searched.
+ *
+ * Dark-gate E1 (#1738): failure is not a miss. The provider sets
+ * `documents: []` only when the document search actually ran and
+ * admitted nothing; a lookup error/timeout (or the assembler's
+ * excludeDocuments retry) leaves `documents` absent. Absent or
+ * malformed documents — and any error-shaped section — therefore
+ * derive not_searched: no research fires, no budget is reserved,
+ * and the failure is surfaced instead of masked behind research
+ * output. Only a genuine empty result counts as a miss.
  */
 export function deriveCorpusOutcome(
   sectionData: unknown,
@@ -111,10 +121,11 @@ export function deriveCorpusOutcome(
 ): WebResearchCorpusOutcome {
   if (!searched || !sectionData || typeof sectionData !== "object") return "not_searched";
   const data = sectionData as KnowledgeSectionData;
-  const documents = Array.isArray(data.documents) ? data.documents : [];
+  if (data.error !== undefined && data.error !== null) return "not_searched";
+  if (!Array.isArray(data.documents)) return "not_searched";
   // One admitted, quotable passage is a hit: zero research calls. The
   // provider already relevance-ranks and quotability-filters passages.
-  if (documents.length >= 1) return "hit";
+  if (data.documents.length >= 1) return "hit";
   return "miss";
 }
 
