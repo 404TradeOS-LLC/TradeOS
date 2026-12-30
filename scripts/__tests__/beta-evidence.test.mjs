@@ -534,6 +534,8 @@ const s094Performance = read("app/scripts/beta-evidence/s094-performance-evidenc
 const s094PerformanceLib = read("app/scripts/beta-evidence/lib/s094-performance.mjs");
 const s102PaymentTerms = read("app/scripts/beta-evidence/s102-payment-terms-evidence.mjs");
 const s102PaymentTermsLib = read("app/scripts/beta-evidence/lib/s102-payment-terms.mjs");
+const s098MultiRole = read("app/scripts/beta-evidence/s098-multi-role-evidence.mjs");
+const s098MultiRoleLib = read("app/scripts/beta-evidence/lib/s098-multi-role.mjs");
 const scenarioSession = read("app/scripts/beta-evidence/lib/scenario-session.mjs");
 const seedGuard = read("app/db/seed/productionGuard.ts");
 const seed = read("app/db/seed/seed.ts");
@@ -550,10 +552,10 @@ test("S052 evidence is opt-in, fixture-gated, and cannot pass without explicit r
   assert.match(workflow, /node scripts\/beta-evidence\/s052-role-evidence\.mjs/);
   assert.equal((workflow.match(/HAS_S052_ADMIN_EMAIL:/g) ?? []).length, 1);
   assert.equal((workflow.match(/BETA_SCENARIO" = "s052"/g) ?? []).length, 2);
-  assert.match(runner, /--scenario=<canonical\|s052\|s053\|s054\|s055\|s056\|s057\|s058\|s060\|s061\|s062\|s063\|s064\|s065\|s066\|s067\|s076\|s077\|s081\|s094\|s102\|beta_pdf>/);
-  assert.match(runner, /\["s052", "s053", "s054", "s055", "s056", "s057", "s058", "s060", "s061", "s062", "s063", "s064", "s065", "s066", "s067", "s076", "s077", "s081", "s094", "s102", "beta_pdf"\]\.includes\(scenario\) \? "true"/);
+  assert.match(runner, /--scenario=<canonical\|s052\|s053\|s054\|s055\|s056\|s057\|s058\|s060\|s061\|s062\|s063\|s064\|s065\|s066\|s067\|s076\|s077\|s081\|s094\|s098\|s102\|beta_pdf>/);
+  assert.match(runner, /\["s052", "s053", "s054", "s055", "s056", "s057", "s058", "s060", "s061", "s062", "s063", "s064", "s065", "s066", "s067", "s076", "s077", "s081", "s094", "s098", "s102", "beta_pdf"\]\.includes\(scenario\) \? "true"/);
   assert.match(runner, /S052 admin and inactive-membership evidence/);
-  assert.match(capture, /\["canonical", "s052", "s053", "s054", "s055", "s056", "s057", "s058", "s060", "s061", "s062", "s063", "s064", "s065", "s066", "s067", "s076", "s077", "s081", "s094", "s102", "beta_pdf"\]\.includes\(scenario\)/);
+  assert.match(capture, /\["canonical", "s052", "s053", "s054", "s055", "s056", "s057", "s058", "s060", "s061", "s062", "s063", "s064", "s065", "s066", "s067", "s076", "s077", "s081", "s094", "s098", "s102", "beta_pdf"\]\.includes\(scenario\)/);
   assert.match(capture, /S052 smoke identity is the owner role/);
   // Markup Apply must be exact: an active S081 pricing policy adds an
   // "Apply policy vN" button that a substring match also resolves to.
@@ -610,7 +612,7 @@ test("S052 evidence is opt-in, fixture-gated, and cannot pass without explicit r
 });
 
 test("S056 evidence is opt-in, fixture-gated, and cannot pass without explicit dispatch proof", () => {
-  assert.match(workflow, /scenario:\s*[\s\S]*default: canonical[\s\S]*- canonical[\s\S]*- s052[\s\S]*- s053[\s\S]*- s054[\s\S]*- s055[\s\S]*- s056[\s\S]*- s057[\s\S]*- s058[\s\S]*- s060[\s\S]*- s061[\s\S]*- s062[\s\S]*- s063[\s\S]*- s064[\s\S]*- s065[\s\S]*- s066[\s\S]*- s067[\s\S]*- s076[\s\S]*- s077[\s\S]*- s081[\s\S]*- s094[\s\S]*- s102[\s\S]*- beta_pdf/);
+  assert.match(workflow, /scenario:\s*[\s\S]*default: canonical[\s\S]*- canonical[\s\S]*- s052[\s\S]*- s053[\s\S]*- s054[\s\S]*- s055[\s\S]*- s056[\s\S]*- s057[\s\S]*- s058[\s\S]*- s060[\s\S]*- s061[\s\S]*- s062[\s\S]*- s063[\s\S]*- s064[\s\S]*- s065[\s\S]*- s066[\s\S]*- s067[\s\S]*- s076[\s\S]*- s077[\s\S]*- s081[\s\S]*- s094[\s\S]*- s098[\s\S]*- s102[\s\S]*- beta_pdf/);
   assert.match(workflow, /BETA_S056_TECHNICIAN_EMAIL: \$\{\{ secrets\.BETA_RC_S056_TECHNICIAN_EMAIL \}\}/);
   assert.match(workflow, /BETA_S056_TECHNICIAN_PASSWORD: \$\{\{ secrets\.BETA_RC_S056_TECHNICIAN_PASSWORD \}\}/);
   assert.match(workflow, /BETA_FOREIGN_JOB_ID: \$\{\{ secrets\.BETA_RC_FOREIGN_JOB_ID \}\}/);
@@ -1137,10 +1139,10 @@ test("S053 evidence is opt-in and defaults do not change the canonical beta flow
   assert.match(workflow, /scenario:\s*[\s\S]*default: canonical[\s\S]*- canonical[\s\S]*- s052[\s\S]*- s053/);
   assert.match(workflow, /BETA_SCENARIO: \$\{\{ inputs\.scenario \}\}/);
   assert.match(workflow, /BETA_RC_FOREIGN_ESTIMATE_ID is required for the s053 scenario/);
-  assert.match(workflow, /BETA_REQUIRE_SHA_CORRELATION: \$\{\{ inputs\.scenario == 's052' \|\| inputs\.scenario == 's053' \|\| inputs\.scenario == 's054' \|\| inputs\.scenario == 's055' \|\| inputs\.scenario == 's056' \|\| inputs\.scenario == 's057' \|\| inputs\.scenario == 's058' \|\| inputs\.scenario == 's060' \|\| inputs\.scenario == 's061' \|\| inputs\.scenario == 's062' \|\| inputs\.scenario == 's063' \|\| inputs\.scenario == 's064' \|\| inputs\.scenario == 's065' \|\| inputs\.scenario == 's066' \|\| inputs\.scenario == 's067' \|\| inputs\.scenario == 's076' \|\| inputs\.scenario == 's077' \|\| inputs\.scenario == 's081' \|\| inputs\.scenario == 's094' \|\| inputs\.scenario == 's102' \|\| inputs\.scenario == 'beta_pdf' \|\| inputs\.require_sha_correlation \}\}/);
-  assert.match(runner, /--scenario=<canonical\|s052\|s053\|s054\|s055\|s056\|s057\|s058\|s060\|s061\|s062\|s063\|s064\|s065\|s066\|s067\|s076\|s077\|s081\|s094\|s102\|beta_pdf>/);
+  assert.match(workflow, /BETA_REQUIRE_SHA_CORRELATION: \$\{\{ inputs\.scenario == 's052' \|\| inputs\.scenario == 's053' \|\| inputs\.scenario == 's054' \|\| inputs\.scenario == 's055' \|\| inputs\.scenario == 's056' \|\| inputs\.scenario == 's057' \|\| inputs\.scenario == 's058' \|\| inputs\.scenario == 's060' \|\| inputs\.scenario == 's061' \|\| inputs\.scenario == 's062' \|\| inputs\.scenario == 's063' \|\| inputs\.scenario == 's064' \|\| inputs\.scenario == 's065' \|\| inputs\.scenario == 's066' \|\| inputs\.scenario == 's067' \|\| inputs\.scenario == 's076' \|\| inputs\.scenario == 's077' \|\| inputs\.scenario == 's081' \|\| inputs\.scenario == 's094' \|\| inputs\.scenario == 's098' \|\| inputs\.scenario == 's102' \|\| inputs\.scenario == 'beta_pdf' \|\| inputs\.require_sha_correlation \}\}/);
+  assert.match(runner, /--scenario=<canonical\|s052\|s053\|s054\|s055\|s056\|s057\|s058\|s060\|s061\|s062\|s063\|s064\|s065\|s066\|s067\|s076\|s077\|s081\|s094\|s098\|s102\|beta_pdf>/);
   assert.match(runner, /const scenario = flagValue\("scenario"\) \|\| process\.env\.BETA_SCENARIO \|\| "canonical"/);
-  assert.match(runner, /BETA_REQUIRE_SHA_CORRELATION: \["s052", "s053", "s054", "s055", "s056", "s057", "s058", "s060", "s061", "s062", "s063", "s064", "s065", "s066", "s067", "s076", "s077", "s081", "s094", "s102", "beta_pdf"\]\.includes\(scenario\) \? "true"/);
+  assert.match(runner, /BETA_REQUIRE_SHA_CORRELATION: \["s052", "s053", "s054", "s055", "s056", "s057", "s058", "s060", "s061", "s062", "s063", "s064", "s065", "s066", "s067", "s076", "s077", "s081", "s094", "s098", "s102", "beta_pdf"\]\.includes\(scenario\) \? "true"/);
   assert.match(capture, /const scenario = process\.env\.BETA_SCENARIO \|\| "canonical"/);
   assert.match(capture, /if \(scenario === "s053" \|\| scenario === "beta_pdf"\)/);
 });
@@ -2546,4 +2548,43 @@ test("S102 evidence is opt-in, staging-only, fixture-gated, and cannot pass with
   assert.match(validator, /"09s", "s102-proposal-schedule"/);
   assert.match(validator, /"09t", "s102-billing-plan"/);
   assert.match(validator, /"09u", "s102-portal-schedule"/);
+});
+
+test("S098 evidence is opt-in, staging-only, fixture-gated, and cannot pass without the full role matrix", () => {
+  assert.match(workflow, /node scripts\/beta-evidence\/s098-multi-role-evidence\.mjs/);
+  assert.match(workflow, /inputs\.scenario == 's098'/);
+  assert.equal((workflow.match(/BETA_SCENARIO" = "s098"/g) ?? []).length, 2);
+  assert.match(workflow, /smoke_org_id \(BETA_SMOKE_ORG_ID\) is required for s098/);
+  assert.match(workflow, /required for the s098 admin handoff evidence/);
+  assert.match(workflow, /required for the s098 technician handoff evidence/);
+  assert.match(workflow, /required for s098 cross-tenant denial evidence/);
+  assert.match(runner, /S098 multi-role multi-viewport contractor evidence/);
+  assert.match(runner, /S098 only: BETA_S052_ADMIN_EMAIL/);
+  assert.match(s098MultiRole, /deriveEnvironmentFromUrl\(parsedBaseUrl\.origin\) !== "staging"/);
+  assert.doesNotMatch(s098MultiRole, /storageState/);
+  for (const role of ["owner", "admin", "dispatcher", "technician", "customer"]) {
+    assert.match(s098MultiRoleLib, new RegExp(`role: "${role}"`), `s098 matrix missing ${role}`);
+  }
+  for (const checkName of [
+    "stagingTargetVerified",
+    "ownerCellsPassed",
+    "adminCellsPassed",
+    "dispatcherCellsPassedOrGapRecorded",
+    "technicianCellsPassed",
+    "customerCellsPassed",
+    "responsiveChecksPassed",
+    "consoleNetworkClean",
+    "tenantDenialProven",
+    "unauthenticatedDenied401",
+    "credentialScanClean",
+    "observabilityGapsRecorded",
+  ]) {
+    assert.match(s098MultiRoleLib, new RegExp(`"${checkName}"`), `s098 lib missing check ${checkName}`);
+  }
+  assert.match(s098MultiRoleLib, /dispatcher-fixture-not-provisioned/);
+  assert.match(validator, /assessS098Report\(s098MultiRoleEvidence \?\? \{\}\)/);
+  assert.match(s098MultiRole, /s098-multi-role-report\.json/);
+  assert.match(validator, /s098-multi-role-report\.json/);
+  assert.match(validator, /S098 multi-role report is stale or belongs to another run/);
+  assert.match(validator, /S098 certification requires exact SHA correlation/);
 });
