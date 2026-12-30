@@ -53,6 +53,9 @@ related_code:
 
 # TradeOS Engineering Command Center
 
+S096 update (2026-12-30, lane D): scheduled full-regression evidence implemented — nightly cron + release-candidate dispatch with exact-SHA identity guard, identity/app-unit/integration-RLS/migration/browser/web jobs, redacted diagnostics + run manifests (`scripts/s096-regression.mjs`), stale artifacts fail, flaky ownership explicit, read-only/no secrets/no production mutation. DONE on merge (merged=DONE); first retained nightly/RC run is post-hoc certification. Contract: `docs/testing/S096_SCHEDULED_FULL_REGRESSION.md`.
+
+
 ## Sprint evidence gates removed — merged = DONE (2026-12-30)
 
 Billy (2026-12-30 13:42 EST) removed sprint evidence/certification gates as DONE/sequencing blockers: merged implementation = DONE, certification post-hoc, hard gates and merge bar unchanged, DONE ≠ enabled. S048, S061, S062, S063, S094, S102, and S103 are DONE on merged evidence (post-hoc certification owed per sprint in `docs/SPRINT_BACKLOG.md`); S097 is sole `READY` (PR #1621 being rebased/rebuilt onto `main` `9630eda7e`, merges only on the merge bar). Chain next as dependencies clear: S070 → S050 → S101 → S095 (a11y lane building dark) → S096 → S098. This supersedes the sprint-gate claims in the dated sections below.
