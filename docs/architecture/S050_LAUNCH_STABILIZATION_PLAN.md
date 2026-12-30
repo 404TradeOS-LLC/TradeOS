@@ -1,7 +1,16 @@
 # S050 — Launch stabilization and next roadmap: readiness plan
 
 Prepared 2026-12-25 (lane B, local/unpushed; Vercel serving paused until
-2027-01-23, zero deploys). Source packet:
+2027-01-23, zero deploys).
+
+Update 2026-12-30: both promotion gates are superseded by Billy's
+merged=done rule and re-sequenced chain (S048/S049 DONE; chain
+S097 → S070 → S050 → S101 → S095 → S096 → S098). The S050 deliverables
+are executed in `docs/operations/S050_LAUNCH_DECISION_PACKET_2026-12-30.md`:
+HOLD continuation recorded (no GO — launch decision remains Billy's
+hard gate), sourced known-risk register, dependency-checked successor
+backlog with S101 next. Fresh full evidence at a launch-candidate SHA
+remains post-hoc certification owed before any GO. Source packet:
 `~/workspace/s050-readiness-packet/packet.md` (2026-12-21), refreshed
 against `origin/main` `2e0b3f224` (PR #1604). This plan writes the
 readiness contract only. **S050 stays `PLANNED` and is not promotable**

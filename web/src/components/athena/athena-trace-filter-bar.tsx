@@ -4,6 +4,7 @@ import { SelectField } from "@/components/ui/select-field";
 import { athenaKernelStates } from "@/lib/api";
 import { athenaIsoToDatetimeLocal, type AthenaTraceFilterInput } from "@/lib/athena-trace-query";
 import { cn } from "@/lib/utils";
+import { formatStatusLabel } from "@/components/shared/status-badge";
 
 /**
  * Plain GET form filter bar - same "form method=get, full resubmit"
@@ -23,7 +24,7 @@ export function AthenaTraceFilterBar({ filters }: { filters: AthenaTraceFilterIn
         <option value="">All statuses</option>
         {athenaKernelStates.map((state) => (
           <option key={state} value={state}>
-            {state.replaceAll("_", " ")}
+            {formatStatusLabel(state)}
           </option>
         ))}
       </SelectField>

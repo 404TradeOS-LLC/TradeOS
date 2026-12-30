@@ -155,7 +155,7 @@ test("status labels are one shared helper for the badge and the sheet subtitle",
   const badge = await readSource("../../../../../../../components/shared/status-badge.tsx");
 
   assert.match(badge, /export function formatStatusLabel\(status: string\): string/);
-  assert.match(badge, /STATUS_LABELS\[normalizedStatus\]/);
+  assert.match(badge, /return getStatusLabel\(status\);/);
   assert.match(badge, /\{formatStatusLabel\(status\)\}/);
   // The badge no longer relies on CSS capitalization for its fallback text.
   assert.doesNotMatch(badge, /capitalize/);

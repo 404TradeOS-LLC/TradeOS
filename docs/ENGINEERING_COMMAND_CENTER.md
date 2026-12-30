@@ -48,6 +48,7 @@ related_code:
   - .github/workflows/repair-rc-beta-vercel.yml
   - .github/workflows/abc-catalog-rls-evidence.yml
   - .github/workflows/logo-backfill-staging-evidence.yml
+  - .github/workflows/gemini-to-render-transfer.yml  # one-off, delete after use
 ---
 
 # TradeOS Engineering Command Center

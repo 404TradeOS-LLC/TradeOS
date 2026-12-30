@@ -1,4 +1,5 @@
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { formatStatusLabel } from "@/components/shared/status-badge";
 import type { PaymentTerms, ProjectBillingPlan } from "@/lib/api";
 
 function dollars(value: number): string {
@@ -43,7 +44,7 @@ export function PortalPaymentSchedule({
                 <span>
                   <span className="font-medium">{milestone.label}</span>
                   <span className="text-muted-foreground">
-                    {" "}· {milestone.status.replaceAll("_", " ")}
+                    {" "}· {formatStatusLabel(milestone.status)}
                     {milestone.dueDate ? ` · due ${milestone.dueDate}` : ""}
                   </span>
                   {milestone.notes && (
