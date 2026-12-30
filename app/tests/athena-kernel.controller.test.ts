@@ -11,6 +11,7 @@ jest.mock("../modules/athena-kernel/service", () => ({
 jest.mock("../modules/athena-kernel/flags", () => ({
   isAthenaKernelEnabled,
   isAthenaWebResearchEnabled: () => false,
+  isAthenaTrustRailEnabled: () => false,
 }));
 
 jest.mock("../modules/athena-audit/store", () => ({
@@ -81,7 +82,7 @@ describe("athenaController.capabilities", () => {
     expect(res.json).toHaveBeenCalledWith({
       kernelEnabled: false,
       draftConfiguration: { version: 1, state: "restricted", reason: "kernel-disabled" },
-      transport: { conversationsEnabled: false, manualDiscountEnabled: false, materialIntakeLiveExtractionEnabled: false, photoIntakeEnabled: false, talkthroughEstimateEnabled: false, voiceEnabled: false, webResearchEnabled: false },
+      transport: { conversationsEnabled: false, manualDiscountEnabled: false, materialIntakeLiveExtractionEnabled: false, photoIntakeEnabled: false, talkthroughEstimateEnabled: false, trustRailEnabled: false, voiceEnabled: false, webResearchEnabled: false },
     });
     expect(handleRequest).not.toHaveBeenCalled();
   });
@@ -95,7 +96,7 @@ describe("athenaController.capabilities", () => {
     expect(res.json).toHaveBeenCalledWith({
       kernelEnabled: true,
       draftConfiguration: { version: 1, state: "unconfigured", reason: "provider-credentials-missing" },
-      transport: { conversationsEnabled: false, manualDiscountEnabled: false, materialIntakeLiveExtractionEnabled: false, photoIntakeEnabled: false, talkthroughEstimateEnabled: false, voiceEnabled: false, webResearchEnabled: false },
+      transport: { conversationsEnabled: false, manualDiscountEnabled: false, materialIntakeLiveExtractionEnabled: false, photoIntakeEnabled: false, talkthroughEstimateEnabled: false, trustRailEnabled: false, voiceEnabled: false, webResearchEnabled: false },
     });
     expect(handleRequest).not.toHaveBeenCalled();
   });
@@ -110,7 +111,7 @@ describe("athenaController.capabilities", () => {
     expect(res.json).toHaveBeenCalledWith({
       kernelEnabled: true,
       draftConfiguration: { version: 1, state: "effective", provider: "google" },
-      transport: { conversationsEnabled: false, manualDiscountEnabled: false, materialIntakeLiveExtractionEnabled: false, photoIntakeEnabled: false, talkthroughEstimateEnabled: false, voiceEnabled: false, webResearchEnabled: false },
+      transport: { conversationsEnabled: false, manualDiscountEnabled: false, materialIntakeLiveExtractionEnabled: false, photoIntakeEnabled: false, talkthroughEstimateEnabled: false, trustRailEnabled: false, voiceEnabled: false, webResearchEnabled: false },
     });
     expect(handleRequest).not.toHaveBeenCalled();
   });
