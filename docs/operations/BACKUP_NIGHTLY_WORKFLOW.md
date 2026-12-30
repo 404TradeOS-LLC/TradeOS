@@ -1,8 +1,12 @@
-# Backup workflow (DB + storage → R2, age-encrypted) — dark, dispatch-only
+# Backup workflow (DB + storage → R2, age-encrypted) — nightly, enablement-gated
 
-Status: **built dark Dec 27, 2026; not enabled.** No schedule, no
-secrets placed, no R2 bucket created, nothing has run. Enabling is
-Billy's sequence below. Targets (approved Dec 26): production DB +
+Status: **built dark Dec 27, 2026; schedule/alert/retention +
+pg_dump pin added Dec 29 in a held draft PR; not enabled.** No
+secrets placed, no R2 bucket created, nothing has run. The nightly
+schedule only exists once that PR merges to main, and it merges
+only after Billy's clicks below plus a green manual drill —
+merging IS turning the cron on. Until then RPO ≤ 24 h is **not**
+met; this is still a manual backup tool. Targets (approved Dec 26): production DB +
 storage objects RPO ≤ 24 h / RTO ≤ 4 h; PITR remains the hard gate
 before outside contractors. Destination choice and free-tier sizing:
 backup-destination scope packet (Dec 27) — Cloudflare R2 primary
@@ -12,9 +16,12 @@ Exporter/restore/freshness tools: `scripts/storage-backup-*.mjs`
 
 ## What the workflow does
 
-`.github/workflows/backup-nightly.yml`, `workflow_dispatch` only,
-main-only, `environment: staging|production` (production dispatch
-needs Billy's environment approval). Modes:
+`.github/workflows/backup-nightly.yml`, nightly schedule +
+`workflow_dispatch`, main-only. Backup jobs run under
+`environment: staging|backup-production`; drill jobs under
+`staging|production` (production drill needs Billy's environment
+approval — see the environment note under Billy's clicks). Dispatch
+modes:
 
 - `dry-run` (default): database-identity validation (below),
   exporter inventory (list-only), `pg_isready`, R2 bucket
@@ -31,10 +38,15 @@ needs Billy's environment approval). Modes:
   `MANIFEST.sha256` (ciphertext hashes) is published **last**, as
   the completion marker: the three encrypted objects upload and
   verify first, so a prefix without the marker is an interrupted
-  upload, not a backup. Copy only — never sync, never delete,
-  never overwrite an earlier backup. Retention pruning (>14 d
-  daily / weekly keep) is a separate later gated change,
-  deliberately not in v1.
+  upload, not a backup. Never sync, never overwrite an earlier
+  backup. After a successful upload only, retention pruning deletes
+  exactly the prefixes `retention-plan` names (production: newest
+  complete per day for 7 days + per ISO week for 4 weeks; staging:
+  3 daily + 1 weekly; newest complete always kept, nothing under
+  26 h old, incomplete prefixes only after 7 days with a newer
+  complete fallback, capped at 31 deletions per run, fail-closed
+  on a bad listing). Bucket size is reported every run and warns
+  over 7 GB of the 10 GB free tier.
 - `restore-verify`: selects the newest **complete** dated prefix
   (both encrypted objects + encrypted counts + the
   `MANIFEST.sha256` completion marker; an interrupted upload's
@@ -74,6 +86,18 @@ verify failure, or upload failure is a non-zero BLOCKED/FAIL with
 names/sizes/counts/hashes only — secret values are never printed,
 and plaintext dumps/exports never leave the runner.
 
+Schedule + alerting (Dec 29): nightly cron 06:17 UTC executes both
+targets; a watchdog cron at 08:47 UTC checks the newest **complete**
+backup per target is ≤ 26 h old (`freshness-report`) and opens or
+updates one deduped `[backup] Nightly backup stale or missing
+(26 h RPO)` issue when it is not; a failed scheduled backup job
+opens/updates `[backup] Nightly backup run failed` the same way.
+Manual dispatch failures do not open issues (the dispatcher is
+watching). The `pg_dump` client is pinned to PostgreSQL 17 from
+PGDG in all four jobs, with a major-version assertion — the
+ubuntu-latest default client aborts against a PG17 server, and a
+17 client also dumps older servers.
+
 ## Billy's clicks to enable (in order)
 
 1. Confirm Supabase plan for the production org (dashboard → org →
@@ -86,11 +110,19 @@ and plaintext dumps/exports never leave the runner.
    or drills run locally with his key — either is supported.
 4. Create a bucket-scoped R2 API token (Object Read & Write, this
    bucket only).
-5. Place the secrets himself (values never in chat). The three
+5. Create the `backup-production` environment (repo → Settings →
+   Environments → New environment): deployment branches **Selected
+   branches → `main` only**, and **no required reviewers**. This is
+   what lets the nightly schedule back up production unattended —
+   the `production` environment's reviewer click would pend every
+   scheduled run. The branch policy is not optional: without it any
+   branch could read the production backup secrets. (The drill
+   stays on reviewer-gated `production`.)
+6. Place the secrets himself (values never in chat). The three
    per-target values differ between staging and production, so they
    go in **GitHub Environment secrets** (repo → Settings →
    Environments): under `staging` with staging values, and under
-   `production` with production values —
+   `backup-production` with production values —
    `BACKUP_DATABASE_URL` (session pooler, port 5432 — transaction
    pooler 6543 breaks `pg_dump`), `BACKUP_SUPABASE_URL`,
    `BACKUP_SUPABASE_SERVICE_ROLE_KEY`. Do not place those three as
@@ -100,19 +132,26 @@ and plaintext dumps/exports never leave the runner.
    Actions), or duplicated per environment: `BACKUP_AGE_RECIPIENT`,
    `BACKUP_R2_ACCESS_KEY_ID`, `BACKUP_R2_SECRET_ACCESS_KEY`,
    `BACKUP_R2_ENDPOINT`, `BACKUP_R2_BUCKET`. Optionally
-   `BACKUP_AGE_IDENTITY` per environment for the drill job.
-6. Merge this PR (after #1654, which it stacks on), then dispatch
-   from main: staging `dry-run` → staging `execute` → staging
-   `restore-verify` → production `dry-run` → production `execute`
-   (environment approval) → production `restore-verify`.
-7. Only after a green drill: approve the follow-up PR that adds the
-   nightly `schedule:` cron + failure alerting (issue on failure /
-   no success in 26 h) + retention pruning. A backup is not "done"
-   until the first drill passes.
+   `BACKUP_AGE_IDENTITY` per environment for the drill job
+   (`staging` / `production`, matching the drill jobs).
+7. Dispatch from main: staging `dry-run` → staging `execute` →
+   staging `restore-verify` → production `dry-run` → production
+   `execute` → production `restore-verify` (environment approval
+   on the drill). Time the drill against RTO ≤ 4 h by hand.
+8. Only after the green drill: merge the held schedule/alert/
+   retention PR (removing its `status:do-not-merge` hold). That
+   merge turns the nightly cron + watchdog on; RPO ≤ 24 h counts
+   as met only after the first scheduled night lands green with
+   the watchdog quiet. A backup is not "done" until the first
+   drill passes.
 
 ## Known limits of v1
 
-- No schedule, no alerting, no retention pruning until step 7.
+- Schedule, alerting, and retention pruning exist in the held
+  Dec 29 PR but do nothing until it merges after a green drill
+  (step 8). Retention defaults assume the storage tar stays well
+  under ~700 MB; the 7 GB bucket warning is the signal to tighten
+  the keep counts.
 - The restore-verify drill ends with the freshness checker at its
   26 h default, so a drill run more than 26 h after the last backup
   goes red on freshness even if the restore itself is perfect. That
@@ -129,8 +168,8 @@ and plaintext dumps/exports never leave the runner.
   no encrypted counts object and are not drill-selectable; run a
   fresh `execute` to produce a drillable backup. An interrupted
   execute upload likewise leaves an incomplete prefix that the
-  drill skips (it is never deleted by v1; retention pruning is the
-  later gated change).
+  drill skips (retention prunes it only after 7 days, and only
+  when a newer complete backup exists).
 - Single destination (R2) until the B2 second copy lands with the
   PITR gate. Bucket usage must be watched against the 10 GB free
   tier (warn >7 GB) once nightly runs start.

@@ -6,7 +6,10 @@ import path from "node:path";
  *
  * Canonical GitHub environments for this repository (see
  * docs/research/github-environment-audit-2026-10-23.md): workflows may
- * reference ONLY `production`, `staging`, and `abc-sandbox`. A new literal
+ * reference ONLY `production`, `staging`, `abc-sandbox`, and
+ * `backup-production` (nightly backup job only: main-only branch
+ * policy, no required reviewers — see
+ * docs/operations/BACKUP_NIGHTLY_WORKFLOW.md). A new literal
  * name in a workflow makes GitHub auto-create an unprotected environment on
  * first run, which is exactly how the pre-audit sprawl (and the missing
  * `staging` environment) happened. If a new environment is ever intentional:
@@ -24,6 +27,10 @@ const CANONICAL_ENVIRONMENTS: ReadonlySet<string> = new Set([
   "production",
   "staging",
   "abc-sandbox",
+  // Nightly backup job only: main-only branch policy, no required
+  // reviewers (the reviewer-gated `production` environment cannot
+  // serve a schedule). See docs/operations/BACKUP_NIGHTLY_WORKFLOW.md.
+  "backup-production",
 ]);
 
 const WORKFLOWS_DIR = path.resolve(__dirname, "../../.github/workflows");

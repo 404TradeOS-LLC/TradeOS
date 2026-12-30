@@ -9,6 +9,8 @@ import {
   COUNT_TABLES,
   classifyRestoreStderr,
   compareCounts,
+  freshnessReport,
+  retentionPlan,
   runSnapshotDump,
   selectRestorePrefix,
   validateDatabaseIdentity,
@@ -268,6 +270,104 @@ test("snapshot-dump: psql session death fails closed", async (t) => {
   assert.equal(result.ok, false);
 });
 
+// --- D4: freshness watchdog + retention planning ---------------------
+
+const completeListing = (target, stamps) =>
+  stamps.flatMap((stamp) =>
+    ["db.dump.age", "storage-export.tar.age", "counts.json.age", "MANIFEST.sha256"].map(
+      (file) => `${target}/${stamp}/${file}`,
+    ),
+  );
+// 2026-12-29 is a Tuesday; the nightly cron stamps ~06:17 UTC.
+const NOW = new Date("2026-12-29T08:47:00Z");
+
+test("freshness: newest complete within 26h passes, older fails", () => {
+  const fresh = freshnessReport(
+    completeListing("production", ["2026/12/28/061700", "2026/12/29/061700"]),
+    "production",
+    { now: NOW },
+  );
+  assert.equal(fresh.ok, true);
+  assert.equal(fresh.newestCompletePrefix, "production/2026/12/29/061700");
+
+  const stale = freshnessReport(
+    completeListing("production", ["2026/12/27/061700"]),
+    "production",
+    { now: NOW },
+  );
+  assert.equal(stale.ok, false);
+  assert.match(stale.reason, /50\.5h old/);
+});
+
+test("freshness: incomplete newest prefix does not count as a backup", () => {
+  const listing = [
+    ...completeListing("staging", ["2026/12/26/061700"]),
+    "staging/2026/12/29/061700/db.dump.age", // interrupted upload
+  ];
+  const report = freshnessReport(listing, "staging", { now: NOW });
+  assert.equal(report.ok, false);
+  assert.equal(report.newestCompletePrefix, "staging/2026/12/26/061700");
+  assert.equal(freshnessReport([], "staging", { now: NOW }).ok, false);
+  assert.equal(freshnessReport([], "bogus", { now: NOW }).ok, false);
+});
+
+test("retention: keeps daily window + weekly tail + newest, deletes the rest", () => {
+  // Daily backups Dec 1..29; keep-daily 7 (Dec 23..29), keep-weekly 4
+  // (weeks of Dec 7, 14, 21, 28 -> newest per week Dec 13, 20, 27, 29).
+  const stamps = Array.from({ length: 29 }, (_, i) =>
+    `2026/12/${String(i + 1).padStart(2, "0")}/061700`);
+  const plan = retentionPlan(completeListing("production", stamps), "production", {
+    keepDaily: 7, keepWeekly: 4, now: NOW,
+  });
+  assert.equal(plan.ok, true);
+  assert.deepEqual(plan.keep, [
+    "production/2026/12/13/061700",
+    "production/2026/12/20/061700",
+    "production/2026/12/23/061700",
+    "production/2026/12/24/061700",
+    "production/2026/12/25/061700",
+    "production/2026/12/26/061700",
+    "production/2026/12/27/061700",
+    "production/2026/12/28/061700",
+    "production/2026/12/29/061700",
+  ]);
+  assert.equal(plan.delete.length, 20);
+  assert.ok(!plan.delete.includes("production/2026/12/29/061700"));
+});
+
+test("retention: never deletes newest complete, <26h, future, or recent incomplete", () => {
+  const listing = [
+    ...completeListing("staging", ["2026/11/10/061700"]), // newest complete: always kept
+    "staging/2026/12/28/120000/db.dump.age", // incomplete, ~21h old
+    "staging/2026/12/30/061700/db.dump.age", // future stamp
+    "staging/2026/11/02/061700/db.dump.age", // incomplete, old, newer complete exists
+    "staging/2026/11/20/061700/db.dump.age", // incomplete newer than newest complete: kept
+  ];
+  const plan = retentionPlan(listing, "staging", { keepDaily: 3, keepWeekly: 1, now: NOW });
+  assert.equal(plan.ok, true);
+  assert.deepEqual(plan.delete, ["staging/2026/11/02/061700"]);
+});
+
+test("retention: fail-closed on no complete backup, bad args, over-cap plan", () => {
+  assert.equal(
+    retentionPlan(["staging/2026/12/01/061700/db.dump.age"], "staging",
+      { keepDaily: 7, keepWeekly: 4, now: NOW }).ok,
+    false,
+  );
+  const stamps = Array.from({ length: 29 }, (_, i) =>
+    `2026/12/${String(i + 1).padStart(2, "0")}/061700`);
+  const overCap = retentionPlan(completeListing("production", stamps), "production", {
+    keepDaily: 7, keepWeekly: 4, maxDelete: 5, now: NOW,
+  });
+  assert.equal(overCap.ok, false);
+  assert.deepEqual(overCap.delete, []);
+  assert.equal(
+    retentionPlan(completeListing("production", stamps), "production",
+      { keepDaily: Number(undefined), keepWeekly: 4, now: NOW }).ok,
+    false,
+  );
+});
+
 // --- Workflow structure (both job copies, no drift) ------------------
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
@@ -276,8 +376,66 @@ const workflow = yaml.load(
 );
 const runText = (job) => workflow.jobs[job].steps.map((s) => s.run ?? "").join("\n");
 
-test("workflow: dispatch-only, no schedule", () => {
-  assert.deepEqual(Object.keys(workflow.on), ["workflow_dispatch"]);
+test("workflow: nightly schedule + watchdog cron + dispatch", () => {
+  assert.deepEqual(Object.keys(workflow.on).sort(), ["schedule", "workflow_dispatch"]);
+  assert.deepEqual(
+    workflow.on.schedule.map((entry) => entry.cron),
+    ["17 6 * * *", "47 8 * * *"],
+  );
+  // Scheduled runs execute both targets; dispatch keeps target/mode.
+  for (const job of ["backup-staging", "backup-production"]) {
+    assert.match(workflow.jobs[job].if, /github\.event\.schedule == '17 6 \* \* \*'/, job);
+    assert.equal(workflow.jobs[job].env.MODE, "${{ inputs.mode || 'execute' }}", job);
+  }
+  assert.match(workflow.jobs["freshness-watchdog"].if, /'47 8 \* \* \*'/);
+  // Drill jobs stay dispatch-only (inputs are empty on schedule).
+  for (const job of ["restore-verify-staging", "restore-verify-production"]) {
+    assert.match(workflow.jobs[job].if, /inputs\.mode == 'restore-verify'/, job);
+  }
+});
+
+test("workflow: production backup uses reviewer-free backup-production env, drill stays gated", () => {
+  // The `production` environment requires a reviewer click a nightly
+  // schedule cannot get; the read-only backup job moves to
+  // `backup-production` (main-only branch policy, no reviewers),
+  // while the decrypting drill keeps the gated environment.
+  assert.equal(workflow.jobs["backup-production"].environment, "backup-production");
+  assert.equal(workflow.jobs["restore-verify-production"].environment, "production");
+  assert.equal(workflow.jobs["backup-staging"].environment, "staging");
+});
+
+test("workflow: pg_dump client pinned to 17 in all four jobs (D3)", () => {
+  for (const job of [
+    "backup-staging", "backup-production",
+    "restore-verify-staging", "restore-verify-production",
+  ]) {
+    const text = runText(job);
+    assert.ok(text.includes("postgresql-client-17"), `${job}: PGDG pin missing`);
+    assert.ok(
+      !/apt-get install -y -qq age rclone postgresql-client\s*$/m.test(text),
+      `${job}: unpinned distro postgresql-client is back`,
+    );
+    assert.ok(text.includes("pg_dump is not major 17"), `${job}: major assertion missing`);
+  }
+});
+
+test("workflow: retention prune + watchdog + failure alert wired (D4)", () => {
+  for (const job of ["backup-staging", "backup-production"]) {
+    const text = runText(job);
+    assert.ok(text.includes("retention-plan"), `${job}: retention planner missing`);
+    assert.ok(text.includes('rclone purge "r2:$BACKUP_R2_BUCKET/$prefix"'), job);
+    // Prune is execute-only and after the marker upload.
+    const pruneAt = text.indexOf("retention-plan");
+    assert.ok(pruneAt > text.indexOf('copyto "$work/MANIFEST.sha256"'), job);
+  }
+  const watchdog = runText("freshness-watchdog");
+  assert.ok(watchdog.includes("freshness-report"), "watchdog freshness check missing");
+  assert.ok(watchdog.includes("--max-age-hours 26"), "watchdog 26h limit missing");
+  assert.equal(workflow.jobs["freshness-watchdog"].permissions.issues, "write");
+  const alert = workflow.jobs["alert-on-scheduled-failure"];
+  assert.deepEqual(alert.needs, ["backup-staging", "backup-production"]);
+  assert.equal(alert.permissions.issues, "write");
+  assert.ok(runText("alert-on-scheduled-failure").includes("gh issue create"));
 });
 
 test("workflow: both backup jobs validate DB identity before pg_isready/dump", () => {

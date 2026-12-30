@@ -1,15 +1,19 @@
-name: Backup (DB + storage, encrypted, dispatch-only)
+name: Backup (DB + storage, encrypted, nightly)
 
-# Dark by design (Billy, Dec 27, 2026): workflow_dispatch ONLY — no
-# schedule until Billy enables R2, places the secrets himself, and
-# approves turning the nightly cron on in a follow-up PR. Until then
-# this workflow cannot run on its own, and a manual dispatch fails
-# closed (BLOCKED, names only) while any required secret is absent.
-# Nothing here creates secrets, signs up for anything, or writes to
-# production: the source side is read-only (pg_dump + the #1654 storage
-# exporter), the destination side only adds new dated objects to the
-# backup bucket (rclone copy, never sync/delete; retention pruning is
-# a separate, later, gated change).
+# Enablement gate (Billy, Dec 26-29, 2026): this schedule/alert/
+# retention follow-up merges ONLY after Billy enables R2, places the
+# secrets himself, and the first manual staging + production
+# execute + restore-verify drill passes green (docs/operations/
+# BACKUP_NIGHTLY_WORKFLOW.md). Merging this file to main IS the
+# approval that turns the nightly cron on — schedules only run from
+# the default branch, so the held draft PR changes nothing live.
+# Until then a manual dispatch fails closed (BLOCKED, names only)
+# while any required secret is absent. Nothing here creates secrets
+# or signs up for anything. The source side is read-only (pg_dump +
+# the #1654 storage exporter); the destination side adds new dated
+# objects to the backup bucket and, after a successful upload only,
+# prunes prefixes the retention planner names (never the newest
+# complete backup, never anything under 26 h old).
 #
 # Design: ~/workspace packet backup-destination-scope.md (Dec 27) +
 # docs/operations/STORAGE_BACKUP_AND_RPO_RTO_PACKET.md (#1654).
@@ -21,10 +25,22 @@ name: Backup (DB + storage, encrypted, dispatch-only)
 # Required secrets (Billy places values himself; names only here).
 # Per-target values differ between staging and production, so these
 # three MUST be GitHub Environment secrets — staging values under the
-# `staging` environment, production values under the `production`
-# environment (Settings -> Environments). Do NOT place them as repo
-# secrets: one repo-level set can only match one target, and the
-# other target then fails the ref check.
+# `staging` environment, production values under the
+# `backup-production` environment (Settings -> Environments). Do NOT
+# place them as repo secrets: one repo-level set can only match one
+# target, and the other target then fails the ref check.
+# Why a separate `backup-production` environment: the `production`
+# environment requires a reviewer click per run, which a nightly
+# schedule cannot get — the run would pend every night and RPO would
+# silently fail. `backup-production` carries NO required reviewers
+# but MUST carry a deployment-branch policy of `main` only (Billy
+# creates it that way before merging; an auto-created environment
+# has no branch policy, so any branch could read the secrets). The
+# backup job is read-only against production and writes only to the
+# R2 bucket; the restore-verify drill, which decrypts a production
+# backup in CI, stays on the reviewer-gated `production`
+# environment. Founder approval for scheduled production export is
+# the merge of this PR plus that environment setup.
 #   BACKUP_DATABASE_URL        session-pooler Postgres URL (port 5432;
 #                              transaction pooler 6543 breaks pg_dump)
 #   BACKUP_SUPABASE_URL        https://<ref>.supabase.co
@@ -41,18 +57,38 @@ name: Backup (DB + storage, encrypted, dispatch-only)
 #
 # Guardrails:
 # - Dispatch from main only (a branch dispatch could run modified code
-#   against the backup secrets, so it is refused).
-# - Four jobs with static environment: staging|production (dynamic
-#   environment expressions fail the repo environment guard), so a
-#   production dispatch still needs Billy's environment approval.
-#   Staging/production job bodies are intentionally identical copies;
-#   edit both when changing steps.
-# - mode defaults to dry-run (inventory + connectivity only).
+#   against the backup secrets, so it is refused). Schedules run from
+#   main by construction.
+# - Static environment names only (dynamic environment expressions
+#   fail the repo environment guard): backup jobs staging|
+#   backup-production, drill jobs staging|production. Staging/
+#   production job bodies are intentionally identical copies; edit
+#   both when changing steps. Per-target differences live in job env
+#   (TARGET, retention keep counts), never in step text.
+# - Nightly schedule 06:17 UTC (~01:17 EST) executes BOTH targets;
+#   the watchdog cron 08:47 UTC checks the newest complete backup per
+#   target is <= 26 h old and opens/updates ONE deduped alert issue
+#   when it is not (or when a scheduled backup job fails). A schedule
+#   without the watchdog would let a silently failing nightly pass
+#   as RPO met.
+# - Retention runs only after a successful execute upload, deletes
+#   exactly the prefixes scripts/backup-nightly-verify.mjs
+#   retention-plan prints (daily + weekly keeps, newest complete
+#   always kept, nothing < 26 h, capped per run, fail-closed on a
+#   bad listing), and warns when the bucket passes 7 GB of the 10 GB
+#   free tier.
+# - pg_dump client is pinned to PostgreSQL 17 from PGDG (D3): the
+#   ubuntu-latest default client is older and aborts against a PG17
+#   server; a 17 client also dumps older servers, so the pin is safe
+#   in both directions. The install step asserts the major version.
+# - Dispatch mode defaults to dry-run (inventory + connectivity
+#   only); the schedule always executes.
 # - Production export passes the exporter's gate in every mode:
 #   dry-run listing passes --founder-approved + --confirm-source-ref
 #   (the exporter requires both for any production access), execute
-#   adds --execute. The founder approval is Billy's dispatch +
-#   environment click.
+#   adds --execute. Founder approval is Billy's dispatch for manual
+#   runs, and the merge of the schedule PR + `backup-production`
+#   environment setup for nightly runs.
 # - Absent secret, ref mismatch, verify failure, or upload failure is
 #   a non-zero BLOCKED/FAIL, never a skip-as-pass. Secret values are
 #   never printed; logs carry names, sizes, counts, hashes only.
@@ -77,6 +113,12 @@ name: Backup (DB + storage, encrypted, dispatch-only)
 #   missing objects is the bar).
 
 on:
+  schedule:
+    # Nightly backup, both targets (06:17 UTC = 01:17 EST / 02:17 EDT).
+    - cron: "17 6 * * *"
+    # Freshness watchdog, 2.5 h later: newest complete backup per
+    # target must be <= 26 h old or the alert issue opens.
+    - cron: "47 8 * * *"
   workflow_dispatch:
     inputs:
       target:
@@ -107,13 +149,17 @@ concurrency:
 jobs:
   backup-staging:
     name: Backup staging DB + storage to R2 (age-encrypted)
-    if: inputs.target == 'staging' && inputs.mode != 'restore-verify'
+    if: >-
+      (github.event_name == 'schedule' && github.event.schedule == '17 6 * * *') ||
+      (github.event_name == 'workflow_dispatch' && inputs.target == 'staging' && inputs.mode != 'restore-verify')
     runs-on: ubuntu-latest
     environment: staging
     timeout-minutes: 60
     env:
-      TARGET: ${{ inputs.target }}
-      MODE: ${{ inputs.mode }}
+      TARGET: staging
+      MODE: ${{ inputs.mode || 'execute' }}
+      BACKUP_KEEP_DAILY: "3"
+      BACKUP_KEEP_WEEKLY: "1"
       BACKUP_DATABASE_URL: ${{ secrets.BACKUP_DATABASE_URL }}
       SUPABASE_URL: ${{ secrets.BACKUP_SUPABASE_URL }}
       SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.BACKUP_SUPABASE_SERVICE_ROLE_KEY }}
@@ -176,16 +222,27 @@ jobs:
           node scripts/backup-nightly-verify.mjs validate-db-identity \
             --expected-ref "$SOURCE_REF"
 
-      - name: Install age, rclone, postgresql-client
+      - name: Install age, rclone, postgresql-client-17 (PGDG pin, D3)
         shell: bash
         run: |
           set -euo pipefail
+          # D3 pin: ubuntu-latest ships an older postgresql-client
+          # that aborts against a PG17 server. Pin client 17 from
+          # PGDG; it also dumps older servers, and it matches the
+          # drill's postgres:17. Assert the major so a silent
+          # fallback to the distro client fails closed.
           sudo apt-get update -qq
-          sudo apt-get install -y -qq age rclone postgresql-client
+          sudo apt-get install -y -qq age rclone postgresql-common
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y -qq postgresql-client-17
           age --version; rclone version | head -1; pg_dump --version
+          pg_dump --version | grep -Eq '\(PostgreSQL\) 17\.' || {
+            echo "::error::BLOCKED: pg_dump is not major 17 (D3 pin failed); refusing to dump with an unpinned client."
+            exit 1
+          }
 
       - name: Dry-run — inventory + connectivity only, writes nothing
-        if: inputs.mode == 'dry-run'
+        if: env.MODE == 'dry-run'
         shell: bash
         run: |
           set -euo pipefail
@@ -201,7 +258,7 @@ jobs:
           echo "Dry-run ok: exporter inventory, DB reachable, R2 bucket reachable. Nothing written."
 
       - name: Execute — dump, export, encrypt, upload dated prefix
-        if: inputs.mode == 'execute'
+        if: env.MODE == 'execute'
         shell: bash
         run: |
           set -euo pipefail
@@ -245,8 +302,9 @@ jobs:
           #    marker: both encrypted objects and the encrypted
           #    counts upload and verify first, so a prefix without
           #    the marker is an interrupted upload the drill skips.
-          #    rclone only adds objects under a fresh dated prefix;
-          #    it never deletes or overwrites an earlier backup.
+          #    rclone only adds objects under a fresh dated prefix and
+          #    never overwrites an earlier backup; deletion happens
+          #    only in the retention step below, planner-named.
           (cd "$work" && sha256sum db.dump.age storage-export.tar.age counts.json.age > MANIFEST.sha256)
           rclone copyto "$work/db.dump.age" "$prefix/db.dump.age" --immutable
           rclone copyto "$work/storage-export.tar.age" "$prefix/storage-export.tar.age" --immutable
@@ -256,16 +314,54 @@ jobs:
           rclone check "$work" "$prefix" --one-way
           echo "Backup uploaded (complete, marker published): $prefix"
           find "$work" -maxdepth 1 -type f -printf '%s %f\n'
+
+      - name: Retention prune (planner-named prefixes only) + bucket size check
+        if: env.MODE == 'execute'
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Runs only after the upload above succeeded, so the newest
+          # complete backup is the one just written. The planner is
+          # fail-closed (no complete backup / bad args / over-cap
+          # plan prints nothing and exits non-zero, failing this step
+          # WITHOUT deleting anything); this step deletes exactly
+          # the prefixes it prints. Listing starts at the bucket
+          # root for the same prefix reason as the drill selector.
+          plan="$RUNNER_TEMP/retention-plan.txt"
+          rclone lsf "r2:$BACKUP_R2_BUCKET/" --recursive --files-only \
+            | node scripts/backup-nightly-verify.mjs retention-plan \
+                --target "$TARGET" \
+                --keep-daily "$BACKUP_KEEP_DAILY" \
+                --keep-weekly "$BACKUP_KEEP_WEEKLY" \
+                --max-delete 31 > "$plan"
+          count="$(grep -c . "$plan" || true)"
+          echo "Retention: $count $TARGET prefix(es) to prune (keep-daily=$BACKUP_KEEP_DAILY keep-weekly=$BACKUP_KEEP_WEEKLY)."
+          while IFS= read -r prefix; do
+            [ -n "$prefix" ] || continue
+            echo "Pruning $prefix"
+            rclone purge "r2:$BACKUP_R2_BUCKET/$prefix"
+          done < "$plan"
+          bytes="$(rclone size "r2:$BACKUP_R2_BUCKET" --json | node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>console.log(JSON.parse(d).bytes))')"
+          echo "Bucket size: $bytes bytes (free tier 10 GB, warn over 7 GB)."
+          if [ "$bytes" -gt 7000000000 ]; then
+            echo "::warning::Backup bucket is over 7 GB of the 10 GB R2 free tier; tighten retention or expect the \$1 billing alert."
+          fi
 
   backup-production:
     name: Backup production DB + storage to R2 (age-encrypted)
-    if: inputs.target == 'production' && inputs.mode != 'restore-verify'
+    if: >-
+      (github.event_name == 'schedule' && github.event.schedule == '17 6 * * *') ||
+      (github.event_name == 'workflow_dispatch' && inputs.target == 'production' && inputs.mode != 'restore-verify')
     runs-on: ubuntu-latest
-    environment: production
+    # No required reviewers (nightly schedule); main-only branch
+    # policy is mandatory — see header. Drill stays on `production`.
+    environment: backup-production
     timeout-minutes: 60
     env:
-      TARGET: ${{ inputs.target }}
-      MODE: ${{ inputs.mode }}
+      TARGET: production
+      MODE: ${{ inputs.mode || 'execute' }}
+      BACKUP_KEEP_DAILY: "7"
+      BACKUP_KEEP_WEEKLY: "4"
       BACKUP_DATABASE_URL: ${{ secrets.BACKUP_DATABASE_URL }}
       SUPABASE_URL: ${{ secrets.BACKUP_SUPABASE_URL }}
       SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.BACKUP_SUPABASE_SERVICE_ROLE_KEY }}
@@ -328,16 +424,27 @@ jobs:
           node scripts/backup-nightly-verify.mjs validate-db-identity \
             --expected-ref "$SOURCE_REF"
 
-      - name: Install age, rclone, postgresql-client
+      - name: Install age, rclone, postgresql-client-17 (PGDG pin, D3)
         shell: bash
         run: |
           set -euo pipefail
+          # D3 pin: ubuntu-latest ships an older postgresql-client
+          # that aborts against a PG17 server. Pin client 17 from
+          # PGDG; it also dumps older servers, and it matches the
+          # drill's postgres:17. Assert the major so a silent
+          # fallback to the distro client fails closed.
           sudo apt-get update -qq
-          sudo apt-get install -y -qq age rclone postgresql-client
+          sudo apt-get install -y -qq age rclone postgresql-common
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y -qq postgresql-client-17
           age --version; rclone version | head -1; pg_dump --version
+          pg_dump --version | grep -Eq '\(PostgreSQL\) 17\.' || {
+            echo "::error::BLOCKED: pg_dump is not major 17 (D3 pin failed); refusing to dump with an unpinned client."
+            exit 1
+          }
 
       - name: Dry-run — inventory + connectivity only, writes nothing
-        if: inputs.mode == 'dry-run'
+        if: env.MODE == 'dry-run'
         shell: bash
         run: |
           set -euo pipefail
@@ -353,7 +460,7 @@ jobs:
           echo "Dry-run ok: exporter inventory, DB reachable, R2 bucket reachable. Nothing written."
 
       - name: Execute — dump, export, encrypt, upload dated prefix
-        if: inputs.mode == 'execute'
+        if: env.MODE == 'execute'
         shell: bash
         run: |
           set -euo pipefail
@@ -397,8 +504,9 @@ jobs:
           #    marker: both encrypted objects and the encrypted
           #    counts upload and verify first, so a prefix without
           #    the marker is an interrupted upload the drill skips.
-          #    rclone only adds objects under a fresh dated prefix;
-          #    it never deletes or overwrites an earlier backup.
+          #    rclone only adds objects under a fresh dated prefix and
+          #    never overwrites an earlier backup; deletion happens
+          #    only in the retention step below, planner-named.
           (cd "$work" && sha256sum db.dump.age storage-export.tar.age counts.json.age > MANIFEST.sha256)
           rclone copyto "$work/db.dump.age" "$prefix/db.dump.age" --immutable
           rclone copyto "$work/storage-export.tar.age" "$prefix/storage-export.tar.age" --immutable
@@ -408,6 +516,38 @@ jobs:
           rclone check "$work" "$prefix" --one-way
           echo "Backup uploaded (complete, marker published): $prefix"
           find "$work" -maxdepth 1 -type f -printf '%s %f\n'
+
+      - name: Retention prune (planner-named prefixes only) + bucket size check
+        if: env.MODE == 'execute'
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Runs only after the upload above succeeded, so the newest
+          # complete backup is the one just written. The planner is
+          # fail-closed (no complete backup / bad args / over-cap
+          # plan prints nothing and exits non-zero, failing this step
+          # WITHOUT deleting anything); this step deletes exactly
+          # the prefixes it prints. Listing starts at the bucket
+          # root for the same prefix reason as the drill selector.
+          plan="$RUNNER_TEMP/retention-plan.txt"
+          rclone lsf "r2:$BACKUP_R2_BUCKET/" --recursive --files-only \
+            | node scripts/backup-nightly-verify.mjs retention-plan \
+                --target "$TARGET" \
+                --keep-daily "$BACKUP_KEEP_DAILY" \
+                --keep-weekly "$BACKUP_KEEP_WEEKLY" \
+                --max-delete 31 > "$plan"
+          count="$(grep -c . "$plan" || true)"
+          echo "Retention: $count $TARGET prefix(es) to prune (keep-daily=$BACKUP_KEEP_DAILY keep-weekly=$BACKUP_KEEP_WEEKLY)."
+          while IFS= read -r prefix; do
+            [ -n "$prefix" ] || continue
+            echo "Pruning $prefix"
+            rclone purge "r2:$BACKUP_R2_BUCKET/$prefix"
+          done < "$plan"
+          bytes="$(rclone size "r2:$BACKUP_R2_BUCKET" --json | node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>console.log(JSON.parse(d).bytes))')"
+          echo "Bucket size: $bytes bytes (free tier 10 GB, warn over 7 GB)."
+          if [ "$bytes" -gt 7000000000 ]; then
+            echo "::warning::Backup bucket is over 7 GB of the 10 GB R2 free tier; tighten retention or expect the \$1 billing alert."
+          fi
 
   restore-verify-staging:
     name: Restore-verify drill on latest staging backup (throwaway Postgres)
@@ -470,12 +610,24 @@ jobs:
         with:
           node-version: 24
 
-      - name: Install age, rclone, postgresql-client
+      - name: Install age, rclone, postgresql-client-17 (PGDG pin, D3)
         shell: bash
         run: |
           set -euo pipefail
+          # D3 pin: ubuntu-latest ships an older postgresql-client
+          # that aborts against a PG17 server. Pin client 17 from
+          # PGDG; it also dumps older servers, and it matches the
+          # drill's postgres:17. Assert the major so a silent
+          # fallback to the distro client fails closed.
           sudo apt-get update -qq
-          sudo apt-get install -y -qq age rclone postgresql-client
+          sudo apt-get install -y -qq age rclone postgresql-common
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y -qq postgresql-client-17
+          age --version; rclone version | head -1; pg_dump --version
+          pg_dump --version | grep -Eq '\(PostgreSQL\) 17\.' || {
+            echo "::error::BLOCKED: pg_dump is not major 17 (D3 pin failed); refusing to dump with an unpinned client."
+            exit 1
+          }
 
       - name: Download latest backup, decrypt, restore, verify
         shell: bash
@@ -638,12 +790,24 @@ jobs:
         with:
           node-version: 24
 
-      - name: Install age, rclone, postgresql-client
+      - name: Install age, rclone, postgresql-client-17 (PGDG pin, D3)
         shell: bash
         run: |
           set -euo pipefail
+          # D3 pin: ubuntu-latest ships an older postgresql-client
+          # that aborts against a PG17 server. Pin client 17 from
+          # PGDG; it also dumps older servers, and it matches the
+          # drill's postgres:17. Assert the major so a silent
+          # fallback to the distro client fails closed.
           sudo apt-get update -qq
-          sudo apt-get install -y -qq age rclone postgresql-client
+          sudo apt-get install -y -qq age rclone postgresql-common
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y -qq postgresql-client-17
+          age --version; rclone version | head -1; pg_dump --version
+          pg_dump --version | grep -Eq '\(PostgreSQL\) 17\.' || {
+            echo "::error::BLOCKED: pg_dump is not major 17 (D3 pin failed); refusing to dump with an unpinned client."
+            exit 1
+          }
 
       - name: Download latest backup, decrypt, restore, verify
         shell: bash
@@ -745,3 +909,158 @@ jobs:
           node scripts/storage-backup-freshness.mjs \
             --export-dir "$work/storage-export" --json
           echo "Restore-verify drill passed for $prefix. Throwaway DB discarded with the runner; production untouched."
+
+  alert-on-scheduled-failure:
+    name: Alert issue when a scheduled backup job fails
+    needs: [backup-staging, backup-production]
+    if: >-
+      always() && github.event_name == 'schedule' &&
+      github.event.schedule == '17 6 * * *' &&
+      (needs.backup-staging.result == 'failure' || needs.backup-production.result == 'failure')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Open or update the deduped backup-failure issue
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          STAGING_RESULT: ${{ needs.backup-staging.result }}
+          PRODUCTION_RESULT: ${{ needs.backup-production.result }}
+        run: |
+          set -euo pipefail
+          # One open issue per failure class, updated in place — the
+          # f3-supplier-price-refresh dedupe pattern. No --label
+          # flags: labels are not guaranteed to exist in this repo.
+          title="[backup] Nightly backup run failed"
+          body="$RUNNER_TEMP/backup-alert.md"
+          {
+            echo "The scheduled nightly backup (06:17 UTC) failed."
+            echo
+            echo "- staging job: $STAGING_RESULT"
+            echo "- production job: $PRODUCTION_RESULT"
+            echo "- Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            echo
+            echo "RPO is at risk until a green execute lands: the watchdog"
+            echo "cron (08:47 UTC) alerts again if the newest complete"
+            echo "backup passes 26 h. See docs/operations/BACKUP_NIGHTLY_WORKFLOW.md."
+          } > "$body"
+          existing="$(gh issue list --state open --search "Nightly backup run failed in:title" --json number,title \
+            | jq -r --arg title "$title" '.[] | select(.title == $title) | .number' | head -n 1)"
+          if [ -n "${existing:-}" ]; then
+            echo "Updating existing backup alert issue #$existing."
+            gh issue comment "$existing" --body-file "$body"
+          else
+            echo "Opening a new backup alert issue."
+            gh issue create --title "$title" --body-file "$body"
+          fi
+
+  freshness-watchdog:
+    name: Watchdog — newest complete backup per target <= 26 h
+    if: github.event_name == 'schedule' && github.event.schedule == '47 8 * * *'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      issues: write
+    env:
+      RCLONE_CONFIG_R2_TYPE: s3
+      RCLONE_CONFIG_R2_PROVIDER: Cloudflare
+      RCLONE_CONFIG_R2_ACCESS_KEY_ID: ${{ secrets.BACKUP_R2_ACCESS_KEY_ID }}
+      RCLONE_CONFIG_R2_SECRET_ACCESS_KEY: ${{ secrets.BACKUP_R2_SECRET_ACCESS_KEY }}
+      RCLONE_CONFIG_R2_ENDPOINT: ${{ secrets.BACKUP_R2_ENDPOINT }}
+      BACKUP_R2_BUCKET: ${{ secrets.BACKUP_R2_BUCKET }}
+    steps:
+      - name: Preflight — R2 secrets present (names only)
+        shell: bash
+        run: |
+          set -euo pipefail
+          missing=()
+          for name in RCLONE_CONFIG_R2_ACCESS_KEY_ID \
+                      RCLONE_CONFIG_R2_SECRET_ACCESS_KEY RCLONE_CONFIG_R2_ENDPOINT \
+                      BACKUP_R2_BUCKET; do
+            if [ -z "${!name:-}" ]; then missing+=("$name"); fi
+          done
+          if [ "${#missing[@]}" -gt 0 ]; then
+            # Not-yet-enabled is a red BLOCKED, not an alert issue:
+            # this cron only exists on main after the enablement
+            # merge, so missing secrets mean placement regressed.
+            echo "::error::BLOCKED: watchdog R2 secrets not placed: ${missing[*]}. See docs/operations/BACKUP_NIGHTLY_WORKFLOW.md."
+            exit 1
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      - name: Install rclone
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq rclone
+
+      - name: Check newest complete backup age per target, alert if stale
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          listing="$RUNNER_TEMP/bucket-listing.txt"
+          # Bucket-root listing: the freshness parser requires the
+          # "<target>/..." prefix (same rule as the drill selector).
+          rclone lsf "r2:$BACKUP_R2_BUCKET/" --recursive --files-only > "$listing"
+          stale=0
+          report="$RUNNER_TEMP/freshness-report.md"
+          {
+            echo "Backup freshness watchdog (limit: newest complete backup <= 26 h per target)."
+            echo
+          } > "$report"
+          for target in staging production; do
+            set +e
+            line="$(node scripts/backup-nightly-verify.mjs freshness-report \
+              --target "$target" --max-age-hours 26 < "$listing")"
+            status=$?
+            set -e
+            echo "$target: $line"
+            echo "- $target: \`$line\`" >> "$report"
+            if [ "$status" -ne 0 ]; then stale=1; fi
+          done
+          bytes="$(rclone size "r2:$BACKUP_R2_BUCKET" --json | node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>console.log(JSON.parse(d).bytes))')"
+          echo "Bucket size: $bytes bytes (free tier 10 GB, warn over 7 GB)."
+          echo "- bucket size: $bytes bytes (warn over 7 GB of the 10 GB free tier)" >> "$report"
+          if [ "$bytes" -gt 7000000000 ]; then
+            echo "::warning::Backup bucket is over 7 GB of the 10 GB R2 free tier."
+          fi
+          if [ "$stale" -eq 0 ]; then
+            echo "Watchdog ok: both targets have a complete backup within 26 h."
+            exit 0
+          fi
+          {
+            echo
+            echo "- Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+            echo
+            echo "No successful backup inside the RPO window. Check the"
+            echo "06:17 UTC backup run, fix the cause, and dispatch an"
+            echo "execute run from main. See docs/operations/BACKUP_NIGHTLY_WORKFLOW.md."
+          } >> "$report"
+          title="[backup] Nightly backup stale or missing (26 h RPO)"
+          existing="$(gh issue list --state open --search "Nightly backup stale or missing in:title" --json number,title \
+            | jq -r --arg title "$title" '.[] | select(.title == $title) | .number' | head -n 1)"
+          if [ -n "${existing:-}" ]; then
+            echo "Updating existing backup alert issue #$existing."
+            gh issue comment "$existing" --body-file "$report"
+          else
+            echo "Opening a new backup alert issue."
+            gh issue create --title "$title" --body-file "$report"
+          fi
+          echo "::error::FAIL: newest complete backup is stale or missing for at least one target (see alert issue)."
+          exit 1
