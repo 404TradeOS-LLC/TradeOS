@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import type { PrismaClient } from "@prisma/client";
+import type { PrismaClient } from "../generated/prisma/client";
 import type { ReadinessPayload } from "../backend/health";
 
 // S072 — schema drift and readiness gate on disposable PostgreSQL.

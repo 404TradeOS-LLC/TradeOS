@@ -5,7 +5,7 @@ const ROOT = path.join(__dirname, "..", "modules", "athena-plugin-sdk");
 const FORBIDDEN_IMPORT_PATTERNS: RegExp[] = [
   /db\/client/,
   /db\/requestSession/,
-  /@prisma\/client/,
+  /@prisma\/client/, /generated\/prisma/,
   /modules\/[^/'"]+\/service/,
 ];
 
@@ -41,13 +41,13 @@ describe("athena plugin SDK import boundary", () => {
     const source = [
       'import value from "../db/client";',
       'import "../db/requestSession";',
-      'const prisma = await import("@prisma/client");',
+      'const prisma = await import("../../generated/prisma/client");',
       'const service = require("../../modules/billing/service");',
     ].join("\n");
     expect(forbiddenSpecifiers(source)).toEqual([
       "../db/client",
       "../db/requestSession",
-      "@prisma/client",
+      "../../generated/prisma/client",
       "../../modules/billing/service",
     ]);
   });

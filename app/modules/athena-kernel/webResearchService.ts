@@ -128,7 +128,6 @@ export type WebResearchOutcome =
   | { status: "rejected"; reason: WebResearchRejectionReason }
   | { status: "unavailable"; reason: string };
 
-
 /** Ledger row for one attempted grounding call (spend + count attribution). */
 export interface WebResearchLedgerEntry {
   orgId: string;

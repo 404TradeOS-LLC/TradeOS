@@ -1,4 +1,4 @@
-import type { Prisma } from "@prisma/client";
+import type { Prisma } from "../../generated/prisma/client";
 import { prisma } from "../../db/client";
 import { applyOverhead, marginFromMarkup, markupFromMargin, round2, sellPrice } from "../estimate-engine/formulas";
 import { pageCatalogRows, type CatalogPage, type CatalogQuery } from "../shared/catalog-query";

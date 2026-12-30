@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import { PrismaClient } from "@prisma/client";
+
 import { prisma } from "../db/client";
 import { runWithDatabaseSession, runWithPortalDatabaseSession } from "../db/requestSession";
 import {
@@ -8,6 +8,7 @@ import {
   type CustomerPortalContext,
 } from "../modules/customer-portal/service";
 import { ProposalsService } from "../modules/proposals/service";
+import { createPrismaClient } from "../db/createPrismaClient";
 
 /**
  * DES-10-F7 — live-PostgreSQL evidence for governed public-portal proposal
@@ -42,8 +43,8 @@ import { ProposalsService } from "../modules/proposals/service";
 
 jest.setTimeout(30_000);
 
-const app = new PrismaClient({ datasources: { db: { url: requiredEnvironment("TEST_DATABASE_URL") } } });
-const admin = new PrismaClient({ datasources: { db: { url: requiredEnvironment("TEST_DATABASE_ADMIN_URL") } } });
+const app = createPrismaClient(requiredEnvironment("TEST_DATABASE_URL"));
+const admin = createPrismaClient(requiredEnvironment("TEST_DATABASE_ADMIN_URL"));
 const service = new CustomerPortalService();
 
 const orgA = randomUUID();

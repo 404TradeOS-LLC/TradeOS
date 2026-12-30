@@ -1,5 +1,5 @@
 import crypto, { randomUUID } from "node:crypto";
-import { Prisma } from "@prisma/client";
+import { Prisma } from "../../generated/prisma/client";
 import { basePrisma, getAuthClient, prisma } from "../../db/client";
 import { ApiError } from "../../backend/middleware/errorHandler";
 import { signAuthToken } from "../../backend/auth/jwt";

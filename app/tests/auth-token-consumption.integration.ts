@@ -1,12 +1,11 @@
 import { createHash, randomUUID } from "node:crypto";
-import { PrismaClient } from "@prisma/client";
 
 // Only the post-read rendezvous is instrumented. All service writes, SQL,
 // row locks, triggers and forced RLS use the real restricted-role database.
 let mockAfterTokenRead: () => Promise<void> = async () => {};
 jest.mock("../db/client", () => {
-  const { PrismaClient } = jest.requireActual("@prisma/client");
-  const client = new PrismaClient({ datasources: { db: { url: process.env.TEST_DATABASE_URL } } });
+  const { createPrismaClient } = jest.requireActual("../db/createPrismaClient");
+  const client = createPrismaClient(process.env.TEST_DATABASE_URL);
   const extended = client.$extends({ query: {
     passwordResetToken: { async findUnique({ args, query }: { args: unknown; query: (args: unknown) => Promise<unknown> }) {
       const result = await query(args); await mockAfterTokenRead(); return result;
@@ -24,8 +23,9 @@ jest.mock("../db/client", () => {
 import { basePrisma } from "../db/client";
 import { AuthService } from "../modules/auth/service";
 import { verifyPassword } from "../backend/auth/password";
+import { createPrismaClient } from "../db/createPrismaClient";
 
-const admin = new PrismaClient({ datasources: { db: { url: process.env.TEST_DATABASE_ADMIN_URL } } });
+const admin = createPrismaClient(process.env.TEST_DATABASE_ADMIN_URL);
 const orgId = randomUUID();
 const userId = randomUUID();
 const email = `token-race-${userId}@example.invalid`;

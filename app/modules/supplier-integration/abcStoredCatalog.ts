@@ -1,5 +1,5 @@
 import { Pool, type PoolClient } from "pg";
-import { Prisma } from "@prisma/client";
+import { Prisma } from "../../generated/prisma/client";
 import { basePrisma } from "../../db/client";
 import { getCurrentDatabaseSessionActor, getRequestDatabaseClient, runInDatabaseTransaction } from "../../db/requestSession";
 import { logError } from "../../backend/logging";

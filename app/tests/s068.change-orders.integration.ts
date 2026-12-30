@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { PrismaClient } from "@prisma/client";
+
 import { runWithDatabaseSession } from "../db/requestSession";
 import { ChangeOrdersService } from "../modules/change-orders/service";
+import { createPrismaClient } from "../db/createPrismaClient";
 
 /**
  * S068 — live-PostgreSQL certification evidence for the change-order
@@ -24,8 +25,8 @@ import { ChangeOrdersService } from "../modules/change-orders/service";
 
 jest.setTimeout(30_000);
 
-const app = new PrismaClient({ datasources: { db: { url: requiredEnvironment("TEST_DATABASE_URL") } } });
-const admin = new PrismaClient({ datasources: { db: { url: requiredEnvironment("TEST_DATABASE_ADMIN_URL") } } });
+const app = createPrismaClient(requiredEnvironment("TEST_DATABASE_URL"));
+const admin = createPrismaClient(requiredEnvironment("TEST_DATABASE_ADMIN_URL"));
 const service = new ChangeOrdersService();
 
 const orgA = randomUUID();

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { Prisma } from "@prisma/client";
+import { Prisma } from "../../generated/prisma/client";
 import { prisma } from "../../db/client";
 import { getRequestDatabaseClient, runInDatabaseTransaction } from "../../db/requestSession";
 import type { AthenaBusinessEvent, AthenaEventActorType, AthenaEventDeadLetter, AthenaEventDelivery, AthenaEventDeliveryStatus } from "./types";

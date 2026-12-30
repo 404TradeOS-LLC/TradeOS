@@ -1,4 +1,4 @@
-import { PrismaClient } from "@prisma/client";
+
 import type { Request, Response } from "express";
 import { athenaMemoryController } from "../backend/controllers/athenaMemory.controller";
 import { prisma } from "../db/client";
@@ -6,6 +6,7 @@ import { runWithDatabaseSession } from "../db/requestSession";
 import type { SupportedRole } from "../domain";
 import { createPrismaAthenaMemoryRepository } from "../modules/athena-memory/store";
 import type { AthenaMemoryRecord } from "../modules/athena-memory/types";
+import { createPrismaClient } from "../db/createPrismaClient";
 
 // Live RLS coverage for the A7 memory table (AGENTS.md: "new RLS-protected
 // tables need live integration coverage"; docs task Step 3: "Add tests
@@ -18,8 +19,8 @@ import type { AthenaMemoryRecord } from "../modules/athena-memory/types";
 // to the shared tests/rls.integration.ts fixture.
 const appDatabaseUrl = requiredEnvironment("TEST_DATABASE_URL");
 const adminDatabaseUrl = requiredEnvironment("TEST_DATABASE_ADMIN_URL");
-const appClient = new PrismaClient({ datasources: { db: { url: appDatabaseUrl } } });
-const adminClient = new PrismaClient({ datasources: { db: { url: adminDatabaseUrl } } });
+const appClient = createPrismaClient(appDatabaseUrl);
+const adminClient = createPrismaClient(adminDatabaseUrl);
 
 const orgA = "70000000-0000-0000-0000-000000000001";
 const orgB = "80000000-0000-0000-0000-000000000002";

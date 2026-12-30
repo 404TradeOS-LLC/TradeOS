@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { Prisma, PrismaClient } from "@prisma/client";
+import { Prisma, PrismaClient } from "../generated/prisma/client";
 import { AuthContext } from "../backend/auth/context";
 import type { CustomerPortalContext } from "../modules/customer-portal/service";
 import { getRolePermissions, normalizeRole, SupportedRole } from "../domain";

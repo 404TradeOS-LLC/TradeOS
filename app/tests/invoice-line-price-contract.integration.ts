@@ -1,11 +1,12 @@
-import { Prisma, PrismaClient } from "@prisma/client";
+import { Prisma } from "../generated/prisma/client";
 import { getRequestDatabaseClient, runWithDatabaseSession } from "../db/requestSession";
 import { getRolePermissions } from "../domain";
+import { createPrismaClient } from "../db/createPrismaClient";
 
 const adminDatabaseUrl = requiredEnvironment("TEST_DATABASE_ADMIN_URL");
 const appDatabaseUrl = requiredEnvironment("TEST_DATABASE_URL");
-const adminClient = new PrismaClient({ datasources: { db: { url: adminDatabaseUrl } } });
-const appClient = new PrismaClient({ datasources: { db: { url: appDatabaseUrl } } });
+const adminClient = createPrismaClient(adminDatabaseUrl);
+const appClient = createPrismaClient(appDatabaseUrl);
 
 const orgA = "31000000-0000-0000-0000-000000000001";
 const orgB = "32000000-0000-0000-0000-000000000002";

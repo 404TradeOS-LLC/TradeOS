@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { Prisma } from "@prisma/client";
+import { Prisma } from "../../generated/prisma/client";
 import { basePrisma, prisma } from "../../db/client";
 import { getCurrentDatabaseSessionActor, runInDatabaseTransaction } from "../../db/requestSession";
 import { hasAnyPermission } from "../../domain";

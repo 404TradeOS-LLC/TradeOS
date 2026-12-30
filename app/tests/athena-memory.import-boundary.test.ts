@@ -8,7 +8,7 @@ import path from "node:path";
 // AthenaMemoryRepository interface.
 const ROOT = path.join(__dirname, "..", "modules", "athena-memory");
 
-const FORBIDDEN_IMPORT_PATTERNS: RegExp[] = [/db\/client/, /db\/requestSession/, /@prisma\/client/];
+const FORBIDDEN_IMPORT_PATTERNS: RegExp[] = [/db\/client/, /db\/requestSession/, /@prisma\/client/, /generated\/prisma/];
 const ALLOWED_FILES = new Set(["store.ts"]);
 
 function collectTsFiles(dir: string): string[] {
@@ -54,6 +54,6 @@ describe("athena memory import boundary", () => {
 
   it("store.ts is the only file importing Prisma", () => {
     const source = fs.readFileSync(path.join(ROOT, "store.ts"), "utf8");
-    expect(importSpecifiers(source)).toEqual(expect.arrayContaining(["@prisma/client", "../../db/client"]));
+    expect(importSpecifiers(source)).toEqual(expect.arrayContaining(["../../generated/prisma/client", "../../db/client"]));
   });
 });

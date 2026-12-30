@@ -1,11 +1,12 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import { PrismaClient } from "@prisma/client";
+
 import { runWithDatabaseSession, runWithPortalDatabaseSession } from "../db/requestSession";
 import {
   CustomerPortalService,
   hashPortalSecret,
   type CustomerPortalContext,
 } from "../modules/customer-portal/service";
+import { createPrismaClient } from "../db/createPrismaClient";
 
 /**
  * S059 — live-PostgreSQL certification evidence for the customer portal.
@@ -45,8 +46,8 @@ import {
 
 jest.setTimeout(30_000);
 
-const app = new PrismaClient({ datasources: { db: { url: requiredEnvironment("TEST_DATABASE_URL") } } });
-const admin = new PrismaClient({ datasources: { db: { url: requiredEnvironment("TEST_DATABASE_ADMIN_URL") } } });
+const app = createPrismaClient(requiredEnvironment("TEST_DATABASE_URL"));
+const admin = createPrismaClient(requiredEnvironment("TEST_DATABASE_ADMIN_URL"));
 const service = new CustomerPortalService();
 
 const orgA = randomUUID();

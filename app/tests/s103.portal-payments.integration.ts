@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { PrismaClient } from "@prisma/client";
+
 import { prisma } from "../db/client";
 import { runWithDatabaseSession, runWithPortalDatabaseSession } from "../db/requestSession";
+import { createPrismaClient } from "../db/createPrismaClient";
 
 /**
  * S103 sandbox evidence scenario (design §12, DB/RLS legs) — live
@@ -21,8 +22,8 @@ function requiredEnvironment(name: string): string {
   return value;
 }
 
-const app = new PrismaClient({ datasources: { db: { url: requiredEnvironment("TEST_DATABASE_URL") } } });
-const admin = new PrismaClient({ datasources: { db: { url: requiredEnvironment("TEST_DATABASE_ADMIN_URL") } } });
+const app = createPrismaClient(requiredEnvironment("TEST_DATABASE_URL"));
+const admin = createPrismaClient(requiredEnvironment("TEST_DATABASE_ADMIN_URL"));
 
 const orgA = randomUUID();
 const orgB = randomUUID();

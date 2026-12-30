@@ -1,8 +1,9 @@
-import { PrismaClient } from "@prisma/client";
+
 import { runWithDatabaseSession } from "../db/requestSession";
 import type { SupportedRole } from "../domain";
 import { InvoicesService } from "../modules/invoices/service";
 import { extractPdfText } from "./helpers/extract-pdf-text";
+import { createPrismaClient } from "../db/createPrismaClient";
 
 // Beta fix-list item #2, live on PostgreSQL: an estimate-derived invoice
 // must pull approved change orders in as lines. Staging evidence: estimate
@@ -16,8 +17,8 @@ import { extractPdfText } from "./helpers/extract-pdf-text";
 
 const appDatabaseUrl = requiredEnvironment("TEST_DATABASE_URL");
 const adminDatabaseUrl = requiredEnvironment("TEST_DATABASE_ADMIN_URL");
-const adminClient = new PrismaClient({ datasources: { db: { url: adminDatabaseUrl } } });
-const appClient = new PrismaClient({ datasources: { db: { url: appDatabaseUrl } } });
+const adminClient = createPrismaClient(adminDatabaseUrl);
+const appClient = createPrismaClient(appDatabaseUrl);
 
 const org = "33000000-0000-0000-0000-000000000001";
 const otherOrg = "34000000-0000-0000-0000-000000000002";

@@ -1,5 +1,5 @@
 import { Request, Response } from "express";
-import { Prisma } from "@prisma/client";
+import { Prisma } from "../generated/prisma/client";
 import { z } from "zod";
 import { ApiError, errorHandler } from "../backend/middleware/errorHandler";
 import { EmailOutboxSealingError } from "../modules/email/outbox";

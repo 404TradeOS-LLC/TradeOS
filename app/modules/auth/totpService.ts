@@ -1,5 +1,5 @@
 import crypto, { randomUUID } from "node:crypto";
-import { Prisma } from "@prisma/client";
+import { Prisma } from "../../generated/prisma/client";
 import { getAuthClient } from "../../db/client";
 import { ApiError } from "../../backend/middleware/errorHandler";
 import { verifyPassword } from "../../backend/auth/password";
@@ -944,7 +944,6 @@ export class TotpService {
     return result;
   }
 }
-
 
 /** Create a local-login challenge (post-password). Returns the raw token once. */
 export async function createMfaChallengeInTransaction(

@@ -55,7 +55,6 @@ describe("runAthenaObservabilityRetention", () => {
     expect(runWithBackgroundDatabaseSession).not.toHaveBeenCalled();
   });
 
-
   it("deletes old telemetry records and old executions in bounded batches, reporting scannedBatches/deletedCount/cutoff per table", async () => {
     // Telemetry: two full batches of batchSize (2), then an empty batch.
     mockPrisma.athenaTelemetryRecordRow.findMany

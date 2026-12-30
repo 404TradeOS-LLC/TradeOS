@@ -1,4 +1,4 @@
-import { Prisma } from "@prisma/client";
+import { Prisma } from "../generated/prisma/client";
 import { getRequestDatabaseClient, runWithDatabaseSession } from "../db/requestSession";
 
 describe("request database session", () => {

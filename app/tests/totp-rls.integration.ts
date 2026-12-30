@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { Prisma, PrismaClient } from "@prisma/client";
+import { Prisma } from "../generated/prisma/client";
 
 // TOTP full implementation: forced-RLS contract for the new tables plus
 // the end-to-end synthetic flow (enroll -> local login challenge -> replay
@@ -7,10 +7,8 @@ import { Prisma, PrismaClient } from "@prisma/client";
 // Synthetic users only; the TOTP secret is generated in-harness and never
 // logged or retained beyond the test process.
 jest.mock("../db/client", () => {
-  const { PrismaClient } = jest.requireActual("@prisma/client");
-  const client = new PrismaClient({
-    datasources: { db: { url: process.env.TEST_DATABASE_URL } },
-  });
+  const { createPrismaClient } = jest.requireActual("../db/createPrismaClient");
+  const client = createPrismaClient(process.env.TEST_DATABASE_URL);
   return { basePrisma: client, prisma: client, getAuthClient: () => client };
 });
 
@@ -19,13 +17,10 @@ import { TotpService } from "../modules/auth/totpService";
 import { base32Decode, totpCodeAt, totpStepAt, TOTP_PERIOD_SECONDS } from "../modules/auth/totp";
 import { hashPassword } from "../backend/auth/password";
 import { verifyAuthToken } from "../backend/auth/jwt";
+import { createPrismaClient } from "../db/createPrismaClient";
 
-const appClient = new PrismaClient({
-  datasources: { db: { url: process.env.TEST_DATABASE_URL } },
-});
-const admin = new PrismaClient({
-  datasources: { db: { url: process.env.TEST_DATABASE_ADMIN_URL } },
-});
+const appClient = createPrismaClient(process.env.TEST_DATABASE_URL);
+const admin = createPrismaClient(process.env.TEST_DATABASE_ADMIN_URL);
 
 const orgA = randomUUID();
 const orgB = randomUUID();
