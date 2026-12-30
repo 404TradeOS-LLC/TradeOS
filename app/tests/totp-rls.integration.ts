@@ -16,7 +16,7 @@ jest.mock("../db/client", () => {
 
 import { AuthService } from "../modules/auth/service";
 import { TotpService } from "../modules/auth/totpService";
-import { base32Decode, totpCodeAt } from "../modules/auth/totp";
+import { base32Decode, totpCodeAt, totpStepAt, TOTP_PERIOD_SECONDS } from "../modules/auth/totp";
 import { hashPassword } from "../backend/auth/password";
 import { verifyAuthToken } from "../backend/auth/jwt";
 
@@ -120,8 +120,11 @@ describe("TOTP enrollment + local challenge flow (synthetic)", () => {
     const login = await auth.login({ email: ownerEmail, password: ownerPassword });
     expect(login).toMatchObject({ mfaRequired: true });
     if (!("challengeToken" in login)) throw new Error("expected challenge");
-    // Wait for a fresh step so the confirm code is not the login code.
-    const code = totpCodeAt(secret, Date.now() + 31_000);
+    // Use the exact next step so the confirm code is not the login code.
+    // A fixed +31s offset lands on step+2 when now is late in its step,
+    // outside the verifier's ±1 window — that was the flake.
+    const nextStepMs = (totpStepAt(Date.now()) + 1) * TOTP_PERIOD_SECONDS * 1000;
+    const code = totpCodeAt(secret, nextStepMs);
     await expect(
       auth.loginTotp({ challengeToken: login.challengeToken, code: "000000" === code ? "111111" : "000000" }),
     ).rejects.toMatchObject({ statusCode: 401 });
