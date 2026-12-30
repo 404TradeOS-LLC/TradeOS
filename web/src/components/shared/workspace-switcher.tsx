@@ -28,6 +28,16 @@ export function WorkspaceSwitcher({
     if (nextOrgId === current.orgId || pending) return;
     setPending(true);
     setError(null);
+    // Identity transition: purge cached field days (customer
+    // names/addresses) before the org changes, not at the next
+    // /field cache write. Queued photos stay count-only. Bounded
+    // wait so a wedged IndexedDB never blocks switching.
+    await Promise.race([
+      import("@/lib/field-photo-queue")
+        .then((mod) => mod.purgeAllFieldDayCachesIfPresent())
+        .catch(() => undefined),
+      new Promise((resolve) => setTimeout(resolve, 800)),
+    ]);
     const result = await switchWorkspaceAction(nextOrgId);
     if (result.error) {
       setError(result.error);

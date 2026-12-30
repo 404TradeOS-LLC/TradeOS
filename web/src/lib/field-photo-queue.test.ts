@@ -65,12 +65,15 @@ test("other accounts see a count only and cannot discard or send", async () => {
   assert.equal(flushed.confirmed, 0);
 });
 
-test("flush confirms on receipt and deletes blob + envelope", async () => {
+test("flush confirms on deduped replay and deletes blob + envelope", async () => {
   const store = createMemoryFieldQueueStore();
   const result = await enqueue(store);
   assert.equal(result.ok, true);
   if (!result.ok) return;
-  const flushed = await flushFieldPhotos(store, scope, async () => ({ type: "accepted" }));
+  const flushed = await flushFieldPhotos(store, scope, async () => ({
+    type: "accepted",
+    deduped: true,
+  }));
   assert.equal(flushed.confirmed, 1);
   assert.equal((await listQueuedPhotos(store, scope)).mine.length, 0);
   assert.equal(await store.getBlob(result.item.clientMutationId), null);
@@ -206,4 +209,36 @@ test("cached field day expires at local midnight inside the TTL", async () => {
   await cacheFieldDay(store, fieldDay(scope, cachedAt.toISOString()));
   const nextMorning = new Date(cachedAt.getTime() + 2 * 60 * 60 * 1000);
   assert.equal(await readCachedFieldDay(store, scope, nextMorning), null);
+});
+
+test("first accepted receipt keeps the device copy until a deduped replay", async () => {
+  const store = createMemoryFieldQueueStore();
+  const result = await enqueue(store);
+  assert.equal(result.ok, true);
+  if (!result.ok) return;
+  const first = await flushFieldPhotos(store, scope, async () => ({ type: "accepted" }));
+  assert.equal(first.confirmed, 0);
+  assert.equal((await listQueuedPhotos(store, scope)).mine.length, 1);
+  assert.ok(await store.getBlob(result.item.clientMutationId));
+  const second = await flushFieldPhotos(store, scope, async () => ({
+    type: "accepted",
+    deduped: true,
+  }));
+  assert.equal(second.confirmed, 1);
+  assert.equal((await listQueuedPhotos(store, scope)).mine.length, 0);
+});
+
+test("deferred verdict halts without consuming the retry budget", async () => {
+  const store = createMemoryFieldQueueStore();
+  await enqueue(store);
+  for (let i = 0; i < 6; i += 1) {
+    const flushed = await flushFieldPhotos(store, scope, async () => ({
+      type: "deferred",
+      reason: "Field sync is not enabled yet.",
+    }));
+    assert.equal(flushed.halted, true);
+  }
+  const listed = await listQueuedPhotos(store, scope);
+  assert.equal(listed.mine[0].item.state, "queued");
+  assert.equal(listed.mine[0].item.attempts, 0);
 });

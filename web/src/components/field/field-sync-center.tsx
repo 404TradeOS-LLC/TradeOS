@@ -129,7 +129,9 @@ export function FieldSyncCenter({
         const receipt = await flushFieldPhotoAction(formData);
         const verdict: FieldSyncServerVerdict =
           receipt.verdict === "accepted"
-            ? { type: "accepted" }
+            ? { type: "accepted", deduped: receipt.deduped }
+            : receipt.verdict === "deferred"
+              ? { type: "deferred", reason: receipt.message }
             : receipt.verdict === "parked"
               ? { type: "target-gone", serverSummary: receipt.message }
               : receipt.verdict === "content-conflict"

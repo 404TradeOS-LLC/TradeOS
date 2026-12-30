@@ -25,7 +25,8 @@ import {
 } from "@/lib/site-visit-photo-upload";
 
 export type FieldPhotoFlushResult =
-  | { verdict: "accepted"; projectFileId: string | null }
+  | { verdict: "accepted"; projectFileId: string | null; deduped: boolean }
+  | { verdict: "deferred"; message: string }
   | { verdict: "parked"; message: string }
   | { verdict: "content-conflict"; message: string }
   | { verdict: "auth-expired"; message: string }
@@ -51,7 +52,7 @@ async function removeUploadedObject(storagePath: string): Promise<void> {
 
 export async function flushFieldPhotoAction(formData: FormData): Promise<FieldPhotoFlushResult> {
   if (!isFieldTargetEnabled()) {
-    return { verdict: "transport-failed", message: "Field sync is not enabled." };
+    return { verdict: "deferred", message: "Field sync is not enabled yet. This photo stays saved on this phone." };
   }
   const token = await getSessionToken();
   if (!token) {
@@ -153,7 +154,11 @@ export async function flushFieldPhotoAction(formData: FormData): Promise<FieldPh
     if (receipt.verdict === "discarded") {
       return { verdict: "parked", message: "The office reviewed and discarded this photo. It stays saved on this phone until you discard it." };
     }
-    return { verdict: "accepted", projectFileId: receipt.projectFileId };
+    return {
+      verdict: "accepted",
+      projectFileId: receipt.projectFileId,
+      deduped: receipt.deduped,
+    };
   } catch (err) {
     if (err instanceof ApiClientError && err.status === 409) {
       await removeUploadedObject(storagePath);
@@ -186,8 +191,8 @@ export async function flushFieldPhotoAction(formData: FormData): Promise<FieldPh
       // permanently for a flag state.
       await removeUploadedObject(storagePath);
       return {
-        verdict: "transport-failed",
-        message: "Field sync is not enabled yet. This photo stays saved on this phone and will retry.",
+        verdict: "deferred",
+        message: "Field sync is not enabled yet. This photo stays saved on this phone.",
       };
     }
     if (err instanceof ApiClientError && err.status === 404 && receiptAttempted) {

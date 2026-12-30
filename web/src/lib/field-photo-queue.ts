@@ -100,6 +100,10 @@ export function isFieldDayCacheFresh(entry: FieldDayCacheEntry, now: Date): bool
 export interface FieldQueueStore {
   listEnvelopes(): Promise<unknown[]>;
   putEnvelope(item: FieldSyncItem, fileName: string): Promise<void>;
+  /** Atomic conditional update: writes only if the envelope still
+   * exists (single transaction), so a concurrent flush that
+   * confirmed+deleted it is never resurrected. */
+  updateEnvelopeIfPresent(item: FieldSyncItem, fileName: string): Promise<boolean>;
   deleteEnvelope(clientMutationId: string): Promise<void>;
   putBlob(clientMutationId: string, scope: FieldSyncScope, blob: Blob): Promise<void>;
   getBlob(clientMutationId: string): Promise<Blob | null>;
@@ -126,6 +130,11 @@ export function createMemoryFieldQueueStore(): FieldQueueStore {
     },
     async putEnvelope(item, fileName) {
       envelopes.set(item.clientMutationId, { item, fileName });
+    },
+    async updateEnvelopeIfPresent(item, fileName) {
+      if (!envelopes.has(item.clientMutationId)) return false;
+      envelopes.set(item.clientMutationId, { item, fileName });
+      return true;
     },
     async deleteEnvelope(clientMutationId) {
       envelopes.delete(clientMutationId);
@@ -211,6 +220,16 @@ export function createIndexedDbFieldQueueStore(): FieldQueueStore {
         idbRequest(store.put({ ...item, fileName })),
       );
     },
+    async updateEnvelopeIfPresent(item, fileName) {
+      // Get + conditional put inside ONE readwrite transaction:
+      // IndexedDB serializes it against a concurrent delete.
+      return (await idbStore("readwrite", "outbox", async (store) => {
+        const existing = await idbRequest(store.get(item.clientMutationId));
+        if (!existing) return false;
+        await idbRequest(store.put({ ...item, fileName }));
+        return true;
+      })) as boolean;
+    },
     async deleteEnvelope(clientMutationId) {
       await idbStore("readwrite", "outbox", (store) =>
         idbRequest(store.delete(clientMutationId)),
@@ -258,14 +277,17 @@ export function createIndexedDbFieldQueueStore(): FieldQueueStore {
 
 let sharedStore: FieldQueueStore | null = null;
 
-/** Browser store singleton; memory fallback where IndexedDB is absent. */
+/** Browser store singleton. No IndexedDB = no durable queue:
+ * throw so capture fails honestly instead of reporting a photo
+ * "saved on this phone" in session-only memory. The in-memory
+ * adapter remains available explicitly for tests. */
 export function fieldQueueStore(): FieldQueueStore {
-  if (!sharedStore) {
-    sharedStore =
-      typeof indexedDB !== "undefined"
-        ? createIndexedDbFieldQueueStore()
-        : createMemoryFieldQueueStore();
+  if (typeof indexedDB === "undefined") {
+    throw new Error(
+      "This browser cannot save photos on the device. Reconnect and send the photo directly.",
+    );
   }
+  if (!sharedStore) sharedStore = createIndexedDbFieldQueueStore();
   return sharedStore;
 }
 
@@ -418,6 +440,19 @@ export async function flushFieldPhotos(
     } catch {
       verdict = { type: "transport-failed" };
     }
+    // Two-phase confirm: a first accepted receipt may precede the
+    // server transaction commit, so keep the device copy and replay
+    // on the next flush; only a deduped replay (proof the receipt
+    // committed) deletes blob + envelope. A rolled-back receipt
+    // simply re-creates on replay and confirms on the next one.
+    if (verdict.type === "accepted" && !verdict.deduped) {
+      const confirming: FieldSyncItem = { ...item, state: "retry", attempts: 0 };
+      delete confirming.parkedReason;
+      if (await store.updateEnvelopeIfPresent(confirming, entry.fileName)) {
+        result.retry += 1;
+      }
+      continue;
+    }
     const outcome = classifyFieldSyncVerdict(item, verdict);
     if (outcome.state === "halt-flush") {
       result.halted = true;
@@ -432,14 +467,10 @@ export async function flushFieldPhotos(
       await store.deleteBlob(item.clientMutationId);
       result.confirmed += 1;
     } else {
-      // A concurrent flush may have confirmed and deleted this
-      // envelope while we waited; never resurrect it as retry/parked.
-      const stillQueued = (await store.listEnvelopes()).some((raw) => {
-        const parsed = parseFieldSyncItem(raw);
-        return parsed?.clientMutationId === item.clientMutationId;
-      });
-      if (!stillQueued) continue;
-      await store.putEnvelope(updated, entry.fileName);
+      // Atomic conditional update: a concurrent flush that
+      // confirmed+deleted this envelope is never resurrected.
+      const written = await store.updateEnvelopeIfPresent(updated, entry.fileName);
+      if (!written) continue;
       if (outcome.state === "parked") result.parked += 1;
       else result.retry += 1;
     }
