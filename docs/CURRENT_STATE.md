@@ -112,9 +112,9 @@ rebased/rebuilt onto `main` `9630eda7e`. This supersedes the
 dated sections below. Hard gates, merge bar, budgets, and
 DONE ≠ enabled are unchanged; nothing was enabled, sent, or spent by
 this reconciliation.
-## Copperline pixel D5/D7/D9 — held draft, not merged (2026-12-30)
+## Copperline pixel D5/D7/D9 — merged via integration batch (2026-12-30)
 
-Billy accepted Forge pixel recommendations D1–D12 Dec 30. This lane implements D5 (Selections estimator email orphan: estimator block keep-together + measured paragraph reserve; doc 06 re-capture is now 2 pages, email on page 2), D7 (small document-type label on cover pages), and D9 (contract stage line "Created → Pending signature → Signed" dropped). Held draft PR with `status:do-not-merge`; nothing merged, enabled, or sent. Canonizing the Copperline family (D4) and Figma publish remain Billy's calls.
+Billy accepted Forge pixel recommendations D1–D12 Dec 30. This lane implements D5 (Selections estimator email orphan: estimator block keep-together + measured paragraph reserve; doc 06 re-capture is now 2 pages, email on page 2), D7 (small document-type label on cover pages), and D9 (contract stage line "Created → Pending signature → Signed" dropped). Merged via the Dec 30 integration batch (#1779 + #1777) after Billy accepted D1–D12; nothing enabled or sent. Canonizing the Copperline family (D4) and Figma publish remain Billy's calls.
 
 ## CRM in-card pipeline actions — dark slice on branch, not enabled (2026-12-30)
 
@@ -4093,4 +4093,4 @@ Note (2026-12-29, Jobs/Field TARGET dark slice, held draft PR #1765): shared fie
 
 Note (2026-12-30, unbuilt integration batch): #1762 Skeleton/RadioGroup primitives, #1763 Athena trust rail (dark, ATHENA_TRUST_RAIL_ENABLED OFF), #1764 Figma named components (dark/unused), #1765 Jobs/Field TARGET dark slice (FIELD_JOBS_FIELD_TARGET_ENABLED OFF), and #1766 Money residue (reports/OCR intake/bank-sync scaffold dark, MONEY_REPORTS_ENABLED OFF, bank sync fail-closed) land together via integration/unbuilt-dec30, plus og:image metadataBase from the configured public origin (no localhost behind Render). Flags OFF, nothing sent/enabled; provider/offline/pixel decisions remain Billy's.
 
-Note (2026-12-30, D10 estimator hybrid, held draft): shared Estimator block (name + mobile + email) wired into proposal/contract/invoice/field/money Copperline renderers, resolving frozen-at-issue > per-document override > Settings default; proposal send and contract creation freeze the resolved value into existing snapshot JSON. Settings fields empty by default (dark), no migration, nothing sent/enabled; per-document override persistence, invoice freeze column, Settings UI fields, and portal display remain follow-ups.
+Note (2026-12-30, D10 estimator hybrid, merged via integration batch): shared Estimator block (name + mobile + email) wired into proposal/contract/invoice/field/money Copperline renderers, resolving frozen-at-issue > per-document override > Settings default; proposal send and contract creation freeze the resolved value into existing snapshot JSON. Settings fields empty by default (dark), no migration, nothing sent/enabled; per-document override persistence, invoice freeze column, Settings UI fields, and portal display remain follow-ups.

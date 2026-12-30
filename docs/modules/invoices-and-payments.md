@@ -392,7 +392,7 @@ As of 2026-12-27, the following draft PRs were `status:do-not-merge` — not mer
 | Draft PR | Title |
 | --- | --- |
 | #1641 | feat(documents): Copperline print/style/remaining + Brand Studio document settings (dark) |
-Draft note (2026-12-27, Copperline pixel-pass defects, stacked on #1669, status:do-not-merge): proposal/contract PDFs omit placeholder terms/payment-schedule sections when unsupplied, proposal subtotal foots to displayed lines, D2 label prints once, invoice PDFs drop raw UUID with Progress/Final titles. Not merged/deployed/enabled.
+Draft note (2026-12-27, Copperline pixel-pass defects, stacked on #1669, status:do-not-merge): proposal/contract PDFs omit placeholder terms/payment-schedule sections when unsupplied, proposal subtotal foots to displayed lines, D2 label prints once, invoice PDFs drop raw UUID with Progress/Final titles. Merged dark; not enabled.
 
 Tier 2 follow-up (2026-12-29): Athena conversation persistence stores the actual reply text; invoice idempotent replay is rechecked after the project billing lock. Flags unchanged, nothing enabled.
 
@@ -427,4 +427,4 @@ Pinned by `app/tests/money-residue.test.ts` (flags OFF, tenant isolation
 in query + aggregation, voided/non-recorded exclusion, parser warnings,
 credential rejection). No schema migration, UI, send, or enablement.
 
-Draft note (2026-12-30, D10 estimator hybrid, status:do-not-merge): invoice PDF accepts the estimator hybrid (per-document override > Settings default via brand; renderer accepts a frozen value). Invoice record has no snapshot column yet, so freeze-at-issue persistence is a gated follow-up. No money behavior changes.
+Note (2026-12-30, D10 estimator hybrid, merged via integration batch): invoice PDF accepts the estimator hybrid (per-document override > Settings default via brand; renderer accepts a frozen value). Invoice record has no snapshot column yet, so freeze-at-issue persistence is a gated follow-up. No money behavior changes.
