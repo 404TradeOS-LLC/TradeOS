@@ -132,9 +132,25 @@ export interface PurchaseOrderInput {
 function lineAmountCents(line: PurchaseOrderLine): number | null {
   const supplied = parseMoneyToCents(line.lineAmount);
   if (supplied !== null) return supplied;
-  const unitCents = parseMoneyToCents(line.unitPrice);
-  if (unitCents === null || line.quantity == null || !Number.isFinite(line.quantity)) return null;
-  return Math.round(line.quantity * unitCents);
+  // Multiply at full precision, round once to cents: sub-cent unit prices
+  // (e.g. per-pound material) must not lose precision before the multiply.
+  const unitPrice = line.unitPrice == null ? null : Number(line.unitPrice);
+  if (unitPrice === null || !Number.isFinite(unitPrice)) return null;
+  if (line.quantity == null || !Number.isFinite(line.quantity)) return null;
+  return Math.round(line.quantity * unitPrice * 100);
+}
+
+/** Unit price display: cent-exact, keeping sub-cent precision when supplied. */
+function formatUnitPrice(value: number | string | null | undefined): string {
+  if (value == null) return "—";
+  const numeric = Number(value);
+  if (!Number.isFinite(numeric)) return "—";
+  const cents = Math.round(numeric * 100);
+  if (Math.abs(numeric * 100 - cents) < 1e-9) return formatCents(cents);
+  return new Intl.NumberFormat("en-US", {
+    style: "currency", currency: "USD",
+    minimumFractionDigits: 2, maximumFractionDigits: 4,
+  }).format(numeric);
 }
 
 function drawHeader(
@@ -292,11 +308,12 @@ export function renderPurchaseOrderPdf(
       const titleY = doc.y;
       doc.font(fonts.displayBold).fontSize(16).fillColor(COPPERLINE_INK)
         .text(title, left, titleY, { width: right - left - 140 });
+      const titleBottom = doc.y;
       if (input.status) {
         doc.font(fonts.bodyBold).fontSize(10).fillColor(COPPERLINE_MUTED)
           .text(formatDocumentStatus(input.status), left, titleY + 3, { align: "right", width: right - left });
       }
-      doc.y = Math.max(doc.y, titleY + 22);
+      doc.y = Math.max(titleBottom, doc.y, titleY + 22);
       doc.fillColor(COPPERLINE_INK);
       doc.x = left;
       doc.moveDown(0.6);
@@ -357,9 +374,11 @@ export function renderPurchaseOrderPdf(
 
       if (lines.length === 0) drawParagraph(doc, fonts, "No order lines recorded.", true);
       lines.forEach((line, index) => {
-        ensureSpace(doc, 40);
-        const y = doc.y;
         const heading = line.sku ? `${line.sku} — ${line.description}` : line.description;
+        const headingHeight = doc.font(fonts.bodyBold).fontSize(10.5)
+          .heightOfString(heading, { width: 232 });
+        ensureSpace(doc, Math.max(40, headingHeight + 24));
+        const y = doc.y;
         doc.font(fonts.bodyBold).fontSize(10.5).fillColor(COPPERLINE_INK)
           .text(heading, left, y, { width: 232 });
         let rowBottom = doc.y;
@@ -368,8 +387,7 @@ export function renderPurchaseOrderPdf(
             : `${formatDocumentNumber(line.quantity)}${line.unitOfMeasure ? ` ${line.unitOfMeasure}` : ""}`,
             left + 240, y, { width: 70 });
         rowBottom = Math.max(rowBottom, doc.y);
-        const unitCents = parseMoneyToCents(line.unitPrice);
-        doc.text(unitCents === null ? "—" : formatCents(unitCents), left + 320, y, { width: 80 });
+        doc.text(formatUnitPrice(line.unitPrice), left + 320, y, { width: 80 });
         rowBottom = Math.max(rowBottom, doc.y);
         doc.font(fonts.bodyBold)
           .text(formatCents(lineCents[index]), right - 88, y, { width: 80, align: "right" });
@@ -394,8 +412,9 @@ export function renderPurchaseOrderPdf(
       if (terms) {
         drawSectionHeading(doc, fonts, "Terms", 24, accent.accent);
         drawParagraph(doc, fonts, terms);
-        // Vendor instruction only alongside supplied terms — never invented.
-        if (input.poNumber != null) {
+        // Vendor instruction only alongside configured terms text (the
+        // gated placeholder does not count) — never invented.
+        if (input.poNumber != null && opts.terms?.text?.trim()) {
           drawParagraph(doc, fonts,
             `Reference Purchase Order #${input.poNumber} on all invoices and packing slips.`, true);
         }
