@@ -1075,3 +1075,24 @@ statuses — raw snake_case never reaches a surface. Web surfaces render
 through `formatStatusLabel`, which delegates to `getStatusLabel`; local
 `replaceAll("_", " ")`/capitalize derivations are a defect. Labels are
 presentation only and never change stored status values or transitions.
+
+## FieldSyncRecord (2026-12-30, dark)
+
+`FieldSyncRecord` (`field_sync_records`, migration
+`20261230140000_add_field_sync_records`) is the server receipt for a
+field capture queued offline on-device (photo tier): one row per
+`(orgId, clientMutationId)`, forced RLS, with submitter, project/job
+target, content hash, byte size, and status
+`accepted | parked | applied | discarded`. A replayed flush verifies
+submitter/target/hash against the existing row (mismatch = 409, never
+a silent drop); a photo whose job closed while the device was offline
+parks preserved for office review instead of overwriting anything.
+Discard requires a reason, is audit-logged, and never deletes the
+stored photo. `ProjectFile` gains nullable `orgId` (backfilled from
+the parent project), `clientMutationId`, and `contentHash` with a
+unique `(orgId, clientMutationId)` dedupe key; online uploads leave
+them null. Behind `FIELD_JOBS_FIELD_TARGET_ENABLED` +
+`FIELD_SYNC_RECEIPT_ENABLED`, hard-off in production on any host;
+staging enablement after proof, production untouched. Production
+serving from any host must set `TRADEOS_ENVIRONMENT=production`
+(or `VERCEL_ENV=production`) for the fence to trip.

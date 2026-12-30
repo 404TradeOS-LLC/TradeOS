@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "sprint": "S072",
   "generatedFrom": "app/prisma/migrations",
-  "count": 132,
+  "count": 133,
   "migrations": [
     "20260623143000_init_schema",
     "20260623180000_enable_org_rls",
@@ -135,6 +135,7 @@
     "20261227233000_add_invoice_billing_cap_override",
     "20261227233000_add_payment_refund_idempotency_keys",
     "20261228120000_add_athena_spend_reservation",
-    "20261229210000_dark_gate_messaging_portal_scope"
+    "20261229210000_dark_gate_messaging_portal_scope",
+    "20261230140000_add_field_sync_records"
   ]
 }
