@@ -1,0 +1,93 @@
+import { Request, Response } from "express";
+import { z } from "zod";
+import { requireOrgId, requirePermissions } from "../requestContext";
+import { ApiError } from "../middleware/errorHandler";
+import {
+  MoneyReportsService,
+  assertBankSyncProviderConfigured,
+  assertMoneySurfaceEnabled,
+  getBankSyncStatus,
+  isBankSyncEnabled,
+  isMoneyReportsEnabled,
+  isReceiptOcrIntakeEnabled,
+  parseReceiptOcrText,
+} from "../../modules/money/service";
+
+const service = new MoneyReportsService();
+
+const dateOnly = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((value) => {
+  const [y, m, d] = value.split("-").map(Number);
+  const parsed = new Date(Date.UTC(y, m - 1, d));
+  return parsed.getUTCFullYear() === y && parsed.getUTCMonth() === m - 1 &&
+    parsed.getUTCDate() === d;
+}, { message: "must be a real YYYY-MM-DD calendar date" });
+
+export const moneyReportQuerySchema = z.object({
+  from: dateOnly.optional(),
+  to: dateOnly.optional(),
+}).strict();
+
+// Text the caller already OCR'd (device/paste). Image upload without a
+// chosen OCR provider fails closed below; no provider is called here.
+export const receiptOcrIntakeSchema = z.object({
+  ocrText: z.string().min(1).max(20_000).optional(),
+}).strict();
+
+// Bank credentials must never reach this scaffold: any field is rejected.
+export const bankSyncActionSchema = z.object({}).strict();
+
+const toUtcDate = (value: string) => {
+  const [y, m, d] = value.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, d));
+};
+
+export const moneyController = {
+  async getReport(req: Request, res: Response) {
+    assertMoneySurfaceEnabled(isMoneyReportsEnabled());
+    requirePermissions(req, ["billing.read"]);
+    const query = moneyReportQuerySchema.parse(req.query);
+    const today = new Date();
+    const to = query.to
+      ? toUtcDate(query.to)
+      : new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate()));
+    const from = query.from
+      ? toUtcDate(query.from)
+      : new Date(to.getTime() - 89 * 86_400_000);
+    res.json(await service.getReport(requireOrgId(req), from, to));
+  },
+
+  async receiptOcrIntake(req: Request, res: Response) {
+    assertMoneySurfaceEnabled(isReceiptOcrIntakeEnabled());
+    requirePermissions(req, ["billing.write"]);
+    const body = receiptOcrIntakeSchema.parse(req.body ?? {});
+    if (!body.ocrText?.trim()) {
+      throw new ApiError(
+        503,
+        "Receipt OCR provider is not configured: submit OCR text for a review draft, or choose a provider first",
+      );
+    }
+    res.json(parseReceiptOcrText(body.ocrText));
+  },
+
+  async bankSyncStatus(req: Request, res: Response) {
+    assertMoneySurfaceEnabled(isBankSyncEnabled());
+    requirePermissions(req, ["billing.read"]);
+    res.json(getBankSyncStatus());
+  },
+
+  async bankSyncConnect(req: Request, res: Response) {
+    assertMoneySurfaceEnabled(isBankSyncEnabled());
+    requirePermissions(req, ["billing.write"]);
+    bankSyncActionSchema.parse(req.body ?? {});
+    assertBankSyncProviderConfigured();
+    res.status(503).json({ error: "Bank sync is not available" });
+  },
+
+  async bankSyncRun(req: Request, res: Response) {
+    assertMoneySurfaceEnabled(isBankSyncEnabled());
+    requirePermissions(req, ["billing.write"]);
+    bankSyncActionSchema.parse(req.body ?? {});
+    assertBankSyncProviderConfigured();
+    res.status(503).json({ error: "Bank sync is not available" });
+  },
+};

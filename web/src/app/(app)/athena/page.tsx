@@ -64,6 +64,7 @@ export default async function AthenaPage({ searchParams }: { searchParams: Promi
         canCreateEstimate={handoff.canCreateEstimate}
         talkthroughEnabled={capabilities?.transport?.talkthroughEstimateEnabled === true}
         manualDiscountEnabled={capabilities?.transport?.manualDiscountEnabled === true}
+        trustRailEnabled={capabilities?.transport?.trustRailEnabled === true}
       />
       {/* Q3 web research (Slice S-C): renders nothing while the
           ATHENA_WEB_RESEARCH_ENABLED capability is off. */}

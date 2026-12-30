@@ -65,3 +65,31 @@ test("sheet respects safe-area insets; titles clear the close target", async () 
     assert.match(source, /pr-10 font-heading/, `${name} title reserves the 44px close zone`);
   }
 });
+
+// Skeleton (Figma 1474:40552, canonical 2026-12-26) and Radio (Figma
+// 1474:40573, TARGET — code-first) added Dec 29, 2026 from the component
+// gaps assessment. Token fidelity + accessibility contract, same as above.
+test("skeleton primitive is a token-only decorative pulse block", async () => {
+  const source = await readSource("./skeleton.tsx");
+  assert.doesNotMatch(source, /#[0-9a-fA-F]{3,8}\b/, "no hex colors; use design tokens");
+  assert.match(source, /data-slot="skeleton"/);
+  assert.match(source, /animate-pulse/);
+  assert.match(source, /bg-muted/);
+  // Decorative: composed skeletons own role="status" + the sr-only label.
+  assert.match(source, /aria-hidden="true"/);
+});
+
+test("radio-group primitive mirrors checkbox tokens and focus states", async () => {
+  const source = await readSource("./radio-group.tsx");
+  assert.doesNotMatch(source, /#[0-9a-fA-F]{3,8}\b/, "no hex colors; use design tokens");
+  assert.match(source, /@base-ui\/react\/radio/);
+  assert.match(source, /@base-ui\/react\/radio-group/);
+  assert.match(source, /data-slot="radio-group"/);
+  assert.match(source, /data-slot="radio-group-item"/);
+  assert.match(source, /border-input/);
+  assert.match(source, /data-checked:border-primary/);
+  assert.match(source, /focus-visible:ring-ring/);
+  assert.match(source, /aria-invalid:border-destructive/);
+  // 44px touch target via the same inset trick Checkbox uses.
+  assert.match(source, /after:-inset-3\.5/);
+});

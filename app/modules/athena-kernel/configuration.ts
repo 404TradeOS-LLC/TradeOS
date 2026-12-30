@@ -16,6 +16,7 @@ export interface AthenaFeatureFlags {
   webResearchEnabled: boolean;
   confirmationPolicyEnabled: boolean;
   formulaRegistryEnabled: boolean;
+  trustRailEnabled: boolean;
 }
 
 function parseBooleanFlag(value: string | undefined, fallback: boolean): boolean {
@@ -86,6 +87,13 @@ export function getAthenaFlags(env: NodeJS.ProcessEnv = process.env): AthenaFeat
     // Do not set in
     // production before that proof.
     formulaRegistryEnabled: parseBooleanFlag(env.ATHENA_FORMULA_REGISTRY_ENABLED, false),
+    // Athena Workspace trust rail (Figma 289:2 right rail: CONTEXT USED /
+    // TRUST / NOT IN THIS RESPONSE), Dec 29 2026 gap P2. Default OFF.
+    // Display-only: the rail renders existing response metadata
+    // (contextUsed, draftEvidence, claim states) and enables no tool,
+    // send, or write. While off, the workspace keeps its two-column
+    // layout with Context used in the left rail exactly as before.
+    trustRailEnabled: parseBooleanFlag(env.ATHENA_TRUST_RAIL_ENABLED, false),
   };
 }
 

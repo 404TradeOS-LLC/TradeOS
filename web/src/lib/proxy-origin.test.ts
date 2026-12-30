@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { resolvePublicRedirectOrigin, shouldRejectProxyMutation } from "./proxy-origin.ts";
+import { resolveConfiguredPublicOrigin, resolvePublicRedirectOrigin, shouldRejectProxyMutation } from "./proxy-origin.ts";
 
 const requestUrl = "https://app.404tradeos.com/api/proxy/projects/123";
 
@@ -250,5 +250,17 @@ test("redirect origin keeps direct serving and local development working", () =>
   assert.equal(
     resolvePublicRedirectOrigin("http://localhost:3000/customer-portal/access/redeem", { env: {} }),
     "http://localhost:3000",
+  );
+});
+
+test("configured public origin for metadataBase never falls back to localhost", () => {
+  assert.equal(
+    resolveConfiguredPublicOrigin({ NODE_ENV: "production", APP_BASE_URL: "https://tradeos-staging-ja6g.onrender.com/" }),
+    "https://tradeos-staging-ja6g.onrender.com",
+  );
+  assert.equal(resolveConfiguredPublicOrigin({ NODE_ENV: "production" }), null);
+  assert.equal(
+    resolveConfiguredPublicOrigin({ NODE_ENV: "production", APP_BASE_URL: "http://localhost:10000" }),
+    null,
   );
 });

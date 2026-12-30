@@ -434,3 +434,76 @@ test("talk-through estimate is capability-gated dark and never sends", async () 
   // in-browser Web Speech dictation works on the device.
   assert.match(dictation, /tap the microphone on your keyboard to dictate/);
 });
+
+test("trust rail is capability-gated dark and renders only response metadata", async () => {
+  const workspace = await readSource("./athena-workspace.tsx");
+  const page = await readSource("../../app/(app)/athena/page.tsx");
+  const api = await readSource("../../lib/api.ts");
+
+  // Default off everywhere: prop, page capability, API type. While off
+  // the two-column layout and left-rail Context used are unchanged.
+  assert.match(workspace, /trustRailEnabled = false/);
+  assert.match(workspace, /xl:grid-cols-\[220px_minmax\(0,1fr\)_260px\]/);
+  assert.match(workspace, /\{!trustRailEnabled \? <AthenaContextUsed result=\{latestResult\} \/> : null\}/);
+  assert.match(workspace, /<AthenaTrustRail result=\{latestResult\} \/>/);
+  assert.match(page, /trustRailEnabled=\{capabilities\?\.transport\?\.trustRailEnabled === true\}/);
+  assert.match(api, /trustRailEnabled\?: boolean/);
+
+  const source = await readSource("./athena-context-used.tsx");
+  const compiled = ts.transpileModule(source, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },
+  }).outputText;
+  type Props = { result?: Pick<AthenaKernelResult, "contextUsed" | "draftEvidence"> };
+  const exports: { AthenaTrustRail?: (props: Props) => ReturnType<typeof createElement> } = {};
+  vm.runInNewContext(compiled, {
+    exports,
+    require(specifier: string) {
+      assert.equal(specifier, "react/jsx-runtime");
+      return jsxRuntime;
+    },
+  });
+  const { AthenaTrustRail } = exports;
+  assert.ok(AthenaTrustRail);
+  const render = (props: Props) => renderToStaticMarkup(createElement(AthenaTrustRail, props));
+
+  // Full metadata: used providers, draft-evidence trust counts, and the
+  // budget-withheld provider under Not in this response (not as used).
+  const full = render({ result: {
+    contextUsed: [
+      { providerId: "tradeos.athena.context.customers", label: "Customer Context", itemCount: 2 },
+      { providerId: "tradeos.athena.context.costbook", label: "Costbook Context", itemCount: 8, modelInput: "withheld-budget" },
+    ],
+    draftEvidence: { verified: 3, unverified: 1, stale: 0 },
+  } });
+  assert.match(full, /Context used<\/h3>[\s\S]*Customer Context[\s\S]*2 items/);
+  assert.match(full, /Trust<\/h3>[\s\S]*3 verified[\s\S]*1 unverified/);
+  assert.doesNotMatch(full, /0 stale/);
+  assert.match(full, /Not in this response<\/h3>[\s\S]*Costbook Context[\s\S]*Omitted from model input/);
+  const usedSection = full.match(/Context used<\/h3>([\s\S]*?)Trust<\/h3>/)?.[1] ?? "";
+  assert.doesNotMatch(usedSection, /Costbook Context/);
+  // Canonical example exclusions have no metadata and must not appear.
+  assert.doesNotMatch(full, /Inventory|Live location/);
+
+  // No draft evidence: trust falls back to per-provider claim states.
+  const claims = render({ result: { contextUsed: [
+    { providerId: "tradeos.athena.context.knowledge-engine", label: "Knowledge Context", itemCount: 4,
+      claims: [
+        { claimId: "a", state: "verified" },
+        { claimId: "b", state: "stale" },
+        { claimId: "c", state: "conflicting" },
+      ] },
+  ] } });
+  assert.match(claims, /Trust<\/h3>[\s\S]*1 verified[\s\S]*1 stale[\s\S]*1 conflicting/);
+  assert.doesNotMatch(claims, /Not in this response/);
+
+  // Absent metadata hides Trust and Not in this response gracefully;
+  // Context used keeps its existing empty state.
+  for (const props of [{ result: { contextUsed: [] } }, { result: {} }, {}]) {
+    const empty = render(props);
+    assert.match(empty, /No additional context used/);
+    assert.doesNotMatch(empty, /Trust<\/h3>|Not in this response/);
+  }
+  // All-zero draft evidence is not a trust verdict.
+  const zero = render({ result: { contextUsed: [], draftEvidence: { verified: 0, unverified: 0, stale: 0 } } });
+  assert.doesNotMatch(zero, /Trust<\/h3>/);
+});
