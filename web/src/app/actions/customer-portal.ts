@@ -21,17 +21,19 @@ export async function issueCustomerPortalLinkAction(customerId: string): Promise
   if (!customerId) return { error: "A customer is required." };
 
   try {
-    const issued = await issueCustomerPortalAccessToken(token, customerId);
     const requestHeaders = await headers();
     // Copied/shared by the contractor: must be absolute with the public
     // origin, never a relative path or the internal localhost origin.
-    const publicOrigin = resolvePublicRedirectOrigin("https://localhost/customer-portal/access", {
+    // Resolve before issuing so a missing origin cannot strand a token.
+    const host = requestHeaders.get("host") ?? "localhost";
+    const publicOrigin = resolvePublicRedirectOrigin(`https://${host}/customer-portal/access`, {
       forwardedHost: requestHeaders.get("x-forwarded-host"),
       forwardedProto: requestHeaders.get("x-forwarded-proto"),
     });
     if (!publicOrigin) {
       return { error: "Customer portal links are temporarily unavailable: no public app URL is configured." };
     }
+    const issued = await issueCustomerPortalAccessToken(token, customerId);
     const link = `${publicOrigin}/customer-portal/access?token=${encodeURIComponent(issued.token)}`;
     return { link, expiresAt: issued.expiresAt };
   } catch (error) {
