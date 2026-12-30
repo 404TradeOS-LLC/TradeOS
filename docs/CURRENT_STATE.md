@@ -110,6 +110,17 @@ proposal are links) through existing `crm.write` endpoints. No CRM
 stage stored, nothing sent, no money moved. Flag off = current pipeline
 unchanged. Staging proof, pixel acceptance, and Billy's enablement word
 remain owed before any enablement.
+## Athena electrical transition-verify labelling (2026-12-30)
+
+Billy decision 2026-12-30: transition-verify — the 2009 Indiana
+Electrical Code governs until 2027-05-17 (IDHS date); the Register
+lists 675 IAC 17-1.9 effective 2026-11-22 and the transition is
+unconfirmed. New-edition electrical passages (effectiveFrom on/after
+2026-11-22) are labelled unverified with the transition label in
+`documentSearch.ts` until 2027-05-17, never "Current" as governing
+law; claim expiry capped at 2027-05-17. Source dates untouched,
+nothing marked fresh or published; normal freshness applies
+on/after 2027-05-17.
 
 ## Dark-gate clearance fixes (2026-12-29, rebased 2026-12-30)
 
