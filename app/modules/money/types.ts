@@ -5,7 +5,7 @@
  * Everything here ships DARK. Each surface has its own env flag, OFF
  * unless the value is exactly "true":
  *   MONEY_REPORTS_ENABLED, RECEIPT_OCR_INTAKE_ENABLED, BANK_SYNC_ENABLED,
- * MONEY_CSV_IMPORT_ENABLED
+ * MONEY_CSV_IMPORT_ENABLED, MONEY_CSV_COMMIT_ENABLED
  * No external provider, credential, spend, or money movement is wired:
  * receipt intake only parses OCR text the caller already has into a
  * human-review draft, and bank sync has no registered provider adapter,
@@ -115,4 +115,37 @@ export interface MoneyCsvImportPreviewDTO {
   duplicateCount: number;
   warningCount: number;
   rows: MoneyCsvRowDraft[];
+}
+
+export interface MoneyCsvCommitRecordedRow {
+  line: number;
+  expenseId: string;
+  amountCents: number;
+  category: string;
+}
+
+export interface MoneyCsvCommitSkippedRow {
+  line: number;
+  /** duplicate_in_file | income_row | missing_date |
+   *  missing_or_zero_amount | missing_description | commit_row_limit |
+   *  conflict_or_invalid */
+  reason: string;
+  detail?: string;
+}
+
+/**
+ * Result of committing reviewed CSV expense rows to one job. Recorded
+ * rows include idempotent replays (same expenseId, nothing new created).
+ * Income rows are never recorded as payments.
+ */
+export interface MoneyCsvCommitDTO {
+  jobId: string;
+  writesRecords: true;
+  createsExpense: true;
+  recordedCount: number;
+  recordedTotalCents: number;
+  skippedCount: number;
+  truncated: boolean;
+  recorded: MoneyCsvCommitRecordedRow[];
+  skipped: MoneyCsvCommitSkippedRow[];
 }

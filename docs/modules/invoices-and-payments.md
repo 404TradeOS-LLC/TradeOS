@@ -441,6 +441,23 @@ human-review preview. It writes nothing: recording a row still goes
 through the existing expense/payment flows (expenses require a job).
 Bank sync itself remains fail-closed with no provider.
 
+CSV commit (dark, Dec 30 2026, #1778 follow-up): `POST
+/csv-import/commit` records reviewed expense rows as job expenses on
+one caller-chosen job through the existing `JobExpensesService` (org
+scoping, audit events, idempotency unchanged). It has its OWN flag,
+`MONEY_CSV_COMMIT_ENABLED` (exact `true`, fenced out of production), so
+enabling the write-nothing preview never enables writes; the gate is
+the expense-creation exact-role list (owner/admin/dispatcher/
+technician). Income rows are skipped, never recorded as payments;
+in-file duplicates and missing date/description/amount rows skip with
+a reason. Each row's dedupeKey derives a stable idempotency UUID, so
+re-importing the same file to the same job replays without duplicating
+(the same row to a different job is a separate expense). Category:
+row category when it names a real expense category, else the caller's
+batch category, else `other`. No UI yet, no provider/spend/payment;
+staging enablement is Billy's separate word, production untouched.
+Pinned by `app/tests/money-csv-commit.test.ts`.
+
 Receipt OCR intake stays provider-free; the parser now also reads
 tax-after-rate lines ("Sales Tax 7.00% 2.80"), named and 2-digit-year
 dates, OCR digit confusions (O/0, l/1) inside amounts, tender word +
