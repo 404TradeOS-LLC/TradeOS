@@ -23,6 +23,12 @@ export interface OrganizationSettingsSnapshot {
   typography: string;
   pdfAppearance: string;
   emailSignature: string;
+  /** D10 document estimator default (name + mobile + email). Optional:
+   * absent/blank = no estimator block on documents. Stored in the
+   * settings JSON — no migration. */
+  estimatorName?: string;
+  estimatorMobile?: string;
+  estimatorEmail?: string;
   proposalStyle: string;
   invoiceStyle: string;
   contractStyle: string;

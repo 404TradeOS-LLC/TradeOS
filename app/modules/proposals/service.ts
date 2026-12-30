@@ -3,7 +3,8 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "../../db/client";
 import { getRequestDatabaseClient, runInDatabaseTransaction } from "../../db/requestSession";
 import { ApiError } from "../../backend/middleware/errorHandler";
-import { resolveOrganizationCompanyName } from "../documents/branding";
+import { getOrganizationEstimatorDefault, resolveOrganizationCompanyName } from "../documents/branding";
+import { freezeDocumentEstimator } from "../documents/estimator";
 import { ProposalGeneratorService } from "../proposal-generator/service";
 import { ProposalDocument } from "../proposal-generator/types";
 import type { CopperlineCoverImageRef } from "../documents/pdf-copperline";
@@ -1156,6 +1157,12 @@ export class ProposalsService {
       // and PDF render the snapshot, so a post-send scope/timeline edit
       // stays invisible until a re-gated resend (pages audit §5.3).
       proposalText: {
+        // D10: freeze the Settings estimator default at send; a later
+        // Settings change must not rewrite the issued proposal. (No
+        // per-proposal override column yet — renderer input only.)
+        estimator: freezeDocumentEstimator({
+          settingsDefault: await getOrganizationEstimatorDefault(orgId ?? estimate?.orgId),
+        }),
         companyName: row.companyName ?? null,
         showLineItemDetail: row.showLineItemDetail ?? false,
         scopeOfWork: row.scopeOfWork ?? null,
