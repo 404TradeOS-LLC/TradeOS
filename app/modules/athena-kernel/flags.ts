@@ -22,6 +22,10 @@ export function isAthenaConfirmationPolicyEnabled(env: NodeJS.ProcessEnv = proce
 /** Tool-registry feature flag gating the web-research tool (Slice S-C). */
 export const ATHENA_WEB_RESEARCH_TOOL_FLAG = "athena-web-research";
 
+export function isAthenaTrustRailEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  return getAthenaFlags(env).trustRailEnabled;
+}
+
 export function isAthenaFormulaRegistryEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
   return getAthenaFlags(env).formulaRegistryEnabled;
 }

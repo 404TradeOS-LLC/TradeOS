@@ -29,4 +29,6 @@ test("root metadata advertises the TradeOS social preview", () => {
   assert.match(layout, /twitter:/);
   assert.match(layout, /\/brand\/social-share\.png/);
   assert.match(layout, /width:\s*1200,\s*height:\s*630/);
+  assert.match(layout, /metadataBase:/);
+  assert.match(layout, /resolveConfiguredPublicOrigin/);
 });

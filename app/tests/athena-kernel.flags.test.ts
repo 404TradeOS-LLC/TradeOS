@@ -1,4 +1,4 @@
-import { getAthenaFlags, isAthenaKernelEnabled } from "../modules/athena-kernel/flags";
+import { getAthenaFlags, isAthenaKernelEnabled, isAthenaTrustRailEnabled } from "../modules/athena-kernel/flags";
 
 describe("athena kernel feature flags", () => {
   it("ships dark by default: kernel disabled, provider disabled, draft responses disabled", () => {
@@ -60,4 +60,15 @@ describe("athena kernel feature flags", () => {
     expect(getAthenaFlags({ ATHENA_CONFIRMATION_POLICY_ENABLED: "true" } as NodeJS.ProcessEnv).confirmationPolicyEnabled).toBe(true);
     expect(getAthenaFlags({ ATHENA_KERNEL_ENABLED: "true", ATHENA_ACTION_ENGINE_ENABLED: "true" } as NodeJS.ProcessEnv).confirmationPolicyEnabled).toBe(false);
   });
+  // Trust rail (Figma 289:2) ships dark: display-only over existing
+  // response metadata, independent of the kernel flag.
+  it("trustRailEnabled defaults to false and only literal 'true' enables it", () => {
+    expect(getAthenaFlags({} as NodeJS.ProcessEnv).trustRailEnabled).toBe(false);
+    expect(getAthenaFlags({ ATHENA_KERNEL_ENABLED: "true" } as NodeJS.ProcessEnv).trustRailEnabled).toBe(false);
+    expect(getAthenaFlags({ ATHENA_TRUST_RAIL_ENABLED: "1" } as NodeJS.ProcessEnv).trustRailEnabled).toBe(false);
+    expect(getAthenaFlags({ ATHENA_TRUST_RAIL_ENABLED: "true" } as NodeJS.ProcessEnv).trustRailEnabled).toBe(true);
+    expect(isAthenaTrustRailEnabled({} as NodeJS.ProcessEnv)).toBe(false);
+    expect(isAthenaTrustRailEnabled({ ATHENA_TRUST_RAIL_ENABLED: "true" } as NodeJS.ProcessEnv)).toBe(true);
+  });
+
 });
