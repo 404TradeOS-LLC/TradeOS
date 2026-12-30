@@ -16,7 +16,7 @@ import {
   getAthenaOrganizationPolicy,
   updateAthenaOrganizationPolicy,
 } from "../../modules/athena-kernel/organizationPolicy";
-import { isAthenaKernelEnabled, isAthenaWebResearchEnabled } from "../../modules/athena-kernel/flags";
+import { isAthenaKernelEnabled, isAthenaTrustRailEnabled, isAthenaWebResearchEnabled } from "../../modules/athena-kernel/flags";
 import { isAthenaVoiceEnabled } from "../../modules/athena-mobile/policy";
 import {
   AthenaTransportError,
@@ -163,6 +163,9 @@ export const athenaController = {
         // the per-org opt-in toggle while this is false; the routes 404
         // and the service refuses independently of the UI.
         webResearchEnabled: isAthenaWebResearchEnabled(),
+        // Trust rail (Figma 289:2): display-only right rail over existing
+        // response metadata; web keeps the two-column layout while false.
+        trustRailEnabled: isAthenaTrustRailEnabled(),
       },
     });
   },

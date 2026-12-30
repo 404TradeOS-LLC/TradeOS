@@ -616,3 +616,5 @@ Note (2026-12-25, web-research Slice S-D eval, dark, local unpushed): `app/modul
 
 
 Tier 2 follow-up (2026-12-29): Athena conversation persistence stores the actual reply text; invoice idempotent replay is rechecked after the project billing lock. Flags unchanged, nothing enabled.
+
+Note (2026-12-29, Athena trust rail, held draft, dark): the Athena Workspace right rail (Figma 289:2 CONTEXT USED / TRUST / NOT IN THIS RESPONSE) is built behind `ATHENA_TRUST_RAIL_ENABLED` (default OFF, reported as `transport.trustRailEnabled` on `GET /api/v1/athena/capabilities`). Display-only over existing response metadata — `contextUsed` providers, `draftEvidence` counts (falling back to per-provider claim states), and budget-withheld providers under Not in this response; sections with no metadata hide, and the canonical frame's example exclusions (Inventory, Live location) are not rendered because no server metadata backs them. While the flag is off the workspace keeps its two-column layout, left-rail Context used, and static Trust card unchanged. Nothing is enabled, sent, or written by this note.
