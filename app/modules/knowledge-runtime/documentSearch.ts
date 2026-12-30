@@ -296,6 +296,33 @@ export function isSupersededPlumbingPassage(
   return effective !== null && effective < PLUMBING_LSA_26_128_EFFECTIVE_FROM;
 }
 
+/**
+ * Indiana electrical transition (Billy decision 2026-12-30):
+ * 675 IAC 17-1.9 carries effectiveFrom 2026-11-22 in the Indiana
+ * Register, but IDHS lists 2027-05-17 and the transition is
+ * unconfirmed. Billy chose transition-verify: the 2009 Indiana
+ * Electrical Code governs until 2027-05-17, so the new-edition
+ * corpus must not read "Current" as governing law before that
+ * date. Rows are labelled unverified/transition until then;
+ * source dates are never re-dated to clear this, and nothing is
+ * marked fresh. On/after 2027-05-17 normal freshness applies
+ * (the recheck clock will stale-label them unless recollected).
+ */
+export const ELECTRICAL_TRANSITION_GOVERNS_UNTIL = "2027-05-17";
+export const ELECTRICAL_REGISTER_EFFECTIVE_FROM = "2026-11-22";
+export const ELECTRICAL_TRANSITION_LABEL =
+  "Transition — verify applicable edition: 2009 Indiana Electrical Code governs until 2027-05-17 (IDHS); Register lists 2026-11-22";
+
+export function isElectricalTransitionPassage(
+  row: { title?: string | null; effectiveFrom?: string | null },
+  now: Date,
+): boolean {
+  if (!row.title || !/^675 IAC 17-1\.9-/.test(row.title)) return false;
+  const effective = isoDatePart(row.effectiveFrom);
+  if (effective === null || effective < ELECTRICAL_REGISTER_EFFECTIVE_FROM) return false;
+  return isoDatePart(now.toISOString())! < ELECTRICAL_TRANSITION_GOVERNS_UNTIL;
+}
+
 /** Plumbing row whose effective interval is unknown: unverified, not stale. */
 export function isUndatedPlumbingPassage(
   row: { title?: string | null; effectiveFrom?: string | null },
@@ -308,6 +335,14 @@ export function freshnessForPassage(row: DocumentPassageRow, now: Date): Documen
     return {
       status: "unverified",
       label: SUPERSEDED_PLUMBING_LABEL,
+      lastVerified: isoDatePart(row.sourceCheckedAt),
+      supersededByRevisionId: row.supersededByRevisionId,
+    };
+  }
+  if (row.publicationState !== "superseded" && isElectricalTransitionPassage(row, now)) {
+    return {
+      status: "unverified",
+      label: ELECTRICAL_TRANSITION_LABEL,
       lastVerified: isoDatePart(row.sourceCheckedAt),
       supersededByRevisionId: row.supersededByRevisionId,
     };
