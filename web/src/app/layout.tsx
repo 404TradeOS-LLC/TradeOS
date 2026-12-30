@@ -6,8 +6,15 @@ import { THEME_INIT_SCRIPT } from "@/lib/theme";
 import { cspMode } from "@/lib/csp";
 import { SpeedInsights } from "@vercel/speed-insights/next";
 import { ibmPlexMono, inter, spaceGrotesk } from "./fonts";
+import { resolveConfiguredPublicOrigin } from "@/lib/proxy-origin";
+
+const publicOrigin = resolveConfiguredPublicOrigin();
 
 export const metadata: Metadata = {
+  // Absolute og/twitter image URLs resolve against the configured public
+  // origin; without metadataBase Next emits https://localhost:<port>
+  // behind Render's edge.
+  ...(publicOrigin ? { metadataBase: new URL(publicOrigin) } : {}),
   title: "TradeOS",
   description: "TradeOS helps contractors manage projects, estimating, documents, and field operations in one workflow.",
   // Tab / shortcut / install icons come from the master logo package

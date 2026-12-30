@@ -84,16 +84,29 @@ function isInternalHostname(hostname: string): boolean {
 // it is public (direct/Vercel serving) or local development. An internal
 // request origin in production with no configured/trusted public origin
 // fails closed (null) instead of emitting a localhost redirect.
+// Configured public origin only (no request/forwarded fallback) — for
+// build/render-time absolute URLs such as og:image metadataBase, where
+// Next otherwise defaults to https://localhost:<port> behind Render's
+// edge (Dec 29 2026). HTTPS required in production; null when unset.
+export function resolveConfiguredPublicOrigin(
+  env: Record<string, string | undefined> = process.env,
+): string | null {
+  const production = env.NODE_ENV === "production";
+  for (const value of [env.APP_BASE_URL, env.NEXT_PUBLIC_APP_URL]) {
+    const origin = parseOrigin(value);
+    if (origin && (!production || origin.startsWith("https://"))) return origin;
+  }
+  return null;
+}
+
 export function resolvePublicRedirectOrigin(
   requestUrl: string,
   context: ProxyOriginContext = {},
 ): string | null {
   const env = context.env ?? process.env;
   const production = env.NODE_ENV === "production";
-  for (const value of [env.APP_BASE_URL, env.NEXT_PUBLIC_APP_URL]) {
-    const origin = parseOrigin(value);
-    if (origin && (!production || origin.startsWith("https://"))) return origin;
-  }
+  const configured = resolveConfiguredPublicOrigin(env);
+  if (configured) return configured;
   const forwarded = trustedForwardedOrigin(context, env);
   if (forwarded) return forwarded;
   const requestOrigin = parseOrigin(requestUrl);
