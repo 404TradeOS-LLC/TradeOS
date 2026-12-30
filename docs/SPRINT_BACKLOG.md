@@ -1099,11 +1099,11 @@ Acceptance: automated checks and manual keyboard/screen-reader evidence cover 14
 
 ### S096 — Scheduled full-regression evidence
 
-Status: DONE
+Status: PLANNED
 Dependencies: S071, S073, S094, S095
 Objective: Run critical repository, integration, RLS, migration, and browser evidence on a governed cadence and release-candidate trigger.
 Acceptance: failures retain useful redacted diagnostics, stale artifacts cannot pass, flaky ownership is explicit, and no production mutation occurs.
-Implementation (2026-12-30, merged=DONE per Billy's 13:42 EST rule; S095 audit slice merged #1776, its certification post-hoc): `.github/workflows/nightly-full-regression.yml` runs nightly cron plus a release-candidate dispatch (`trigger_reason=release-candidate` + exact `expected_sha`, identity job fails closed on missing/stale SHA) across identity/app-unit/app-integration (PostgreSQL RLS)/migration (S072 manifest+contract, S073 RLS matrix)/browser (a11y static, Playwright guards+list)/web jobs, all timeout-bounded, read-only, no secrets, no production mutation. `scripts/s096-regression.mjs` redacts diagnostics (raw logs never uploaded), writes/verifies per-job run manifests (SHA/run/attempt/trigger/flaky owner), and pins the workflow contract; tests wired into `npm run pr:test`. See `docs/testing/S096_SCHEDULED_FULL_REGRESSION.md`. Post-hoc certification owed: first retained nightly/RC run at the merged head, recorded here when it lands; no budget/floor/assertion loosened.
+Implementation note (2026-12-30, this PR; DONE flip in the governance follow-up after merge per Billy's merged=DONE 13:42 EST rule and the readiness-scope guard; S095 audit slice merged #1776, its certification post-hoc): `.github/workflows/nightly-full-regression.yml` runs nightly cron plus a release-candidate dispatch (`trigger_reason=release-candidate` + exact `expected_sha`, identity job fails closed on missing/stale SHA) across identity/app-unit/app-integration (PostgreSQL RLS)/migration (S072 manifest+contract, S073 RLS matrix)/browser (a11y static, Playwright guards+list)/web jobs, all timeout-bounded, read-only, no secrets, no production mutation. `scripts/s096-regression.mjs` redacts diagnostics (raw logs never uploaded), writes/verifies per-job run manifests (SHA/run/attempt/trigger/flaky owner), and pins the workflow contract; tests wired into `npm run pr:test`. See `docs/testing/S096_SCHEDULED_FULL_REGRESSION.md`. Post-hoc certification owed: first retained nightly/RC run at the merged head, recorded here when it lands; no budget/floor/assertion loosened.
 
 ### S097 — Customer portal beta evidence
 
