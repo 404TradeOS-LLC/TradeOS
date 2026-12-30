@@ -385,15 +385,15 @@ export function BrandStudioConsole({ initialSettings, canManageWorkspace = false
             <StatTile label="Missing items" value={`${missingSetupItems.length}`} tone={missingSetupItems.length ? "warn" : "good"} />
           </CardContent>
           <CardFooter className="flex flex-wrap items-center justify-between gap-3">
-            <nav className="flex flex-wrap gap-2">
+            <nav aria-label="Brand Studio sections" className="flex flex-wrap gap-2">
               {SCREEN_NAV.map((item) => (
-                <a key={item.id} href={`#${item.id}`} className="rounded-full border border-border/70 bg-background/80 px-3 py-1.5 text-xs font-medium uppercase tracking-[0.12em] text-muted-foreground transition hover:bg-muted hover:text-foreground">
+                <a key={item.id} href={`#${item.id}`} className="inline-flex min-h-11 items-center rounded-full border border-border/70 bg-background/80 px-3 py-1.5 text-xs font-medium uppercase tracking-[0.12em] text-muted-foreground transition hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring">
                   {item.label}
                 </a>
               ))}
             </nav>
             <Button type="button" onClick={saveAll} disabled={!canManageWorkspace || !dirty || isSaving || busyBrandAssetKey !== null}>
-              {isSaving ? <LoaderCircle className="mr-2 h-4 w-4 animate-spin" /> : <Sparkles className="mr-2 h-4 w-4" />}
+              {isSaving ? <LoaderCircle className="mr-2 h-4 w-4 animate-spin" aria-hidden="true" /> : <Sparkles className="mr-2 h-4 w-4" aria-hidden="true" />}
               {dirty ? "Save Brand Studio" : "Saved"}
             </Button>
           </CardFooter>
@@ -718,7 +718,7 @@ export function BrandStudioConsole({ initialSettings, canManageWorkspace = false
           {!canManageWorkspace ? "Read-only" : dirty ? "Unsaved changes" : "All changes saved"}
         </span>
         <Button type="button" onClick={saveAll} disabled={!canManageWorkspace || !dirty || isSaving || busyBrandAssetKey !== null}>
-          {isSaving ? <LoaderCircle className="mr-2 h-4 w-4 animate-spin" /> : <Sparkles className="mr-2 h-4 w-4" />}
+          {isSaving ? <LoaderCircle className="mr-2 h-4 w-4 animate-spin" aria-hidden="true" /> : <Sparkles className="mr-2 h-4 w-4" aria-hidden="true" />}
           Save Brand Studio
         </Button>
       </div>

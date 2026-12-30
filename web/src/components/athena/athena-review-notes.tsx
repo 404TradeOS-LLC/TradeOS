@@ -34,7 +34,7 @@ export function AthenaReviewNotes({ canCreateEstimate, identity, initialNotes }:
     catch { setError("This browser blocked the transfer. Open Create → Estimate and paste your notes manually."); }
   };
   return (
-    <main className="mx-auto w-full max-w-[1440px] px-4 py-6 sm:px-8">
+    <div className="mx-auto w-full max-w-[1440px] px-4 py-6 sm:px-8">
       <p className="text-xs text-muted-foreground">TradeOS / Today / Athena / Review notes</p>
       <h1 className="mt-3 font-heading text-3xl font-semibold tracking-tight">Start an estimate from your notes</h1>
       <p className="mt-2 text-sm text-muted-foreground">Only notes you wrote. Edit or remove any note. Transfers only your typed notes into the Project scope form for review.</p>
@@ -75,6 +75,6 @@ export function AthenaReviewNotes({ canCreateEstimate, identity, initialNotes }:
           </ul>
         </aside>
       </div>
-    </main>
+    </div>
   );
 }

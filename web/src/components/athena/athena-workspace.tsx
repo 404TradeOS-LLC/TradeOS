@@ -1203,7 +1203,7 @@ export function AthenaWorkspace({
                 />
               </>
             )}
-            <input ref={fileInputRef} type="file" accept="image/*" className="hidden" onChange={(event) => {
+            <input ref={fileInputRef} type="file" accept="image/*" aria-label="Add a photo" className="hidden" onChange={(event) => {
               void addPhoto(event.currentTarget.files?.[0]);
               event.currentTarget.value = "";
             }} />

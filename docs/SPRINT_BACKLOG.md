@@ -1092,6 +1092,7 @@ Required implementation validation: focused registry/scenario tests (percentile 
 ### S095 — Accessibility certification
 
 Status: PLANNED
+Implementation note (2026-12-30): the automatable remainder is merged in slices — static guard baseline #1625, audit slice #1776 (`b5c284441`, accessible names, error alerts, guard rules), and the remainder slice (nested-`<main>` removal, labelled Brand Studio nav with 44px targets, named hidden file input, `role="status"` loading/Saved announcements, decorative spinner icons hidden from assistive tech, guard extended to unnamed controls generally, nav/iframe/dialog names, icon-only links, positive tabIndex, zoom-disable, and component-level `<main>`). Status stays `PLANNED` only because dependency S070 is still `PLANNED` (no sprint is DONE ahead of a non-DONE dependency); on S070 reaching DONE, S095 flips to DONE under merged=done with manual keyboard/screen-reader evidence at 1440/768/390 as post-hoc certification, not a gate.
 Dependencies: S061, S062, S063, S064, S065, S066, S067, S068, S069, S070
 Objective: Certify keyboard, focus, semantics, contrast, zoom/reflow, reduced motion, and error messaging across release-critical staff and customer workflows.
 Acceptance: automated checks and manual keyboard/screen-reader evidence cover 1440/768/390 without weakening the TradeOS visual system.
@@ -1138,8 +1139,8 @@ Reference: Joist mobile app reviewed by Billy 2026-12-21 (guided first-run tour 
 
 ### S101 — Guided first-run tour
 
-Status: PLANNED
-Local-prep note (2026-12-26): a guided-tour implementation exists only as unpushed local prep (`forge/s101-guided-tour-prep`, head `d9bc46872`, incl. deposit-schedule step activation after S102 merged); nothing is on main, so S101 stays `PLANNED` and is not promotable ahead of sole-READY S094 (dependency S048 is `IN_REVIEW`, not `DONE`).
+Status: DONE
+Evidence: PR #1738 merged to main as `ce99f7d90` (integration C-M4; tour commits `bd689666b` + deposit-schedule activation `aeed102a6`, tour definition version 2, eight active steps, per-user `user_tour_states` with forced RLS, look-mode only — no record creation, sends, or invented amounts/customers/statuses; dashboard banner offer held during org wizard, never re-offered after skip/complete/dismiss, re-launch from Settings → Help, labelled dialog with focus trap/return, Esc pause, live-region step announcements, reduced-motion scroll). Dependencies S048 (DONE 2026-12-30, #1775) and S058 (DONE) are satisfied, so S101 is DONE 2026-12-30 under merged=done; the Dec 26 local-prep note (`forge/s101-guided-tour-prep` `d9bc46872`, nothing on main) is superseded — that prep is the same implementation that landed via #1738. Post-hoc certification owed: signed-in 390px/1440px tour evidence on staging; DONE does not change enablement (tour is fail-open per-user state, no flag).
 Dependencies: S048, S058
 Objective: A skippable, resumable in-product tour that walks a new contractor through estimate → proposal send → invoice → job in about 90 seconds, founder-dogfood friendly (never blocks real work, dismissible permanently, re-launchable from help/settings).
 Acceptance: tour steps anchor to real surfaces (no fake screens or seeded customer data in a real tenant; synthetic/demo records clearly labelled if used); skip/exit at every step with progress persisted per user; completion state survives reload and does not re-nag; estimate step showcases Costbook/Athena pricing rather than Joist-style typed totals; proposal-send step uses the real send path; mobile 390px and desktop 1440px evidence; accessibility (keyboard, focus, reduced motion) verified; tour never invents amounts, customers, or statuses in the founder's tenant.

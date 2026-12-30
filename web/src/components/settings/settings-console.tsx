@@ -580,7 +580,7 @@ export function SettingsConsole({ supplierWorkflowIdentity, authSubject, athenaD
               Reset
             </Button>
             <Button type="button" size="lg" onClick={saveChanges} disabled={!dirty || isSaving || !canManageWorkspace}>
-              {isSaving ? <LoaderCircle className="size-4 animate-spin" /> : <Save className="size-4" />}
+              {isSaving ? <LoaderCircle className="size-4 animate-spin" aria-hidden="true" /> : <Save className="size-4" />}
               Save changes
             </Button>
           </div>
@@ -1063,7 +1063,7 @@ function AssetCard({
               isUploading ? "cursor-not-allowed opacity-60" : "cursor-pointer hover:bg-muted"
             )}
           >
-            {isUploading ? <LoaderCircle className="size-4 animate-spin" /> : <Upload className="size-4" />}
+            {isUploading ? <LoaderCircle className="size-4 animate-spin" aria-hidden="true" /> : <Upload className="size-4" />}
             {isUploading ? "Uploading…" : "Upload"}
             <input
               type="file"
