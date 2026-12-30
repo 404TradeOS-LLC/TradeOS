@@ -213,8 +213,21 @@ export type SiteVisitStatus = (typeof siteVisitStatuses)[number];
 export const siteVisitVoiceNoteStatuses = ["not_recorded", "captured_later"] as const;
 export type SiteVisitVoiceNoteStatus = (typeof siteVisitVoiceNoteStatuses)[number];
 
+// S070 canonical status labels: the single label source for every
+// cross-workflow surface (Today, CRM, Projects, Estimates, Dispatch,
+// Field, Portal, financial). Web's formatStatusLabel delegates here;
+// surfaces must not re-derive labels with replaceAll/capitalize.
 export const lifecycleStatusLabels: Record<string, string> = {
+  accepted: "Accepted",
   active: "Active",
+  awaiting_approval: "Awaiting Approval",
+  awaiting_signature: "Awaiting Signature",
+  context_building: "Building Context",
+  disabled: "Disabled",
+  dispatched: "Dispatched",
+  due: "Due",
+  invited: "Invited",
+  invoiced: "Invoiced",
   admin: "Admin",
   approved: "Approved",
   archived: "Archived",
@@ -222,6 +235,7 @@ export const lifecycleStatusLabels: Record<string, string> = {
   blocked: "Blocked",
   cancelled: "Cancelled",
   captured: "Captured",
+  captured_later: "Captured Later",
   completed: "Completed",
   changes_requested: "Changes Requested",
   declined: "Declined",
@@ -232,12 +246,20 @@ export const lifecycleStatusLabels: Record<string, string> = {
   generated: "Generated",
   in_progress: "In Progress",
   lead: "Lead",
+  needs_clarification: "Needs Clarification",
+  not_recorded: "Not Recorded",
+  ok: "OK",
   on_hold: "On Hold",
   on_site: "On Site",
   overdue: "Overdue",
   owner: "Owner",
   paid: "Paid",
   partially_paid: "Partially Paid",
+  partially_succeeded: "Partially Succeeded",
+  pending_signature: "Awaiting Signature",
+  policy_check: "Policy Check",
+  proposal_draft: "Proposal Draft",
+  proposal_sent: "Proposal Sent",
   paused: "Paused",
   ready: "Ready",
   rejected: "Rejected",
@@ -250,7 +272,9 @@ export const lifecycleStatusLabels: Record<string, string> = {
   traveling: "Traveling",
   unscheduled: "Unscheduled",
   viewed: "Viewed",
+  void: "Void",
   voided: "Voided",
+  waived: "Waived",
 };
 
 const terminalStatuses = new Set<string>([
@@ -268,7 +292,14 @@ const terminalStatuses = new Set<string>([
 ]);
 
 export function getStatusLabel(status: string): string {
-  return lifecycleStatusLabels[status] ?? status.replaceAll("_", " ");
+  const normalized = status.trim().toLowerCase().replaceAll(" ", "_");
+  const labeled = lifecycleStatusLabels[normalized];
+  if (labeled) return labeled;
+  // Unknown statuses still read as words, title-cased like every known
+  // label — never raw snake_case or lowercase fragments (S070).
+  return normalized
+    .replaceAll("_", " ")
+    .replace(/\b\w/g, (char) => char.toUpperCase());
 }
 
 export function isTerminalStatus(status: string): boolean {

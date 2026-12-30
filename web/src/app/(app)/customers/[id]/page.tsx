@@ -10,7 +10,7 @@ import {
 import { getStaleProposalCutoffIso } from "@/components/dashboard/needs-attention-model";
 import { ListRowLink } from "@/components/shared/list-row-link";
 import { PageHeader } from "@/components/shared/page-header";
-import { StatusBadge } from "@/components/shared/status-badge";
+import { formatStatusLabel, StatusBadge } from "@/components/shared/status-badge";
 import { Badge } from "@/components/ui/badge";
 import { buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -147,7 +147,7 @@ function workSummary(project: CustomerProjectDetail) {
   const activeJob = project.jobs.find((job) => !["completed", "cancelled"].includes(job.status));
   if (activeJob) {
     return {
-      meta: `Job #${activeJob.jobNumber} · ${activeJob.status.replaceAll("_", " ")}`,
+      meta: `Job #${activeJob.jobNumber} · ${formatStatusLabel(activeJob.status)}`,
       status: activeJob.status,
       amount: null as number | null,
     };
@@ -158,7 +158,7 @@ function workSummary(project: CustomerProjectDetail) {
     .find((item) => !["declined", "expired"].includes(item.status));
   if (proposal) {
     return {
-      meta: `Proposal · ${proposal.status.replaceAll("_", " ")}`,
+      meta: `Proposal · ${formatStatusLabel(proposal.status)}`,
       status: proposal.status,
       amount: proposal.finalPrice ?? proposal.priceHigh ?? proposal.priceLow,
     };
@@ -169,14 +169,14 @@ function workSummary(project: CustomerProjectDetail) {
     .find((item) => item.status !== "superseded");
   if (estimate) {
     return {
-      meta: `ESTIMATE #${estimate.version} · ${estimate.status.replaceAll("_", " ")}`,
+      meta: `ESTIMATE #${estimate.version} · ${formatStatusLabel(estimate.status)}`,
       status: estimate.status,
       amount: estimate.totalPrice,
     };
   }
 
   return {
-    meta: `Project · ${project.status.replaceAll("_", " ")}`,
+    meta: `Project · ${formatStatusLabel(project.status)}`,
     status: project.status,
     amount: null as number | null,
   };

@@ -3,6 +3,7 @@
 import { useRef, useState } from "react";
 import { todayTaskStatuses, updateTodayTaskStatus, type TodayTaskStatus } from "@/lib/today-task-actions";
 import type { TodayTaskTarget } from "@/lib/today-model";
+import { formatStatusLabel } from "@/components/shared/status-badge";
 
 export function TodayTaskEditor({ task, online, onBusy, onSaved }: {
   task: TodayTaskTarget;
@@ -40,7 +41,7 @@ export function TodayTaskEditor({ task, online, onBusy, onSaved }: {
   return <form onSubmit={save} aria-label="Update task status" aria-busy={pending} className="my-5 space-y-3 rounded-xl border border-border p-4">
     <label htmlFor={controlId} className="block text-sm font-medium">Task status</label>
     <select id={controlId} value={status} disabled={pending || !online} onChange={event => { setStatus(event.target.value); setError(null); }} className="min-h-11 w-full rounded-lg border border-input bg-background px-3 text-sm">
-      {todayTaskStatuses.map(value => <option key={value} value={value}>{value.replaceAll("_", " ")}</option>)}
+      {todayTaskStatuses.map(value => <option key={value} value={value}>{formatStatusLabel(value)}</option>)}
     </select>
     <p className="text-xs leading-5 text-muted-foreground">Saves to the project task and records your change in its activity history.</p>
     {error ? <p role="alert" className="text-sm leading-6 text-destructive">{error}</p> : null}

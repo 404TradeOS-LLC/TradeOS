@@ -8,7 +8,7 @@ import { Input } from "@/components/ui/input";
 import { SelectField } from "@/components/ui/select-field";
 import { ListRowLink } from "@/components/shared/list-row-link";
 import { PageHeader } from "@/components/shared/page-header";
-import { StatusBadge } from "@/components/shared/status-badge";
+import { formatStatusLabel, StatusBadge } from "@/components/shared/status-badge";
 import { projectStatuses } from "@/domain";
 import {
   canCreateProject as roleCanCreateProject,
@@ -192,8 +192,8 @@ export default async function ProjectsPage({
             <SelectField label="Status" name="status" defaultValue={statusFilter ?? ""}>
               <option value="">All statuses</option>
               {projectStatuses.map((status) => (
-                <option key={status} value={status} className="capitalize">
-                  {status.replaceAll("_", " ")}
+                <option key={status} value={status}>
+                  {formatStatusLabel(status)}
                 </option>
               ))}
             </SelectField>

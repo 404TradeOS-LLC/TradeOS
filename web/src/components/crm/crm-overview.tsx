@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { Clock3 } from "lucide-react";
-import { StatusBadge } from "@/components/shared/status-badge";
+import { formatStatusLabel, StatusBadge } from "@/components/shared/status-badge";
 import { Badge } from "@/components/ui/badge";
 import { buttonVariants } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -140,7 +140,7 @@ function PipelineCard({
         <p className="mt-2 text-xs font-medium text-accent-foreground">Open awarded Project</p>
       ) : proposal ? (
         <p className="mt-2 text-xs text-muted-foreground">
-          Proposal {proposal.status}{proposal.amount != null ? ` · ${new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 }).format(proposal.amount)}` : ""}
+          Proposal {formatStatusLabel(proposal.status)}{proposal.amount != null ? ` · ${new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 }).format(proposal.amount)}` : ""}
         </p>
       ) : project.jobType ? (
         <p className="mt-2 text-xs text-muted-foreground">{project.jobType}</p>

@@ -13,16 +13,10 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import type { BillingMilestone, ProjectBillingPlan } from "@/lib/api";
 import { formatInvoiceCurrency } from "@/lib/document-workflow";
+import { formatStatusLabel } from "@/components/shared/status-badge";
 
-const STATUS_LABELS: Record<BillingMilestone["status"], string> = {
-  scheduled: "Scheduled",
-  due: "Due",
-  invoiced: "Invoiced",
-  partially_paid: "Partially paid",
-  paid: "Paid",
-  waived: "Waived",
-  void: "Void",
-};
+// S070: milestone labels come from the canonical domain table, identical
+// to the customer-portal payment schedule and invoice surfaces.
 
 function MilestoneActions({ projectId, milestone }: { projectId: string; milestone: BillingMilestone }) {
   const [billState, billAction, billPending] = useActionState(billMilestoneAction, undefined);
@@ -140,7 +134,7 @@ export function BillingPlanCard({ plan, canWriteBilling = false }: { plan: Proje
                 <span>{formatInvoiceCurrency(milestone.amountCents / 100)}</span>
               </div>
               <div className="text-muted-foreground">
-                {STATUS_LABELS[milestone.status]} · {milestone.dueTrigger.replaceAll("_", " ")}
+                {formatStatusLabel(milestone.status)} · {milestone.dueTrigger.replaceAll("_", " ")}
                 {milestone.dueDate ? ` · ${milestone.dueDate}` : ""}
                 {milestone.paidCents > 0
                   ? ` · paid ${formatInvoiceCurrency(milestone.paidCents / 100)}, balance ${formatInvoiceCurrency(milestone.balanceCents / 100)}`

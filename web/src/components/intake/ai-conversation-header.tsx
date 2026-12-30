@@ -1,4 +1,5 @@
 import { Badge } from "@/components/ui/badge";
+import { formatStatusLabel } from "@/components/shared/status-badge";
 import { cn } from "@/lib/utils";
 
 interface AIConversationHeaderProps {
@@ -15,7 +16,7 @@ export function AIConversationHeader({ title, subtitle, status, className }: AIC
         <h2 className="text-base font-semibold text-foreground">{title}</h2>
         <p className="text-sm text-muted-foreground">{subtitle}</p>
       </div>
-      {status ? <Badge variant="outline" className="capitalize">{status.replaceAll("_", " ")}</Badge> : null}
+      {status ? <Badge variant="outline">{formatStatusLabel(status)}</Badge> : null}
     </div>
   );
 }

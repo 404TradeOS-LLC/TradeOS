@@ -1063,3 +1063,15 @@ S102 entities (PR #1604, merged `2e0b3f22`): `ProposalPaymentTerms` (1:1 proposa
 The formula registry (`app/modules/formula-registry/`, PR #1603 merged `eb0ad211`) is a deterministic in-code registry of 31 construction calculations, not a database entity: definitions carry typed inputs with units and domain guards, an output unit, provenance, the D2 label, and a safety banner. Billy approved all 31 definitions as written on 2026-12-24; every definition's status is `approved_pending_wiring` and `evaluateFormula` refuses every formula, returning no value. Approval is not enablement: an approved evaluation path (Athena tool contract) and staging proof are owed before any formula is exposed to Athena, a customer surface, or an estimate. See `app/modules/formula-registry/README.md`.
 
 > Dark-gate clearance fixes #1756 (2026-12-29, rebased 2026-12-30): not enabled, flags OFF; enablement gated on staging proof and Billy's word per feature.
+
+## Canonical status labels (S070, 2026-12-30)
+
+`lifecycleStatusLabels` in `app/domain/contracts.ts` is the single label
+table for every canonical workflow status (organization member, project,
+job, estimate, proposal, contract, invoice, change order, task, site
+visit, billing milestone, Athena kernel). `getStatusLabel` normalizes
+case/spacing, returns the explicit label, and title-cases unknown future
+statuses — raw snake_case never reaches a surface. Web surfaces render
+through `formatStatusLabel`, which delegates to `getStatusLabel`; local
+`replaceAll("_", " ")`/capitalize derivations are a defect. Labels are
+presentation only and never change stored status values or transitions.

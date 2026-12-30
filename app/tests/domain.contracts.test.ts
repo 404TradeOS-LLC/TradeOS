@@ -123,3 +123,47 @@ describe("Costbook permissions", () => {
     }
   });
 });
+
+describe("S070 canonical status labels", () => {
+  it("labels every canonical workflow status explicitly, never raw snake_case", async () => {
+    const domain = await import("../domain");
+    const lists = [
+      domain.organizationMemberStatuses,
+      domain.projectStatuses,
+      domain.jobStatuses,
+      domain.estimateStatuses,
+      domain.proposalStatuses,
+      domain.contractStatuses,
+      domain.invoiceStatuses,
+      domain.changeOrderStatuses,
+      domain.taskStatuses,
+      domain.siteVisitStatuses,
+    ];
+    for (const list of lists) {
+      for (const status of list) {
+        expect(domain.lifecycleStatusLabels[status]).toBeTruthy();
+        expect(domain.getStatusLabel(status)).not.toContain("_");
+      }
+    }
+  });
+
+  it("keeps one wording for statuses that diverged across surfaces", async () => {
+    const { getStatusLabel } = await import("../domain");
+    // Previously: badge "Todo" vs domain "To Do"; Today/customers raw
+    // "pending_signature"/"changes_requested"; billing "Partially paid"
+    // vs portal raw "partially_paid"; dispatch filter lowercase "on site".
+    expect(getStatusLabel("todo")).toBe("To Do");
+    expect(getStatusLabel("pending_signature")).toBe("Awaiting Signature");
+    expect(getStatusLabel("changes_requested")).toBe("Changes Requested");
+    expect(getStatusLabel("partially_paid")).toBe("Partially Paid");
+    expect(getStatusLabel("on_site")).toBe("On Site");
+    expect(getStatusLabel("on_hold")).toBe("On Hold");
+    expect(getStatusLabel("in_progress")).toBe("In Progress");
+  });
+
+  it("normalizes case/spacing and title-cases unknown statuses", async () => {
+    const { getStatusLabel } = await import("../domain");
+    expect(getStatusLabel("Partially Paid")).toBe("Partially Paid");
+    expect(getStatusLabel("some_future_state")).toBe("Some Future State");
+  });
+});
