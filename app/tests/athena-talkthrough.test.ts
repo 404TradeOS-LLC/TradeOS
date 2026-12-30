@@ -100,6 +100,43 @@ describe("athena talk-through: Crowell end-to-end (synthetic)", () => {
     expect(edited.customerText).toContain("Total — $830.00");
   });
 
+  // Dark-gate C1 (#1737): scope edits after a discount is set must
+  // never store discount > gross or a negative total.
+  it("C1: removing lines after 'make it' clamps discount to gross, labelled", () => {
+    const s = new TalkthroughSession({}, DISCOUNT_ON);
+    s.scopeDump(CROWELL_DUMP);
+    const discounted = s.adjust("Remove wallpaper entirely and make it 100");
+    expect(discounted.discountAmount).toBe(710);
+    const edited = s.adjust("Remove carpet entirely");
+    expect(edited.grossTotal).toBe(690);
+    expect(edited.discountAmount).toBe(690); // clamped, never > gross
+    expect(edited.total).toBe(0); // never negative
+    expect(edited.warnings.join(" ")).toContain("discount was reduced to $690.00");
+    expect(edited.customerText).toContain("Total — $0.00");
+    const done = s.confirm();
+    expect(done.writePlan).toMatchObject({ total: 0, discountAmount: 690, sent: false });
+  });
+
+  it("C1: exclude / hours cut / rate cut after discount all clamp; re-derive clears", () => {
+    for (const edit of ["Exclude carpet", "carpet 0 hours", "$1/hr"]) {
+      const s = new TalkthroughSession({}, DISCOUNT_ON);
+      s.scopeDump(CROWELL_DUMP);
+      s.adjust("Remove wallpaper entirely and make it 100");
+      const edited = s.adjust(edit);
+      expect(edited.discountAmount).toBeLessThanOrEqual(edited.grossTotal);
+      expect(edited.total).toBeGreaterThanOrEqual(0);
+      expect(edited.warnings.join(" ")).toContain("discount was reduced");
+    }
+    const s = new TalkthroughSession({}, DISCOUNT_ON);
+    s.scopeDump(CROWELL_DUMP);
+    s.adjust("Remove wallpaper entirely and make it 100");
+    s.adjust("Remove carpet entirely");
+    const rederived = s.adjust("make it 600");
+    expect(rederived.discountAmount).toBe(90);
+    expect(rederived.total).toBe(600);
+    expect(rederived.warnings.join(" ")).not.toContain("discount was reduced");
+  });
+
   it("contractor-stated hours are not labelled suggested", () => {
     const s = new TalkthroughSession({ customerName: "Synthetic Customer", address: "1 Example St", ratePerHour: 30 });
     const review = s.scopeDump("Demo only: remove 2 toilets (2 hours); broom sweep (2 hours)");

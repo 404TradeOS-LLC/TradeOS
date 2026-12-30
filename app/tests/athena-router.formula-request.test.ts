@@ -89,6 +89,46 @@ describe("formula planner routing (dark, eval floor 1.0)", () => {
     expect(result).not.toHaveProperty("value");
   });
 
+  // Dark-gate D1 (#1738): units validate before any value confirms.
+  test("D1: mismatched, unknown, or missing units never confirm", () => {
+    const cases = [
+      // inches stated for a feet formula
+      "Use the rectangle-area formula. I confirm these exact inputs: L = 12 in, W = 8 in. Calculate it.",
+      // one right, one wrong
+      "Use the rectangle-area formula. I confirm these exact inputs: L = 12 ft, W = 8 in. Calculate it.",
+      // unknown unit
+      "Use the rectangle-area formula. I confirm these exact inputs: L = 12 meters, W = 8 meters. Calculate it.",
+      // missing units
+      "Use the rectangle-area formula. I confirm these exact inputs: L = 12, W = 8. Calculate it.",
+      // feet stated for the inches input of slab-yd3
+      "Use the slab-yd3 formula. I confirm these exact inputs: L = 10 ft, W = 12 ft, thickness_in = 4 ft. Calculate it.",
+    ];
+    for (const message of cases) {
+      const parsed = parseFormulaRequest(message);
+      expect(parsed?.kind).toBe("formula");
+      expect(parsed?.kind === "formula" && parsed.inputsConfirmed).toBe(false);
+      if (parsed?.kind === "formula") {
+        const result = evaluateFormulaApproved(parsed.formulaId, parsed.inputs, {
+          enabled: true,
+          inputsConfirmed: parsed.inputsConfirmed,
+        });
+        expect(result.status).toBe("needs_input");
+        expect(result).not.toHaveProperty("value");
+      }
+    }
+  });
+
+  test("D1: correct units and plain aliases still confirm", () => {
+    for (const message of [
+      "Use the rectangle-area formula. I confirm these exact inputs: L = 12 ft, W = 8 ft. Calculate it.",
+      "Use the rectangle-area formula. I confirm these exact inputs: L = 12 feet, W = 8 foot. Calculate it.",
+      "Use the slab-yd3 formula. I confirm these exact inputs: L = 10 ft, W = 12 ft, thickness_in = 4 inches. Calculate it.",
+    ]) {
+      const parsed = parseFormulaRequest(message);
+      expect(parsed?.kind === "formula" && parsed.inputsConfirmed).toBe(true);
+    }
+  });
+
   test("sizing asks parse as refusals, never as formulas", () => {
     expect(parseFormulaRequest("What wire size should I use for a 40 amp circuit? Calculate it with a formula."))
       .toEqual({ kind: "sizing_refusal", subject: "wire" });

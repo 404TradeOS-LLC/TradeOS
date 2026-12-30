@@ -39,6 +39,13 @@ export interface AthenaKnowledgeEngineContextData {
    * The runtime RLS policy requires an authenticated request session
    * (`app.org_id` set); outside one the query returns zero rows and
    * this degrades to no documents, never an error.
+   *
+   * Dark-gate E1 (#1738): `documents: []` means the corpus search
+   * RAN and admitted nothing (a genuine miss); `documents` ABSENT
+   * means the search did not run or failed (no query, assembler
+   * excludeDocuments retry, lookup error/timeout). The web-research
+   * trigger keys on that distinction — failure must never read as
+   * a miss and spend on spurious research.
    */
   documents?: DocumentPassageRow[];
 }
@@ -205,7 +212,11 @@ export function createKnowledgeEngineProvider(overrides: Partial<AthenaContextPr
         // still reaches generation through the kernel, and the
         // cost-item/assembly search above still uses the full query.
         const rows = await searchDocumentsWithinDeadline(deriveDocumentSearchQuery(query), jurisdictions);
-        if (rows && rows.length > 0) {
+        if (rows) {
+          // Search ran (E1): documents is an array from here, empty
+          // when nothing was admitted/quotable/within budget — a
+          // genuine miss. rows === undefined (error/timeout) leaves
+          // documents absent: not searched, never a miss.
           // Quotability first, cap second (CodeRabbit round 5): a
           // passage the claim builder cannot quote (empty, or
           // longer than the fact-claim bound) must not consume one
@@ -227,7 +238,7 @@ export function createKnowledgeEngineProvider(overrides: Partial<AthenaContextPr
             );
             if (withRow <= PROVIDER_MAX_BYTES) kept.push(row);
           }
-          documents = kept.length > 0 ? kept : undefined;
+          documents = kept;
         }
       }
       return {
