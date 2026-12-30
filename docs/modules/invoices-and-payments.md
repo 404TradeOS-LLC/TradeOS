@@ -395,3 +395,34 @@ As of 2026-12-27, the following draft PRs were `status:do-not-merge` — not mer
 Draft note (2026-12-27, Copperline pixel-pass defects, stacked on #1669, status:do-not-merge): proposal/contract PDFs omit placeholder terms/payment-schedule sections when unsupplied, proposal subtotal foots to displayed lines, D2 label prints once, invoice PDFs drop raw UUID with Progress/Final titles. Not merged/deployed/enabled.
 
 Tier 2 follow-up (2026-12-29): Athena conversation persistence stores the actual reply text; invoice idempotent replay is rechecked after the project billing lock. Flags unchanged, nothing enabled.
+
+## Money residue: reports / receipt OCR intake / bank sync (dark, Dec 29 2026)
+
+Figma Money page residue (`275:389`: receipt OCR, bank sync, and global
+reports target-only) now has a dark backend in `app/modules/money/`,
+mounted at `/api/v1/money` behind auth + database session. Nothing is
+enabled: each surface has its own flag, OFF unless exactly `true`, and
+answers 404 while OFF (`MONEY_REPORTS_ENABLED`,
+`RECEIPT_OCR_INTAKE_ENABLED`, `BANK_SYNC_ENABLED`).
+
+- `GET /reports/summary?from&to` aggregates existing org-scoped data
+  only: non-voided job expenses (by category/vendor/month, contractor-
+  vs customer-paid, receipt coverage) and recorded payments received
+  (by method/month). It never claims profit (`profitCents: null`).
+  Ranges over 5 years or 10,000 rows per source fail closed (400/422)
+  rather than returning silently truncated totals.
+- `POST /receipt-ocr/intake` parses OCR text the caller already has
+  (device OCR/paste) into a human-review draft (vendor/date/total/tax/
+  subtotal + confidence + warnings). It stores nothing, creates no
+  expense, and calls no provider; image-only intake returns 503 until
+  Billy chooses an OCR provider (vendor, spend, key custody).
+- Bank sync is a fail-closed scaffold: `GET /bank-sync/status` reports
+  `provider_not_configured`; `POST /bank-sync/connect|sync` reject any
+  body field (bank credentials are never accepted) and return 503 even
+  with the flag on, because no provider adapter is registered. Provider
+  choice (aggregator vs. manual CSV import), spend, and credential
+  custody are Billy gates; no money movement exists.
+
+Pinned by `app/tests/money-residue.test.ts` (flags OFF, tenant isolation
+in query + aggregation, voided/non-recorded exclusion, parser warnings,
+credential rejection). No schema migration, UI, send, or enablement.

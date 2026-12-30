@@ -53,6 +53,7 @@ import { companyRouter, customerImportRouter, customersRouter as crmCustomersRou
 import { jobsRouter, scheduleRouter } from "./routes/jobs.routes";
 import { todayRouter } from "./routes/today.routes";
 import { expensesRouter, projectJobExpensesRouter } from "./routes/expenses.routes";
+import { moneyRouter } from "./routes/money.routes";
 import { paymentsRouter } from "./routes/payments.routes";
 import { athenaCapabilitiesRouter, athenaChatRouter, athenaMaterialIntakeRouter, athenaRouter, athenaTalkthroughRouter, athenaWebResearchRouter } from "./routes/athena.routes";
 import { athenaObservabilityRouter } from "./routes/athenaObservability.routes";
@@ -211,6 +212,9 @@ export function createServer() {
   app.use("/api/v1/projects", projectsRouter);
   app.use("/api/v1/jobs", jobsRouter);
   app.use("/api/v1/jobs/:jobId/expenses", expensesRouter);
+  // Money residue (reports / receipt OCR intake / bank sync): dark,
+  // each surface flag-OFF by default and 404 while OFF.
+  app.use("/api/v1/money", moneyRouter);
   app.use("/api/v1/schedule", scheduleRouter);
   app.use("/api/v1/today", todayRouter);
   app.use("/api/v1/notes", notesRouter);
