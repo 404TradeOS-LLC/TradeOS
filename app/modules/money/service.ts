@@ -192,7 +192,9 @@ export class MoneyReportsService {
 
 // ------------------------------------------------------- receipt OCR intake
 
-const MONEY_RE = /(-?)\$?\s*([\d,]+\.\d{2})\b/;
+// Bounded quantifiers only: user-supplied OCR text must not drive
+// backtracking regexes (CodeQL js/redos, Dec 30 2026).
+const MONEY_RE = /(-?)\$?\s{0,3}(\d[\d,]{0,14}\.\d{2})\b/;
 
 function parseMoneyCents(line: string): number | null {
   const match = MONEY_RE.exec(line);
@@ -227,7 +229,7 @@ function parseReceiptDate(text: string): string | null {
  * this parser; until then image-only intake fails closed in the controller.
  */
 export function parseReceiptOcrText(ocrText: string): ReceiptIntakeDraftDTO {
-  const lines = ocrText.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const lines = ocrText.slice(0, 20000).split(/\r?\n/).slice(0, 500).map((l) => l.trim().slice(0, 500)).filter(Boolean);
   const warnings: string[] = [];
 
   let totalCents: number | null = null;
@@ -236,10 +238,10 @@ export function parseReceiptOcrText(ocrText: string): ReceiptIntakeDraftDTO {
   for (const line of lines) {
     const cents = parseMoneyCents(line);
     if (cents === null) continue;
-    if (/\bsub\s*-?\s*total\b/i.test(line)) subtotalCents = cents;
+    if (/\bsub\s{0,3}-?\s{0,3}total\b/i.test(line)) subtotalCents = cents;
     else if (/\b(tax|vat)\b/i.test(line)) taxCents = cents;
     // Last explicit total wins: receipts print it after line items.
-    else if (/\b(grand\s+total|total\s+due|amount\s+due|balance\s+due|total)\b/i.test(line)) {
+    else if (/\b(grand\s{1,3}total|total\s{1,3}due|amount\s{1,3}due|balance\s{1,3}due|total)\b/i.test(line)) {
       totalCents = cents;
     }
   }
