@@ -24,9 +24,20 @@ updates:
     # pdfkit 0.21 pulls fontkit v3 (ESM-only) and breaks the CJS API
     # runtime at require time; pinned to 0.20.2 in #1440. Do not propose
     # anything newer until the runtime can load ESM fontkit.
+    # Prisma 7+ is a migration project, not a bump (#1719): the Prisma 8
+    # CLI removes `prisma generate`/`migrate`/`db seed` (postinstall and
+    # every migration workflow break) while @prisma/client stays on 6.x,
+    # and Prisma 7 needs prisma.config.ts + a driver adapter + a new
+    # generator. The prior comment-ignore (>=7.a, <8) let 8.0.1 through.
+    # Do not propose >=7 for either package until a dedicated Prisma
+    # migration lane lands; 6.x patch/minor updates stay allowed.
     ignore:
       - dependency-name: "pdfkit"
         versions: [">0.20.2"]
+      - dependency-name: "prisma"
+        versions: [">=7"]
+      - dependency-name: "@prisma/client"
+        versions: [">=7"]
     groups:
       prisma-stack:
         patterns:
