@@ -71,6 +71,9 @@ export function webResearchOutcomeMessage(outcome: WebResearchOutcome): string {
   if (outcome.status === "rejected") {
     return "Web research found no usable Tier 1/2 source for this; nothing was saved as a finding.";
   }
+  if (outcome.reason === "grounding_quota_exhausted") {
+    return "Web research quota is exhausted at the provider — Google Search grounding needs a billed Gemini project. This answer is not web-verified.";
+  }
   return "Web research is temporarily unavailable.";
 }
 

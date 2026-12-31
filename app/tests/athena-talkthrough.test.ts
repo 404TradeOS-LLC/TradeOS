@@ -164,3 +164,42 @@ describe("athena talk-through: Crowell end-to-end (synthetic)", () => {
     expect(isTalkthroughEnabled({ ATHENA_TALKTHROUGH_ESTIMATE_ENABLED: "true" } as NodeJS.ProcessEnv)).toBe(true);
   });
 });
+
+describe("athena talk-through: natural dictated dump (Dec 31 staging)", () => {
+  it("comma/and dump with word-number rate parses to lines, not one $0 mega-line", () => {
+    const s = new TalkthroughSession({}, DISCOUNT_ON);
+    const r = s.scopeDump(
+      "For Demo Customer, 1 Example Street, thirty dollars an hour, remove the contents, pull the carpet and broom clean the whole place, make it 800 dollars",
+    );
+    expect(r.customerName).toBe("Demo Customer");
+    expect(r.address).toBe("1 Example Street");
+    expect(r.blockers).toEqual([]);
+    expect(r.lines.length).toBeGreaterThanOrEqual(3);
+    expect(r.lines.every((l) => l.ratePerHour === 30)).toBe(true);
+    expect(r.grossTotal).toBeGreaterThan(0);
+    expect(r.customerText).not.toContain("thirty dollars");
+  });
+
+  it("sentence dump with stated hours and total foots exactly", () => {
+    const s = new TalkthroughSession({}, DISCOUNT_ON);
+    const r = s.scopeDump(
+      "Cleanout for Demo Customer at 1 Example St. Rate is $30 an hour. Remove contents (8 hours), pull carpet (4 hours), broom clean (2 hours). Total should be $420.",
+    );
+    expect(r.customerName).toBe("Demo Customer");
+    expect(r.address).toBe("1 Example St");
+    expect(r.lines.map((l) => l.hours)).toEqual([8, 4, 2]);
+    expect(r.total).toBe(420);
+    expect(r.state).toBe("review");
+  });
+
+  it("comma dump without hours uses labelled suggestions at the stated rate", () => {
+    const s = new TalkthroughSession({}, DISCOUNT_ON);
+    const r = s.scopeDump(
+      "for Demo Customer at 1 Example St, $30/hr, demo the bathroom, remove vanity and toilet, patch drywall",
+    );
+    expect(r.customerName).toBe("Demo Customer");
+    expect(r.lines.length).toBeGreaterThanOrEqual(3);
+    expect(r.total).toBeGreaterThan(0);
+    expect(r.warnings.join(" ")).toContain(D2_LABEL);
+  });
+});

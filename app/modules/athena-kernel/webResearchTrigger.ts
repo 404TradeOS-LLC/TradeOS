@@ -177,5 +177,8 @@ export function webResearchOutcomeWarning(outcome: WebResearchOutcome): string {
   if (outcome.status === "rejected") {
     return "Not in my corpus, and web research found no usable Tier 1/2 source for this; nothing was saved as a finding.";
   }
+  if (outcome.reason === "grounding_quota_exhausted") {
+    return "Not in my corpus, and web research quota is exhausted at the provider (grounding needs a billed Gemini project); this answer is not web-verified.";
+  }
   return "Not in my corpus, and web research is temporarily unavailable; this answer is not web-verified.";
 }
