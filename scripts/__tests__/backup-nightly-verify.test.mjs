@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import yaml from "js-yaml";
 import {
   COUNT_TABLES,
+  classifyPsqlStderr,
   classifyRestoreStderr,
   compareCounts,
   freshnessReport,
@@ -561,4 +562,10 @@ test("workflow: staging/production job bodies stay identical copies", () => {
   const stepRuns = (job) => workflow.jobs[job].steps.map((s) => s.run ?? s.uses ?? "");
   assert.deepEqual(stepRuns("backup-staging"), stepRuns("backup-production"));
   assert.deepEqual(stepRuns("restore-verify-staging"), stepRuns("restore-verify-production"));
+});
+
+test("classifyPsqlStderr: categories only, never raw text", () => {
+  assert.equal(classifyPsqlStderr("psql: error: FATAL: password authentication failed for user \"x\""), "password-authentication-failed");
+  assert.equal(classifyPsqlStderr("could not connect to server: Connection refused"), "could-not-connect");
+  assert.equal(classifyPsqlStderr("something else entirely"), "unknown");
 });
