@@ -259,3 +259,46 @@ describe("athena talk-through: CodeRabbit regressions", () => {
     expect(r.state).toBe("review");
   });
 });
+
+describe("athena talk-through: dump gaps (diagnosis lane)", () => {
+  it("rate forms, placeholder order, customer-is, labelled fields", () => {
+    for (const rate of ["30/hr", "$30/hour", "30 bucks an hour", "$30 hourly"]) {
+      const s = new TalkthroughSession({}, DISCOUNT_ON);
+      const r = s.scopeDump(`Demo Customer, 1 Example St, ${rate}, remove carpet (4 hours), broom clean (2 hours)`);
+      expect(r.customerName).toBe("Demo Customer");
+      expect(r.total).toBe(180);
+    }
+    const s = new TalkthroughSession({}, DISCOUNT_ON);
+    const r = s.scopeDump("Customer: Demo Customer, Address: 1 Example St, Rate: $30/hr, Work: remove carpet (4 hours); broom clean (2 hours)");
+    expect(r.customerName).toBe("Demo Customer");
+    expect(r.total).toBe(180);
+  });
+  it("exclusions in dump are not charged; including/and traps stay one line", () => {
+    const s = new TalkthroughSession({ customerName: "Demo Customer", address: "1 Example St", ratePerHour: 30 }, DISCOUNT_ON);
+    const r = s.scopeDump("remove carpet, including pad and tack strip, wallpaper is not included, remove countertops and sink (3 hours)");
+    expect(r.exclusions).toContain("Wallpaper");
+    expect(r.lines.some((l) => /wallpaper/i.test(l.description))).toBe(false);
+    expect(r.lines).toHaveLength(2);
+  });
+  it("time colon and no-suffix address", () => {
+    const s = new TalkthroughSession({}, DISCOUNT_ON);
+    const r = s.scopeDump("For Demo Customer at 7927 S Sweetleaf, Terre Haute, $30/hr, start at 8:00, remove carpet (4 hours)");
+    expect(r.address).toBe("7927 S Sweetleaf");
+    expect(r.total).toBe(120);
+  });
+});
+
+describe("athena talk-through: #1810 review regressions", () => {
+  it("title-cased work, lowercase work after address, including+verb, customer furniture", () => {
+    const d = { customerName: "Demo Customer", address: "1 Example St", ratePerHour: 30 };
+    expect(new TalkthroughSession(d, DISCOUNT_ON).scopeDump("Scope: Remove Carpet; Broom Clean").total).toBe(180);
+    const s = new TalkthroughSession({}, DISCOUNT_ON);
+    const r = s.scopeDump("For Demo Customer at 1 Example St remove carpet in the bedrooms, $30/hr");
+    expect(r.address).toBe("1 Example St");
+    expect(r.total).toBe(120);
+    const inc = new TalkthroughSession(d, DISCOUNT_ON).scopeDump("remove carpet including pad and paint the walls");
+    expect(inc.lines).toHaveLength(2);
+    const cust = new TalkthroughSession({}, DISCOUNT_ON).scopeDump("remove customer furniture, 1 Example St, $30/hr");
+    expect(cust.customerName).toBeNull();
+  });
+});
