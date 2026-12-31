@@ -539,3 +539,5 @@ Note (2026-12-29, Athena trust rail, held draft, dark): the Athena Workspace rig
 > Dark-gate clearance fixes #1756 (2026-12-29, rebased 2026-12-30): not enabled, flags OFF; enablement gated on staging proof and Billy's word per feature.
 
 Note (2026-12-30, Billy electrical labelling decision): transition-verify — 2009 Indiana Electrical Code governs until 2027-05-17 (IDHS); Register lists 675 IAC 17-1.9 effective 2026-11-22. New-edition electrical passages are labelled unverified/transition and yield unverified Athena claims until 2027-05-17, never verified/Current as governing law; source dates untouched, nothing marked fresh or published.
+
+Note (2026-12-31, S086/S087 dark cores): no context-engine provider, budget, or claim behavior changes. The governed estimate action plan consumes caller-supplied Costbook references/provenance only and reads no context; the operational certification matrix evaluates caller-supplied tool descriptors/evidence only. Both dark and unwired.
