@@ -525,6 +525,13 @@ export function classifyPsqlStderr(text) {
   if (/SSL|sslmode|certificate/i.test(s)) return "ssl-error";
   if (/could not connect|connection refused|timeout expired|name or service not known|no route to host/i.test(s)) return "could-not-connect";
   if (/server closed the connection|terminating connection|connection to server .* lost/i.test(s)) return "server-closed-connection";
+  if (/invalid connection option|invalid URI|missing "="|unsupported.*option/i.test(s)) return "invalid-connection-option";
+  if (/could not translate host|temporary failure in name resolution/i.test(s)) return "dns-failure";
+  if (/fe_sendauth|SCRAM|channel binding|authentication method/i.test(s)) return "auth-method-error";
+  if (/Tenant or user not found|tenant.*not found/i.test(s)) return "tenant-or-user-not-found";
+  if (/prepared statement|pgbouncer|pooler/i.test(s)) return "pooler-error";
+  const state = /SQLSTATE\s+([0-9A-Z]{5})/.exec(s) ?? /\b(28P01|28000|3D000|42501|08006|08001|57P03)\b/.exec(s);
+  if (state) return `sqlstate-${state[1]}`;
   if (/FATAL:|ERROR:/.test(s)) return "server-error";
   return "unknown";
 }
