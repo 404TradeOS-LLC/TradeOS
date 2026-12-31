@@ -1,7 +1,7 @@
 ---
 status: current
 owner: platform
-last_verified: 2026-12-30
+last_verified: 2026-12-31
 source_of_truth: true
 related_docs:
   - docs/TRADEOS_BIBLE.md
@@ -11,6 +11,10 @@ related_docs:
   - docs/REPOSITORY_GOVERNANCE.md
   - docs/agent-prompts/NEXT_SPRINT_PROTOCOL.md
 ---
+
+## S082/S083/S084 DONE (2026-12-31, Lane B)
+
+PR #1801 merged `b6722847`: Carter catalog-only rule enforced at supplier-evidence ingest + `sourceUrl` provenance in list/review UI; S083 governed SKU matching and S084 deterministic Costbook-to-Knowledge export dark (flags OFF, production-fenced, unwired). DONE flips in this docs PR per merged=DONE. Post-hoc: staging evidence, wiring, enablement words (Billy). Production untouched.
 
 ## S096 scheduled regression implemented (2026-12-30, lane D)
 
