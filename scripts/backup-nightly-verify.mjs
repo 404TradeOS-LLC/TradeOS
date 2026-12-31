@@ -385,6 +385,7 @@ export function classifyRestoreStderr(text, exitCode) {
   let permitted = 0;
   let fatal = 0;
   let warnings = 0;
+  const unexpectedTemplates = [];
   for (const rawLine of String(text ?? "").split("\n")) {
     const line = rawLine.trim();
     if (line === "") continue;
@@ -422,22 +423,23 @@ export function classifyRestoreStderr(text, exitCode) {
     } else {
       fatal += 1;
       categories["unexpected-error"] = (categories["unexpected-error"] ?? 0) + 1;
+      if (unexpectedTemplates.length < 5) unexpectedTemplates.push(safePsqlStderrTemplate(message));
     }
   }
 
   if (!Number.isInteger(exitCode)) {
-    return { ok: false, permitted, fatal: fatal + 1, warnings, categories, reason: "pg_restore did not exit normally" };
+    return { ok: false, permitted, fatal: fatal + 1, warnings, categories, unexpectedTemplates, reason: "pg_restore did not exit normally" };
   }
   if (fatal > 0) {
-    return { ok: false, permitted, fatal, warnings, categories, reason: "pg_restore reported unexpected errors" };
+    return { ok: false, permitted, fatal, warnings, categories, unexpectedTemplates, reason: "pg_restore reported unexpected errors" };
   }
   if (exitCode !== 0 && permitted === 0) {
     return {
-      ok: false, permitted, fatal: fatal + 1, warnings, categories,
+      ok: false, permitted, fatal: fatal + 1, warnings, categories, unexpectedTemplates,
       reason: "pg_restore exited non-zero with no recognized permitted errors",
     };
   }
-  return { ok: true, permitted, fatal, warnings, categories, reason: null };
+  return { ok: true, permitted, fatal, warnings, categories, unexpectedTemplates, reason: null };
 }
 
 // ---------------------------------------------------------------------
@@ -550,7 +552,7 @@ export function classifyPsqlStderr(text) {
 
 // Allowlist-redacted stderr template: only known libpq/psql words
 // survive; every other token (hosts, users, values) becomes *.
-const PSQL_SAFE_WORDS = new Set(("psql error fatal warning notice connection server at port failed could not connect to database user role password authentication supplied ssl required support does exist permission denied tenant found remaining slots reserved superuser attribute sorry too many clients already prepared statement pgbouncer pooler timeout expired refused route host name service known translate temporary failure resolution invalid option uri missing unsupported sendauth scram channel binding method closing closed terminating lost unexpected eof reading writing packet startup packet length version protocol unsupported frontend backend cancel request").split(" "));
+const PSQL_SAFE_WORDS = new Set(("psql error fatal warning notice connection server at port failed could not connect to database user role password authentication supplied ssl required support does exist permission denied tenant found remaining slots reserved superuser attribute sorry too many clients already prepared statement pgbouncer pooler timeout expired refused route host name service known translate temporary failure resolution invalid option uri missing unsupported sendauth scram channel binding method closing closed terminating lost unexpected eof reading writing packet startup packet length version protocol unsupported frontend backend cancel request operator class access method data type default function relation schema extension available exist does for with without using index constraint column table view sequence trigger policy publication subscription cast aggregate collation conversion domain event language procedure routine rule statistics text search configuration dictionary parser template transform wrapper mapping server foreign").split(" "));
 export function safePsqlStderrTemplate(text) {
   // Quoted values and percent-encoded/URL-ish tokens are removed
   // whole before the allowlist, so credential fragments that happen
@@ -815,7 +817,8 @@ export async function main(argv = process.argv.slice(2), env = process.env, io =
       .join(", ") || "none";
     io.log(
       `pg_restore classification: permitted=${result.permitted} fatal=${result.fatal} ` +
-        `warnings=${result.warnings} categories: ${categorySummary} (diagnostics withheld from logs).`,
+        `warnings=${result.warnings} categories: ${categorySummary} (diagnostics withheld from logs).` +
+        (result.unexpectedTemplates?.length ? ` unexpected templates: ${JSON.stringify(result.unexpectedTemplates)}` : ""),
     );
     if (!result.ok) {
       io.error(`FAIL: ${result.reason}; the drill does not accept an incomplete restore.`);
