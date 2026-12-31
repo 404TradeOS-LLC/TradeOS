@@ -271,18 +271,18 @@ export class TalkthroughSession {
     }
     const rawClauses = /[;\n]/.test(scopePart)
       ? scopePart.split(/[;\n]+/)
-      : scopePart.split(/(?:\.\s+|,\s+|\s+and\s+|\s+then\s+)/i);
+      : scopePart.split(/(?:\.\s{1,3}|,\s{1,3}|\s{1,3}and\s{1,3}|\s{1,3}then\s{1,3})/i);
     for (const raw of rawClauses) {
       let clause = cleanClause(raw).replace(/\s+/g, " ").trim();
       // Peel header words left behind after customer/address/rate
       // stripping ("Cleanout for at" is header residue, not work).
       for (let i = 0; i < 4; i += 1) {
-        const peeled = clause.replace(/^(?:for|at|demo|cleanout|demo\/cleanout|only)\b\s*/i, "").trim();
+        const peeled = clause.replace(/^(?:for|at|demo|cleanout|demo\/cleanout|only)\b\s{0,3}/i, "").trim();
         if (peeled === clause) break;
         clause = peeled;
       }
       if (clause.length < 4) continue;
-      if (/^(?:for|at|demo|cleanout|only|rate|total)(?:\s+(?:for|at|demo|cleanout|only|rate|total|is))*$/i.test(clause)) continue;
+      if (/^(?:for|at|demo|cleanout|only|rate|total)(?:\s{1,3}(?:for|at|demo|cleanout|only|rate|total|is)){0,8}$/i.test(clause)) continue;
       if (/^(demo|cleanout only|labor only|owner[^;]{0,40}dumpster|helper|only)\b/i.test(clause) && !/\d/.test(clause)) continue;
       if (/^(?:rate|total|make it)\b/i.test(clause)) continue;
       const statedHours = clause.match(/(\d{1,6}(?:\.\d{1,2})?)\s{0,3}(?:hours?|hrs?|h)\b/i);
