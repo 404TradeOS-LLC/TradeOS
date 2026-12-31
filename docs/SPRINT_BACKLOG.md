@@ -1,7 +1,7 @@
 ---
 status: current
 owner: platform
-last_verified: 2026-12-30
+last_verified: 2026-12-31
 source_of_truth: true
 related_code:
   - docs/TRADEOS_BIBLE.md
@@ -1008,25 +1008,27 @@ Acceptance: export is deterministic, versioned, provenance-preserving, reversibl
 
 ### S085 — Documented provenance pilot
 
-Status: BLOCKED
+Status: DONE
 Dependencies: S082
-Blocked by: authoritative/licensed sources or qualified-estimator reviewed data for a bounded pilot set.
 Objective: Move a useful pilot subset from unverified legacy to genuinely documented item/assembly provenance.
 Acceptance: source/license, date, retrieval, region, confidence, reviewer, and price basis are complete and pass the structural audit without fabricated certainty.
+Evidence: PR #1798 merged 2026-12-31 as squash `40b50586` (merged=DONE per Billy's 2026-12-30 rule, Lane C): `app/modules/costbook/documentedProvenancePilot.ts` is the fail-closed structural audit — documented only with source + traceable URL/identifier, authoritative/licensed basis (unknown never passes), strict ISO source date <= retrieval <= named review (none future-dated, impossible dates rejected), region, medium/high confidence, price basis, positive price; placeholder and every duplicate id fail, gaps named per entry. Own flag `COSTBOOK_DOCUMENTED_PROVENANCE_PILOT_ENABLED` OFF + production-fenced; no data invented/promoted/priced/published. Post-hoc external gate still owed before any pilot claim: authoritative/licensed sources or qualified-estimator reviewed data for a bounded pilot set (S082 chain) — until qualifying entries exist the audit reports `pilotReady: false`. DONE never means enabled or that documented pilot data exists.
 
 ### S086 — Athena estimate action completion
 
-Status: PLANNED
+Status: DONE
 Dependencies: S053, S081, S084
 Objective: Let Athena prepare reviewable estimate/assembly actions using governed pricing and provenance while Estimate Engine remains authoritative.
 Acceptance: plan/explanation, permission, approval, idempotency, audit, apply result, and denial paths are browser-certified; no autonomous unreviewed price write is introduced.
+Evidence: PR #1798 merged 2026-12-31 as squash `40b50586` (merged=DONE, Lane C): `app/modules/athena-tools/estimator/governedEstimateActionPlan.ts` prepares a reviewable plan (explanation, provenance, cent-exact safe-integer totals, deterministic hash covering explanation + idempotency key, audit) and is the single apply gate — documented+priced lines only (unverified lines carry the D2 label and block; unpriced never zero), gate rebuilds/revalidates plan contents so post-approval edits deny, explicit denials for flag-off/permission/missing or mismatched approval/non-draft/stale version/replay. No price write; Estimate Engine authoritative. Own flag `ATHENA_GOVERNED_ESTIMATE_ACTIONS_ENABLED` OFF + production-fenced, unwired. Post-hoc owed: caller wiring + browser certification on staging before any enablement word. DONE never means enabled.
 
 ### S087 — Athena operational action certification
 
-Status: PLANNED
+Status: DONE
 Dependencies: S056, S057, S077, S086
 Objective: Certify approved Athena actions for office, dispatch, and field workflows through existing domain services.
 Acceptance: read context, recommendation, approval, execution, event/audit, refresh, retry, denial, and rollback behavior pass per tool risk class.
+Evidence: PR #1798 merged 2026-12-31 as squash `40b50586` (merged=DONE, Lane C): `app/modules/athena-operational-certification/certification.ts` is the per-tool/per-risk-class certification matrix for office/dispatch/field — required checks scale with risk/mutation, certification only on passing evidence with a retained reference for every required check (unreferenced passes/recorded failures never certify), mutating tools without compensation/rollback uncertifiable. Own flag `ATHENA_OPERATIONAL_ACTION_CERTIFICATION_ENABLED` OFF + production-fenced; registers/enables no tool. Post-hoc owed: retained staging evidence per tool/risk class before any enablement relies on certification. DONE never means enabled or that any tool is certified today.
 
 ### S088 — Live financial intelligence completion
 
