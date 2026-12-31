@@ -360,6 +360,7 @@ export function retentionPlan(lines, target, { keepDaily, keepWeekly, maxDelete 
 
 const PERMITTED_RESTORE_ERRORS = Object.freeze([
   ["extension-unavailable", /^extension "[^"]+" is not available$/],
+  ["extension-does-not-exist", /^extension "[^"]+" does not exist$/],
   ["extension-control-file-missing", /^could not open extension control file "[^"]+": No such file or directory$/],
   ["role-missing", /^role "[^"]+" does not exist$/],
   [
