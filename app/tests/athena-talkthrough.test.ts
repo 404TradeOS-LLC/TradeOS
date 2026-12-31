@@ -287,3 +287,18 @@ describe("athena talk-through: dump gaps (diagnosis lane)", () => {
     expect(r.total).toBe(120);
   });
 });
+
+describe("athena talk-through: #1810 review regressions", () => {
+  it("title-cased work, lowercase work after address, including+verb, customer furniture", () => {
+    const d = { customerName: "Demo Customer", address: "1 Example St", ratePerHour: 30 };
+    expect(new TalkthroughSession(d, DISCOUNT_ON).scopeDump("Scope: Remove Carpet; Broom Clean").total).toBe(180);
+    const s = new TalkthroughSession({}, DISCOUNT_ON);
+    const r = s.scopeDump("For Demo Customer at 1 Example St remove carpet in the bedrooms, $30/hr");
+    expect(r.address).toBe("1 Example St");
+    expect(r.total).toBe(120);
+    const inc = new TalkthroughSession(d, DISCOUNT_ON).scopeDump("remove carpet including pad and paint the walls");
+    expect(inc.lines).toHaveLength(2);
+    const cust = new TalkthroughSession({}, DISCOUNT_ON).scopeDump("remove customer furniture, 1 Example St, $30/hr");
+    expect(cust.customerName).toBeNull();
+  });
+});

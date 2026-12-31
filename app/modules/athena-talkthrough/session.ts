@@ -189,7 +189,7 @@ function parseRate(text: string): { rate: number; matched: string } | null {
 function parseCustomer(text: string): string | null {
   const match =
     text.match(
-      /\b(?:[Ff]or|[Cc]ustomer(?:\s{1,3}is|\s{0,3}:)?)\s{1,3}((?!(?:cleanout|the|a|an)\b)[A-Za-z][a-z]{1,30}(?:\s{1,3}(?!(?:at|remove|demo|cleanout|pull|patch|broom)\b)[A-Za-z][a-z]{1,30}){0,3})(?=\s{1,3}at\b|[,;:.)]|$)/,
+      /\b(?:[Ff]or|[Cc]ustomer(?:\s{1,3}is|\s{0,3}:))\s{1,3}((?!(?:cleanout|the|a|an)\b)[A-Za-z][a-z]{1,30}(?:\s{1,3}(?!(?:at|remove|demo|cleanout|pull|patch|broom)\b)[A-Za-z][a-z]{1,30}){0,3})(?=\s{1,3}at\b|[,;:.)]|$)/,
     ) ??
     // Placeholder order: "John Crowell, 7927 S Sweetleaf St, $30/hr, …"
     text.match(
@@ -203,7 +203,7 @@ function parseCustomer(text: string): string | null {
 /** Street address, bounded so following sentences are not swallowed. */
 function parseAddress(text: string): string | null {
   const match = text.match(
-    /\b(\d{1,6}\s{1,3}(?:[A-Za-z0-9]{1,30}\s{1,3}){0,6}?(?:St|Street|Ave|Avenue|Rd|Road|Dr|Drive|Ln|Lane|Blvd|Ct|Court|Way|Pl|Place|Cir|Circle|Ter|Terrace|Trl|Trail|Hwy|Highway|Pkwy|Parkway)\b(?:(?:\s{0,3},\s{0,3}[A-Z][a-z]{1,30}(?:\s{1,3}[A-Z][a-z]{1,30})?\s{0,3},\s{0,3}[A-Z]{2}\b|\s{1,3}[A-Z][a-z]{1,30}(?:\s{1,3}[A-Z][a-z]{1,30})?\s{1,3}[A-Z]{2}\b)(?:\s{1,3}\d{5}(?:-\d{4})?)?|(?:\s{1,3}\d{5}(?:-\d{4})?)?))/i,
+    /\b(\d{1,6}\s{1,3}(?:[A-Za-z0-9]{1,30}\s{1,3}){0,6}?(?:St|st|Street|street|Ave|ave|Avenue|avenue|Rd|rd|Road|road|Dr|dr|Drive|drive|Ln|ln|Lane|lane|Blvd|blvd|Ct|ct|Court|court|Way|way|Pl|pl|Place|place|Cir|cir|Circle|circle|Ter|ter|Terrace|terrace|Trl|trl|Trail|trail|Hwy|hwy|Highway|highway|Pkwy|pkwy|Parkway|parkway)\b(?:(?:\s{0,3},\s{0,3}[A-Z][a-z]{1,30}(?:\s{1,3}[A-Z][a-z]{1,30})?\s{0,3},\s{0,3}[A-Z]{2}\b|\s{1,3}[A-Z][a-z]{1,30}(?:\s{1,3}[A-Z][a-z]{1,30})?\s{1,3}[A-Z]{2}\b)(?:\s{1,3}\d{5}(?:-\d{4})?)?|(?:\s{1,3}\d{5}(?:-\d{4})?)?))/,
   );
   if (match) return match[1].trim();
   // No suffix, but a comma-city boundary: "7927 S Sweetleaf, Terre Haute"
@@ -287,7 +287,18 @@ export class TalkthroughSession {
     let scopePart = colonIdx >= 0 ? text.slice(colonIdx + 1) : text;
     if (colonIdx < 0) {
       if (this.customerName) scopePart = scopePart.split(this.customerName).join(" ");
-      if (this.address) scopePart = scopePart.split(this.address).join(" ");
+      if (this.address) {
+        scopePart = scopePart.split(this.address).join(" ");
+        // Bare address + comma-city: the city is header residue, strip
+        // only that positively identified text ("…, Terre Haute, …").
+        scopePart = scopePart.replace(
+          /^\s{0,3},\s{0,3}[A-Z][a-z]{1,30}(?:\s{1,3}[A-Z][a-z]{1,30})?(?=\s{0,3},)/,
+          " ",
+        ).replace(
+          /(\s),\s{0,3}[A-Z][a-z]{1,30}(?:\s{1,3}[A-Z][a-z]{1,30})?(?=\s{0,3},\s{0,3}\$)/,
+          "$1",
+        );
+      }
       if (parsedRate) scopePart = scopePart.split(parsedRate.matched).join(" ");
       scopePart = scopePart
         .replace(/\bmake it\s{1,3}\$?\s?[\d,]{1,12}(?:\.\d{1,2})?(?:\s{1,3}dollars?)?\b/gi, " ")
@@ -308,7 +319,6 @@ export class TalkthroughSession {
               /(?:\d|hours?|hrs?)\b[^.]{0,20}$/i.test(segment.trim()) &&
               /\b(?:hours?|hrs?)\b/i.test(segment)
             ) return [segment];
-            if (/\bincluding\b/i.test(segment)) return [segment];
             // Split on "and" only when the next chunk starts with a
             // work verb; "countertops and sink removal" is one item.
             return segment.split(
@@ -336,8 +346,6 @@ export class TalkthroughSession {
       if (/^(?:for|at|demo|cleanout|only|rate|total)(?:\s{1,3}(?:for|at|demo|cleanout|only|rate|total|is)){0,8}$/i.test(clause)) continue;
       if (/^(cleanout only|labor only|owner[^;]{0,40}dumpster|helper|only)\b/i.test(clause) && !/\d/.test(clause)) continue;
       if (/^start(?:ing)?\s{1,3}at\s{1,3}\d{1,2}:\d{2}/i.test(clause)) continue;
-      // City residue after a bare address ("…, Terre Haute, $30/hr, …")
-      if (this.lines.length === 0 && this.address && /^[A-Z][a-z]{1,30}(?:\s{1,3}[A-Z][a-z]{1,30})?$/.test(clause)) continue;
       if (/^(?:rate|total|make it)\b/i.test(clause)) continue;
       const dumpExclude =
         clause.match(/^exclude\s{1,3}([a-z][a-z -]{0,60}?)$/i) ??
