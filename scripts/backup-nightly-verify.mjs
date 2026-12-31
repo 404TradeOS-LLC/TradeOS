@@ -540,7 +540,14 @@ export function classifyPsqlStderr(text) {
 // survive; every other token (hosts, users, values) becomes *.
 const PSQL_SAFE_WORDS = new Set(("psql error fatal warning notice connection server at port failed could not connect to database user role password authentication supplied ssl required support does exist permission denied tenant found remaining slots reserved superuser attribute sorry too many clients already prepared statement pgbouncer pooler timeout expired refused route host name service known translate temporary failure resolution invalid option uri missing unsupported sendauth scram channel binding method closing closed terminating lost unexpected eof reading writing packet startup packet length version protocol unsupported frontend backend cancel request").split(" "));
 export function safePsqlStderrTemplate(text) {
-  return String(text ?? "").toLowerCase().replace(/[^a-z ]+/g, " ").split(/\s+/).filter(Boolean)
+  // Quoted values and percent-encoded/URL-ish tokens are removed
+  // whole before the allowlist, so credential fragments that happen
+  // to be allowlisted words cannot survive.
+  const scrubbed = String(text ?? "")
+    .replace(/"[^"]*"/g, " * ")
+    .replace(/'[^']*'/g, " * ")
+    .split(/\s+/).map((tok) => (/%|@|:\/\//.test(tok) ? "*" : tok)).join(" ");
+  return scrubbed.toLowerCase().replace(/[^a-z ]+/g, " ").split(/\s+/).filter(Boolean)
     .map((w) => (PSQL_SAFE_WORDS.has(w) ? w : "*")).join(" ").slice(0, 200);
 }
 
