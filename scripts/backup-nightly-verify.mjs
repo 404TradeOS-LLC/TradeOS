@@ -489,11 +489,15 @@ export function compareCounts(expectedPayload, actualPayload) {
 
 const SENTINEL = "__BACKUP_SNAPSHOT_SENTINEL__";
 
-function cleanPgEnv(databaseUrl) {
+export function cleanPgEnv(databaseUrl) {
   const env = { ...process.env };
   for (const name of PG_OVERRIDE_VARS) delete env[name];
-  // libpq accepts a full URI in PGDATABASE; credentials stay out of argv.
-  env.PGDATABASE = databaseUrl;
+  // libpq accepts a full URI in PGDATABASE only when it recognises
+  // the value as a connection string: leading whitespace or the
+  // postgres:// scheme makes it fall back to a local socket with
+  // the whole URI as dbname. Normalize both; credentials stay out
+  // of argv.
+  env.PGDATABASE = String(databaseUrl ?? "").trim().replace(/^postgres:\/\//, "postgresql://");
   env.PGCONNECT_TIMEOUT = "15";
   return env;
 }

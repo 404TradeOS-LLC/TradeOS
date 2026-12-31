@@ -8,6 +8,7 @@ import yaml from "js-yaml";
 import {
   COUNT_TABLES,
   classifyPsqlStderr,
+  cleanPgEnv,
   classifyRestoreStderr,
   compareCounts,
   freshnessReport,
@@ -568,4 +569,9 @@ test("classifyPsqlStderr: categories only, never raw text", () => {
   assert.equal(classifyPsqlStderr("psql: error: FATAL: password authentication failed for user \"x\""), "password-authentication-failed");
   assert.equal(classifyPsqlStderr("could not connect to server: Connection refused"), "could-not-connect");
   assert.equal(classifyPsqlStderr("something else entirely"), "unknown");
+});
+
+test("cleanPgEnv: postgres:// scheme and whitespace normalized for libpq", () => {
+  assert.equal(cleanPgEnv("  postgres://u:p@h:5432/postgres\n").PGDATABASE, "postgresql://u:p@h:5432/postgres");
+  assert.equal(cleanPgEnv("postgresql://u:p@h:5432/postgres").PGDATABASE, "postgresql://u:p@h:5432/postgres");
 });
