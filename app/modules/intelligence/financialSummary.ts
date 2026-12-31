@@ -42,7 +42,10 @@ export interface FinancialSummaryDTO {
     coverage: FinancialSourceCoverage;
   };
   actualJobCosts: {
-    amount: null;
+    amount: number | null;
+    customerPaidAmount: number | null;
+    expenseCount: number | null;
+    jobCount: number | null;
     coverage: FinancialSourceCoverage;
   };
 }
@@ -54,7 +57,19 @@ type InvoiceSummaryRow = {
   overdue_invoice_count: bigint | number;
 };
 
-type FinancialSummaryDatabase = Pick<typeof prisma, "$queryRaw" | "proposal" | "estimate">;
+type FinancialSummaryDatabase = Pick<typeof prisma, "$queryRaw" | "proposal" | "estimate" | "jobExpense">;
+
+/**
+ * S088 completion (dark): recorded actual job costs from job_expenses.
+ * Behind FINANCIAL_ACTUALS_ENABLED (exact "true"), production-fenced;
+ * while OFF the summary keeps its exact prior unavailable semantics.
+ * Recorded expenses are never claimed as complete actuals or margin:
+ * coverage is always "partial" when the flag is on.
+ */
+type Env = Record<string, string | undefined>;
+export const isFinancialActualsEnabled = (env: Env = process.env) =>
+  env.FINANCIAL_ACTUALS_ENABLED === "true" &&
+  env.VERCEL_ENV !== "production" && env.TRADEOS_ENVIRONMENT !== "production";
 type PaymentLedgerReader = Pick<PaymentLedgerService, "listCurrentWeek">;
 
 const unavailable = (detail: string): FinancialSourceCoverage => ({ status: "unavailable", detail });
@@ -62,15 +77,17 @@ const unavailable = (detail: string): FinancialSourceCoverage => ({ status: "una
 export class FinancialSummaryService {
   constructor(
     private readonly db: FinancialSummaryDatabase = prisma,
-    private readonly paymentLedger: PaymentLedgerReader = new PaymentLedgerService()
+    private readonly paymentLedger: PaymentLedgerReader = new PaymentLedgerService(),
+    private readonly env: Env = process.env
   ) {}
 
   async getOrganizationSummary(orgId: string, referenceInstant = new Date()): Promise<FinancialSummaryDTO> {
-    const [cashResult, receivablesResult, opportunityResult, marginResult] = await Promise.allSettled([
+    const [cashResult, receivablesResult, opportunityResult, marginResult, actualsResult] = await Promise.allSettled([
       this.loadCash(orgId, referenceInstant),
       this.loadReceivables(orgId, referenceInstant),
       this.loadUnsignedOpportunity(orgId),
       this.loadProjectedCommittedMargin(orgId),
+      this.loadActualJobCosts(orgId),
     ]);
 
     return {
@@ -116,9 +133,44 @@ export class FinancialSummaryService {
               estimateCount: null,
               coverage: unavailable("Accepted estimate snapshots could not be summarized."),
             },
-      actualJobCosts: {
-        amount: null,
-        coverage: unavailable("TradeOS does not yet persist organization-wide actual labor, material, and equipment costs against jobs."),
+      actualJobCosts:
+        actualsResult.status === "fulfilled"
+          ? actualsResult.value
+          : {
+              amount: null, customerPaidAmount: null, expenseCount: null, jobCount: null,
+              coverage: unavailable("Recorded job expenses could not be summarized."),
+            },
+    };
+  }
+
+  private async loadActualJobCosts(orgId: string): Promise<FinancialSummaryDTO["actualJobCosts"]> {
+    if (!isFinancialActualsEnabled(this.env)) {
+      return {
+        amount: null, customerPaidAmount: null, expenseCount: null, jobCount: null,
+        coverage: unavailable("Recorded actual job costs are not enabled for this environment."),
+      };
+    }
+    const rows = await this.db.jobExpense.groupBy({
+      by: ["jobId", "paymentResponsibility"],
+      where: { orgId, voidedAt: null },
+      _sum: { amountCents: true },
+      _count: { _all: true },
+    });
+    let contractorCents = 0, customerCents = 0, expenseCount = 0;
+    const jobs = new Set<string>();
+    for (const row of rows) {
+      jobs.add(row.jobId);
+      expenseCount += row._count._all;
+      if (row.paymentResponsibility === "customer") customerCents += row._sum.amountCents ?? 0;
+      else contractorCents += row._sum.amountCents ?? 0;
+    }
+    return {
+      amount: round2(contractorCents / 100),
+      customerPaidAmount: round2(customerCents / 100),
+      expenseCount, jobCount: jobs.size,
+      coverage: {
+        status: "partial",
+        detail: "Recorded, non-voided job expenses only; unrecorded labor/material/equipment is not included and this is not actual job margin.",
       },
     };
   }

@@ -36,6 +36,7 @@ function fakeCreator() {
       receiptContentType: null,
       receiptSizeBytes: null,
       incurredOn: input.incurredOn.toISOString().slice(0, 10),
+      quantity: null, unitRateCents: null, unit: "", changeOrderId: null,
       createdById: input.actorUserId,
       createdAt: "2026-12-30T00:00:00.000Z",
       updatedAt: "2026-12-30T00:00:00.000Z",

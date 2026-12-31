@@ -17,6 +17,8 @@ type JobExpenseRow = {
   receiptNote: string; receiptStoragePath?: string | null;
   receiptFileName?: string | null; receiptContentType?: string | null;
   receiptSizeBytes?: number | null; incurredOn: Date; createdById: string;
+  quantity?: unknown; unitRateCents?: number | null; unit?: string;
+  changeOrderId?: string | null;
   createdAt: Date; updatedAt: Date; voidedAt?: Date | null;
   voidedById?: string | null; voidReason?: string;
 };
@@ -79,6 +81,10 @@ function toDTO(row: JobExpenseRow): JobExpenseDTO {
     receiptContentType: (row.receiptContentType ?? null) as ReceiptContentType | null,
     receiptSizeBytes: row.receiptSizeBytes ?? null,
     incurredOn: row.incurredOn.toISOString().slice(0, 10),
+    quantity: row.quantity == null ? null : Number(row.quantity),
+    unitRateCents: row.unitRateCents ?? null,
+    unit: row.unit ?? "",
+    changeOrderId: row.changeOrderId ?? null,
     createdById: row.createdById, createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
     voidedAt: row.voidedAt?.toISOString() ?? null,
@@ -92,6 +98,61 @@ function assertValidAmountCents(value: unknown): number {
     throw new ApiError(400, "amountCents must be a positive integer within the database cents limit");
   }
   return value;
+}
+
+/**
+ * S089 remainder writes (quantity/rate, change-order attribution) are
+ * dark behind JOB_ACTUALS_DETAIL_ENABLED (exact "true"), production-
+ * fenced. Amount-only legacy writes are unchanged while OFF; supplying
+ * detail fields while OFF fails closed instead of silently dropping.
+ */
+type Env = Record<string, string | undefined>;
+export const isJobActualsDetailEnabled = (env: Env = process.env) =>
+  env.JOB_ACTUALS_DETAIL_ENABLED === "true" &&
+  env.VERCEL_ENV !== "production" && env.TRADEOS_ENVIRONMENT !== "production";
+
+export interface ExpenseDetail {
+  quantity: number | null; unitRateCents: number | null;
+  unit: string; changeOrderId: string | null;
+}
+const NO_DETAIL: ExpenseDetail = { quantity: null, unitRateCents: null, unit: "", changeOrderId: null };
+
+export function normalizeExpenseDetail(
+  input: { quantity?: number | null; unitRateCents?: number | null; unit?: string; changeOrderId?: string | null },
+  amountCents: number,
+): ExpenseDetail {
+  const quantity = input.quantity ?? null;
+  const unitRateCents = input.unitRateCents ?? null;
+  const unit = (input.unit ?? "").trim();
+  const changeOrderId = input.changeOrderId ?? null;
+  if (changeOrderId !== null && !UUID.test(changeOrderId))
+    throw new ApiError(400, "changeOrderId must be a UUID");
+  if (quantity === null && unitRateCents === null) {
+    if (unit) throw new ApiError(400, "unit requires quantity and unitRateCents");
+    return { ...NO_DETAIL, changeOrderId: changeOrderId?.toLowerCase() ?? null };
+  }
+  if (quantity === null || unitRateCents === null)
+    throw new ApiError(400, "quantity and unitRateCents must be supplied together");
+  if (typeof quantity !== "number" || !Number.isFinite(quantity) || quantity <= 0 || quantity > 1_000_000 ||
+      Math.abs(Math.round(quantity * 10000) - quantity * 10000) > 1e-6)
+    throw new ApiError(400, "quantity must be a positive number with at most 4 decimal places");
+  if (!Number.isSafeInteger(unitRateCents) || unitRateCents < 0 || unitRateCents > 2147483647)
+    throw new ApiError(400, "unitRateCents must be a non-negative integer cents value");
+  if (!unit || unit.length > 32) throw new ApiError(400, "unit is required with quantity/rate (max 32 characters)");
+  // Exact decimal: quantity has <=4dp, so quantity*10000 is an integer;
+  // round half up on the exact product, never binary float multiplication.
+  const canonicalQuantity = Math.round(quantity * 10000) / 10000;
+  const scaled = BigInt(Math.round(quantity * 10000)) * BigInt(unitRateCents);
+  const exactTotal = Number((scaled + 5000n) / 10000n);
+  if (exactTotal !== amountCents)
+    throw new ApiError(400, "amountCents must equal round(quantity * unitRateCents)");
+  return { quantity: canonicalQuantity, unitRateCents, unit, changeOrderId: changeOrderId?.toLowerCase() ?? null };
+}
+
+function assertDetailEnabled(detail: ExpenseDetail): void {
+  const hasDetail = detail.quantity !== null || detail.changeOrderId !== null;
+  if (hasDetail && !isJobActualsDetailEnabled())
+    throw new ApiError(404, "Not found");
 }
 
 function assertValidCategory(value: unknown): ExpenseCategory {
@@ -136,6 +197,9 @@ function auditSnapshot(row: JobExpenseRow) {
     paymentResponsibility: row.paymentResponsibility ?? "contractor",
     vendor: row.vendor, receiptNote: row.receiptNote,
     incurredOn: row.incurredOn.toISOString().slice(0, 10),
+    quantity: row.quantity == null ? null : Number(row.quantity),
+    unitRateCents: row.unitRateCents ?? null, unit: row.unit ?? "",
+    changeOrderId: row.changeOrderId ?? null,
     receiptStoragePath: row.receiptStoragePath ?? null,
     voidedAt: row.voidedAt?.toISOString() ?? null,
     voidReason: row.voidReason ?? "",
@@ -145,8 +209,16 @@ function auditSnapshot(row: JobExpenseRow) {
 type SubmissionFingerprint = {
   amountCents: number; category: ExpenseCategory; paymentResponsibility: ExpensePaymentResponsibility;
   vendor: string; receiptNote: string; description: string; incurredOn: Date;
-  actorUserId: string;
+  actorUserId: string; detail?: ExpenseDetail;
 };
+const detailOf = (row: JobExpenseRow): ExpenseDetail => ({
+  quantity: row.quantity == null ? null : Number(row.quantity),
+  unitRateCents: row.unitRateCents ?? null, unit: row.unit ?? "",
+  changeOrderId: row.changeOrderId ?? null,
+});
+const sameDetail = (a: ExpenseDetail, b: ExpenseDetail) =>
+  a.quantity === b.quantity && a.unitRateCents === b.unitRateCents &&
+  a.unit === b.unit && a.changeOrderId === b.changeOrderId;
 
 function assertSameSubmission(existing: JobExpenseRow, input: SubmissionFingerprint): JobExpenseDTO {
   if (existing.voidedAt ||
@@ -155,6 +227,7 @@ function assertSameSubmission(existing: JobExpenseRow, input: SubmissionFingerpr
       existing.vendor !== input.vendor || existing.receiptNote !== input.receiptNote ||
       (existing.description ?? "") !== input.description ||
       existing.incurredOn.getTime() !== input.incurredOn.getTime() ||
+      !sameDetail(detailOf(existing), input.detail ?? NO_DETAIL) ||
       existing.createdById !== input.actorUserId) {
     throw new ApiError(409, "Idempotency key already belongs to a different expense");
   }
@@ -165,6 +238,8 @@ function assertSameSubmission(existing: JobExpenseRow, input: SubmissionFingerpr
 type CreatedExpenseSnapshot = {
   amountCents: number; category: string; paymentResponsibility: string;
   vendor: string; receiptNote: string; description: string; incurredOn: string;
+  quantity?: number | null; unitRateCents?: number | null; unit?: string;
+  changeOrderId?: string | null;
 };
 
 function asCreatedSnapshot(payload: unknown): CreatedExpenseSnapshot | null {
@@ -181,6 +256,10 @@ function asCreatedSnapshot(payload: unknown): CreatedExpenseSnapshot | null {
     paymentResponsibility: snapshot.paymentResponsibility, vendor: snapshot.vendor,
     receiptNote: snapshot.receiptNote, description: snapshot.description,
     incurredOn: snapshot.incurredOn,
+    quantity: typeof snapshot.quantity === "number" ? snapshot.quantity : null,
+    unitRateCents: typeof snapshot.unitRateCents === "number" ? snapshot.unitRateCents : null,
+    unit: typeof snapshot.unit === "string" ? snapshot.unit : "",
+    changeOrderId: typeof snapshot.changeOrderId === "string" ? snapshot.changeOrderId : null,
   };
 }
 
@@ -200,6 +279,10 @@ function assertSameOriginalSubmission(
       snapshot.vendor !== input.vendor || snapshot.receiptNote !== input.receiptNote ||
       (snapshot.description ?? "") !== input.description ||
       snapshot.incurredOn !== input.incurredOn.toISOString().slice(0, 10) ||
+      !sameDetail({
+        quantity: snapshot.quantity ?? null, unitRateCents: snapshot.unitRateCents ?? null,
+        unit: snapshot.unit ?? "", changeOrderId: snapshot.changeOrderId ?? null,
+      }, input.detail ?? NO_DETAIL) ||
       snapshotActorUserId !== input.actorUserId) {
     throw new ApiError(409, "Idempotency key already belongs to a different expense");
   }
@@ -275,6 +358,14 @@ export class JobExpensesService {
     return current as JobExpenseRow;
   }
 
+  /** Approved change-cost actuals only: same project, status approved. */
+  private async assertApprovedChangeOrder(changeOrderId: string | null, projectId: string): Promise<void> {
+    if (!changeOrderId) return;
+    const co = await this.db.changeOrder.findFirst({ where: { id: changeOrderId, projectId } });
+    if (!co) throw new ApiError(404, "Change order not found for this job's project");
+    if (co.status !== "approved") throw new ApiError(409, "Actuals can only be attributed to an approved change order");
+  }
+
   async list(jobId: string, orgId: string): Promise<JobExpenseDTO[]> {
     await this.assertJobInOrg(jobId, orgId);
     const rows = await this.db.jobExpense.findMany({
@@ -311,8 +402,11 @@ export class JobExpensesService {
     const receiptNote = normalizeText(input.receiptNote, 2000, "receiptNote");
     const incurredOn = assertValidDate(input.incurredOn, "incurredOn");
     const idempotencyKey = assertSubmissionKey(input.idempotencyKey);
+    const detail = normalizeExpenseDetail(input, amountCents);
+    assertDetailEnabled(detail);
     const job = await this.assertJobInOrg(input.jobId, input.orgId);
-    const expected = { amountCents, category, paymentResponsibility, description, vendor, receiptNote, incurredOn, actorUserId: input.actorUserId };
+    await this.assertApprovedChangeOrder(detail.changeOrderId, job.projectId);
+    const expected = { amountCents, category, paymentResponsibility, description, vendor, receiptNote, incurredOn, actorUserId: input.actorUserId, detail };
     if (idempotencyKey) {
       const existing = await this.db.jobExpense.findFirst({
         where: { orgId: input.orgId, jobId: job.id, idempotencyKey },
@@ -332,6 +426,8 @@ export class JobExpensesService {
         amountCents, currency: "USD", description, category, paymentResponsibility,
         vendor, receiptNote, incurredOn, createdById: input.actorUserId,
         idempotencyKey,
+        quantity: detail.quantity, unitRateCents: detail.unitRateCents,
+        unit: detail.unit, changeOrderId: detail.changeOrderId,
       };
       let row;
       if (idempotencyKey) {
@@ -370,6 +466,8 @@ export class JobExpensesService {
       amountCents?: number; category?: ExpenseCategory; description?: string;
       paymentResponsibility?: ExpensePaymentResponsibility; vendor?: string;
       receiptNote?: string; incurredOn?: Date;
+      quantity?: number | null; unitRateCents?: number | null; unit?: string;
+      changeOrderId?: string | null;
     } = {};
     if (input.amountCents !== undefined) data.amountCents = assertValidAmountCents(input.amountCents);
     if (input.category !== undefined) data.category = assertValidCategory(input.category);
@@ -378,9 +476,42 @@ export class JobExpensesService {
     if (input.vendor !== undefined) data.vendor = normalizeText(input.vendor, 200, "vendor");
     if (input.receiptNote !== undefined) data.receiptNote = normalizeText(input.receiptNote, 2000, "receiptNote");
     if (input.incurredOn !== undefined) data.incurredOn = assertValidDate(input.incurredOn, "incurredOn");
+    const touchesDetail = input.quantity !== undefined || input.unitRateCents !== undefined ||
+      input.unit !== undefined || input.changeOrderId !== undefined;
+    if (touchesDetail || data.amountCents !== undefined) {
+      const current = detailOf(existing);
+      const merged = normalizeExpenseDetail({
+        quantity: input.quantity !== undefined ? input.quantity : current.quantity,
+        unitRateCents: input.unitRateCents !== undefined ? input.unitRateCents : current.unitRateCents,
+        unit: input.unit !== undefined ? input.unit : current.unit,
+        changeOrderId: input.changeOrderId !== undefined ? input.changeOrderId : current.changeOrderId,
+      }, data.amountCents ?? existing.amountCents);
+      if (touchesDetail) {
+        assertDetailEnabled(merged);
+        const job = await this.assertJobInOrg(existing.jobId, input.orgId);
+        await this.assertApprovedChangeOrder(merged.changeOrderId, job.projectId);
+        data.quantity = merged.quantity; data.unitRateCents = merged.unitRateCents;
+        data.unit = merged.unit; data.changeOrderId = merged.changeOrderId;
+      }
+    }
     if (Object.keys(data).length === 0) return toDTO(existing);
     return runInDatabaseTransaction(this.db, async (tx) => {
       const current = await this.lockExpenseForMutation(tx, existing);
+      // Revalidate detail against the locked row: a concurrent update may
+      // have added/changed quantity-rate detail after the pre-read.
+      if (touchesDetail || data.amountCents !== undefined) {
+        const lockedDetail = detailOf(current);
+        const merged = normalizeExpenseDetail({
+          quantity: input.quantity !== undefined ? input.quantity : lockedDetail.quantity,
+          unitRateCents: input.unitRateCents !== undefined ? input.unitRateCents : lockedDetail.unitRateCents,
+          unit: input.unit !== undefined ? input.unit : lockedDetail.unit,
+          changeOrderId: input.changeOrderId !== undefined ? input.changeOrderId : lockedDetail.changeOrderId,
+        }, data.amountCents ?? current.amountCents);
+        if (touchesDetail) {
+          data.quantity = merged.quantity; data.unitRateCents = merged.unitRateCents;
+          data.unit = merged.unit; data.changeOrderId = merged.changeOrderId;
+        }
+      }
       const row = await tx.jobExpense.update({
         where: { id: existing.id, orgId: input.orgId, jobId: existing.jobId, voidedAt: null },
         data,
@@ -556,6 +687,7 @@ function summarizeJobCosts(
 ): JobCostSummaryDTO {
   const byCategoryCents: Record<string, number> = {};
   let actualCents = 0;
+  let changeOrderActualCents = 0;
   let customerPaidCents = 0;
   let activeCount = 0;
   for (const row of rows) {
@@ -566,12 +698,13 @@ function summarizeJobCosts(
       continue;
     }
     actualCents += row.amountCents;
+    if (row.changeOrderId) changeOrderActualCents += row.amountCents;
     byCategoryCents[row.category] = (byCategoryCents[row.category] ?? 0) + row.amountCents;
   }
   const estimatedCents = latestEstimate ? decimalToCents(latestEstimate.totalPrice) : null;
   return {
     jobId, projectId, expenseCount: activeCount,
-    actualCents, customerPaidCents, byCategoryCents,
+    actualCents, changeOrderActualCents, customerPaidCents, byCategoryCents,
     estimatedCents, estimateId: latestEstimate?.id ?? null,
     varianceCents: estimatedCents === null ? null : estimatedCents - actualCents,
     recognizedRevenueCents: null, profitCents: null,

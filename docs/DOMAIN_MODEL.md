@@ -1096,3 +1096,7 @@ them null. Behind `FIELD_JOBS_FIELD_TARGET_ENABLED` +
 staging enablement after proof, production untouched. Production
 serving from any host must set `TRADEOS_ENVIRONMENT=production`
 (or `VERCEL_ENV=production`) for the fence to trip.
+
+## Lane D entities (2026-12-31, dark)
+
+JobExpense gains nullable quantity/unitRateCents/unit and optional changeOrder attribution (approved change orders on the job's project only, exact quantity×rate total when supplied). Beta lifecycle steps and support feedback records are org-scoped, forced-RLS, additive tables behind OFF-by-default production-fenced flags; lifecycle export is a counts-only manifest and feedback diagnostics are consent-only allowlisted keys. Nothing enabled in production.

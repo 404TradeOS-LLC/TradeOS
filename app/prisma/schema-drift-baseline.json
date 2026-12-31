@@ -17,6 +17,7 @@
     "team_time_shifts"
   ],
   "partialUniqueIndexes": [
+    "beta_tenant_lifecycle_one_provision_idx",
     "codes_source_unversioned_key",
     "crew_group_members_active_key",
     "idx_athena_event_deliveries_event_subscriber",
