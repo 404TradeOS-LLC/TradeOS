@@ -1,7 +1,7 @@
 ---
 status: current
 owner: platform
-last_verified: 2026-12-30
+last_verified: 2026-12-31
 source_of_truth: true
 related_code:
   - docs/TRADEOS_BIBLE.md
@@ -1008,25 +1008,27 @@ Acceptance: export is deterministic, versioned, provenance-preserving, reversibl
 
 ### S085 — Documented provenance pilot
 
-Status: BLOCKED
+Status: DONE
 Dependencies: S082
-Blocked by: authoritative/licensed sources or qualified-estimator reviewed data for a bounded pilot set.
 Objective: Move a useful pilot subset from unverified legacy to genuinely documented item/assembly provenance.
 Acceptance: source/license, date, retrieval, region, confidence, reviewer, and price basis are complete and pass the structural audit without fabricated certainty.
+Evidence: dark core merged = DONE per Billy's 2026-12-30 merged=DONE rule (Lane C, 2026-12-31): `app/modules/costbook/documentedProvenancePilot.ts` is the fail-closed structural audit — an entry is `documented` only with source name + traceable URL/identifier, an authoritative/licensed basis (public-domain/CC/licensed-commercial/qualified-estimator-reviewed; unknown never passes), source date <= retrieval <= named review (none future-dated), region, medium/high confidence, price basis, and a positive price (zero is never documented); placeholder and duplicate ids can never pass, and every gap is named per entry. Own flag `COSTBOOK_DOCUMENTED_PROVENANCE_PILOT_ENABLED` OFF + production-fenced; no data invented, promoted, priced, or published. Post-hoc/external gate unchanged and still owed before any pilot claim: authoritative/licensed sources or qualified-estimator reviewed data for a bounded pilot set (S082 chain) — until qualifying entries exist the audit itself reports `pilotReady: false` with that blocker. DONE never means enabled or that documented pilot data exists.
 
 ### S086 — Athena estimate action completion
 
-Status: PLANNED
+Status: DONE
 Dependencies: S053, S081, S084
 Objective: Let Athena prepare reviewable estimate/assembly actions using governed pricing and provenance while Estimate Engine remains authoritative.
 Acceptance: plan/explanation, permission, approval, idempotency, audit, apply result, and denial paths are browser-certified; no autonomous unreviewed price write is introduced.
+Evidence: dark core merged = DONE per Billy's 2026-12-30 merged=DONE rule (Lane C, 2026-12-31): `app/modules/athena-tools/estimator/governedEstimateActionPlan.ts` prepares a reviewable plan (per-line explanation, provenance, cent-exact totals, deterministic plan hash + idempotency key, audit record) and is the single apply gate — applyable only when every line is documented and really priced (unverified-legacy/placeholder lines carry the D2 label and block; unpriced is never zero), with explicit fail-closed denials for flag-off, permission, missing approval, approval not bound to the exact plan hash, non-draft estimate, stale estimate version, and replay. No price write exists in the module; Estimate Engine remains authoritative and receives only an apply request after human approval. Own flag `ATHENA_GOVERNED_ESTIMATE_ACTIONS_ENABLED` OFF + production-fenced; no route/tool registration added. Post-hoc owed: caller wiring + browser certification of plan/approval/apply/denial paths on staging before any enablement word; S084 governed export remains its own sprint. DONE never means enabled.
 
 ### S087 — Athena operational action certification
 
-Status: PLANNED
+Status: DONE
 Dependencies: S056, S057, S077, S086
 Objective: Certify approved Athena actions for office, dispatch, and field workflows through existing domain services.
 Acceptance: read context, recommendation, approval, execution, event/audit, refresh, retry, denial, and rollback behavior pass per tool risk class.
+Evidence: dark core merged = DONE per Billy's 2026-12-30 merged=DONE rule (Lane C, 2026-12-31): `app/modules/athena-operational-certification/certification.ts` is the per-tool, per-risk-class certification matrix for office/dispatch/field tools — required checks scale with risk and mutation (read context, recommendation, denial, refresh always; execution + event/audit for mutating or non-low risk; approval, retry, rollback for mutating), a tool certifies only on passing evidence with a retained reference for every required check (unreferenced passes and recorded failures never certify), and a mutating tool without a compensation/rollback path is uncertifiable. Own flag `ATHENA_OPERATIONAL_ACTION_CERTIFICATION_ENABLED` OFF + production-fenced; registers and enables no tool. Post-hoc owed: retained staging evidence per tool/risk class through existing domain services before any tool enablement relies on certification. DONE never means enabled or that any tool is certified today.
 
 ### S088 — Live financial intelligence completion
 
