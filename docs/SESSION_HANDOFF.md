@@ -982,7 +982,7 @@ Note (2026-12-28): #1655 sprint-backlog reconciliation split from Train C batch 
 
 ## Next Eligible Sprint
 Sprint ID: NONE
-Eligibility: No numbered sprint is `READY`. S097 DONE via PR #1621 merged `a34fc901b` (2026-12-30, merged=done, retained staging s097 run post-hoc); S050/S070/S095 DONE on merged evidence; S085/S086/S087 DONE via PR #1798 merged `40b50586` (2026-12-31, dark cores, flags OFF, licensed pilot data + browser/staging certification post-hoc). Remaining PLANNED sprints wait on BLOCKED dependencies (hard gates).
+Eligibility: No numbered sprint is `READY`. S097 DONE via PR #1621 merged `a34fc901b` (2026-12-30, merged=done, retained staging s097 run post-hoc); S050/S070/S095 DONE on merged evidence; S085/S086/S087 DONE via PR #1798 merged `40b50586` (2026-12-31, dark cores, flags OFF, licensed pilot data + browser/staging certification post-hoc); S075 DONE via PR #1800 merged `55e40dcf` (2026-12-31, legacy bucket records pinned through proxy/delete; deployed bucket posture post-hoc via existing verifier lanes). Remaining PLANNED sprints wait on BLOCKED dependencies (hard gates).
 Dependencies: none eligible.
 Overlap check: recheck live PRs/branches/worktrees before promoting any sprint when a BLOCKED dependency clears.
 Startup prompt: No READY sprint to advance. When a hard gate clears, promote the lowest-numbered PLANNED sprint whose dependencies are all DONE, with fresh eligibility and overlap check. Hard gates unchanged: no production enablement/livemode/sends/payments, no secrets or money, budgets never loosened; certification evidence is post-hoc.

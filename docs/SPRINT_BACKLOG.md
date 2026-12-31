@@ -914,11 +914,11 @@ Required validation: focused email/auth/customer-portal unit tests; disposable-P
 
 ### S075 — Private project-file storage completion
 
-Status: BLOCKED
+Status: DONE
 Dependencies: S051
-Blocked by: open security PR #532 must be reviewed, merged or superseded, and deployed-environment bucket posture must be verified.
 Objective: Finish private-by-default project photo/document delivery and legacy-record handling.
 Acceptance: same-tenant authorized access works, guessed/cross-tenant paths fail, deletes are exact and recoverable, and live bucket/runtime configuration is proven.
+Evidence: PR #532 merged 2026-09-22 as `cd304359` (private-by-default bucket, fail-closed visibility, authenticated same-origin proxy); PR #1800 merged 2026-12-31 as squash `55e40dcf` (merged=DONE per Billy's 2026-12-30 rule, Lane A) closing the remaining legacy/delete/cross-tenant gaps: legacy rows without `storagePath` whose saved URL points into the private `project-files` bucket resolve through the single pinned-path rule shared by proxy read and delete — served only via the authenticated proxy, deleted as the exact derived object, origin pinned to the configured `NEXT_PUBLIC_SUPABASE_URL` (fail closed when missing/invalid), cross-project/malformed/untrusted/foreign-Supabase-project bucket URLs fail closed and are never rendered direct or removed, genuinely external legacy URLs keep their saved URL. Same-tenant, foreign, unauthenticated, read-only, and exact-delete behavior is covered by the project-files proxy, storage-policy, and workflow test suites (13 new tests in #1800). Post-hoc follow-up, not a DONE blocker: deployed-environment bucket posture remains asserted by the existing nightly storage verifier / staging policy-matrix lanes (production dispatch still Billy-approved); no production touch, flag, send, or spend in this lane. DONE never means enabled.
 
 ### S076 — Product SLO and error-budget instrumentation
 
