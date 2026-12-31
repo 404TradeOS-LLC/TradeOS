@@ -6251,6 +6251,95 @@ describe("live organization row-level security", () => {
     });
   });
 
+  describe("lane D RLS (beta lifecycle + support feedback, dark)", () => {
+    it("enforces org scope, role gates, authored-as-self, no delete", async () => {
+      const lifecycleA = randomUUID();
+      const feedbackA = randomUUID();
+      const feedbackB = randomUUID();
+      await adminClient.betaTenantLifecycleEvent.create({
+        data: { id: lifecycleA, orgId: orgA, actorUserId: adminUser, step: "provision", status: "completed" },
+      });
+      await adminClient.supportFeedbackItem.createMany({
+        data: [
+          { id: feedbackA, orgId: orgA, reporterUserId: technicianUser, severity: "P2", category: "bug", workflowLocation: "/today", message: "Org A feedback" },
+          { id: feedbackB, orgId: orgB, reporterUserId: otherUser, severity: "P3", category: "other", workflowLocation: "/today", message: "Org B feedback" },
+        ],
+      });
+      try {
+        // Lifecycle: owner/admin same-org only; technician and foreign org see none.
+        const adminView = await inSession(adminUser, orgA, "admin", async () =>
+          currentTransaction().betaTenantLifecycleEvent.findMany());
+        expect(adminView.map((r) => r.id)).toContain(lifecycleA);
+        expect(await inSession(technicianUser, orgA, "technician", async () =>
+          currentTransaction().betaTenantLifecycleEvent.findMany())).toEqual([]);
+        expect(await inSession(otherUser, orgB, "owner", async () =>
+          currentTransaction().betaTenantLifecycleEvent.findMany({ where: { id: lifecycleA } }))).toEqual([]);
+        // Admin inserts as self; spoofed actor and technician insert denied.
+        const inserted = await inSession(adminUser, orgA, "admin", async () =>
+          currentTransaction().betaTenantLifecycleEvent.create({
+            data: { orgId: orgA, actorUserId: adminUser, step: "training", status: "completed" },
+          }));
+        expect(inserted.step).toBe("training");
+        await expect(inSession(adminUser, orgA, "admin", async () =>
+          currentTransaction().betaTenantLifecycleEvent.create({
+            data: { orgId: orgA, actorUserId: technicianUser, step: "training", status: "completed" },
+          }))).rejects.toThrow();
+        await expect(inSession(technicianUser, orgA, "technician", async () =>
+          currentTransaction().betaTenantLifecycleEvent.create({
+            data: { orgId: orgA, actorUserId: technicianUser, step: "training", status: "completed" },
+          }))).rejects.toThrow();
+        await expect(inSession(adminUser, orgA, "admin", async () =>
+          currentTransaction().betaTenantLifecycleEvent.delete({ where: { id: lifecycleA } }))).rejects.toThrow();
+
+        // Feedback: reporter sees own, admin sees org queue, foreign sees none of A.
+        const reporterView = await inSession(technicianUser, orgA, "technician", async () =>
+          currentTransaction().supportFeedbackItem.findMany());
+        expect(reporterView.map((r) => r.id)).toEqual([feedbackA]);
+        const queueView = await inSession(adminUser, orgA, "admin", async () =>
+          currentTransaction().supportFeedbackItem.findMany());
+        expect(queueView.map((r) => r.id)).toContain(feedbackA);
+        expect(queueView.map((r) => r.id)).not.toContain(feedbackB);
+        // Technician creates item + audit event as self (RETURNING visible to actor).
+        const created = await inSession(technicianUser, orgA, "technician", async () => {
+          const item = await currentTransaction().supportFeedbackItem.create({
+            data: { orgId: orgA, reporterUserId: technicianUser, severity: "P1", category: "data", workflowLocation: "/jobs", message: "Tech feedback" },
+          });
+          const event = await currentTransaction().supportFeedbackEvent.create({
+            data: { orgId: orgA, feedbackId: item.id, actorUserId: technicianUser, eventType: "created" },
+          });
+          return { item, event };
+        });
+        expect(created.event.feedbackId).toBe(created.item.id);
+        // Viewer cannot create; cross-org create denied; technician cannot triage.
+        await expect(inSession(viewerUser, orgA, "viewer", async () =>
+          currentTransaction().supportFeedbackItem.create({
+            data: { orgId: orgA, reporterUserId: viewerUser, severity: "P3", category: "other", workflowLocation: "/today", message: "Viewer" },
+          }))).rejects.toThrow();
+        await expect(inSession(adminUser, orgA, "admin", async () =>
+          currentTransaction().supportFeedbackItem.create({
+            data: { orgId: orgB, reporterUserId: adminUser, severity: "P3", category: "other", workflowLocation: "/today", message: "Cross-org" },
+          }))).rejects.toThrow();
+        await expect(inSession(technicianUser, orgA, "technician", async () =>
+          currentTransaction().supportFeedbackItem.update({
+            where: { id: feedbackA }, data: { status: "triaged" },
+          }))).rejects.toThrow();
+        const triaged = await inSession(adminUser, orgA, "admin", async () =>
+          currentTransaction().supportFeedbackItem.update({
+            where: { id: feedbackA }, data: { status: "triaged" },
+          }));
+        expect(triaged.status).toBe("triaged");
+        await expect(inSession(adminUser, orgA, "admin", async () =>
+          currentTransaction().supportFeedbackItem.delete({ where: { id: feedbackA } }))).rejects.toThrow();
+        await expect(inSession(adminUser, orgA, "admin", async () =>
+          currentTransaction().supportFeedbackEvent.delete({ where: { id: created.event.id } }))).rejects.toThrow();
+      } finally {
+        await adminClient.supportFeedbackEvent.deleteMany({ where: { orgId: { in: [orgA, orgB] } } });
+        await adminClient.supportFeedbackItem.deleteMany({ where: { orgId: { in: [orgA, orgB] } } });
+        await adminClient.betaTenantLifecycleEvent.deleteMany({ where: { orgId: { in: [orgA, orgB] } } });
+      }
+    });
+  });
+
 });
 
 function inSession<T>(userId: string, orgId: string, role: SupportedRole, operation: () => Promise<T>): Promise<T> {

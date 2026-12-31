@@ -40,6 +40,9 @@ describe("S089 quantity/rate + change-order detail", () => {
     expect(() => normalizeExpenseDetail({ quantity: 2 }, 8000)).toThrow(/together/);
     expect(() => normalizeExpenseDetail({ quantity: 2, unitRateCents: 4000 }, 8000)).toThrow(/unit/);
     expect(() => normalizeExpenseDetail({ changeOrderId: "nope" }, 100)).toThrow(/UUID/);
+    // Exact decimal half-cent: 1.005 * 100 = 100.5 -> 101, not float 100.
+    expect(normalizeExpenseDetail({ quantity: 1.005, unitRateCents: 100, unit: "ea" }, 101).quantity).toBe(1.005);
+    expect(() => normalizeExpenseDetail({ quantity: 1.005, unitRateCents: 100, unit: "ea" }, 100)).toThrow(/amountCents/);
   });
 });
 

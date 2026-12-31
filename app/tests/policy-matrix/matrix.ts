@@ -637,7 +637,7 @@ export const POLICY_MATRIX: TableDeclaration[] = [
       { name: "beta_tenant_lifecycle_select_policy", cmd: "SELECT", permissive: "PERMISSIVE", roles: ["public"] },
     ],
     coverage: "pending",
-    pendingReason: "S092 beta lifecycle surface (dark, Dec 31); policy inventory declared, behavioral cells pending.",
+    pendingReason: "S092 beta lifecycle surface (dark, Dec 31); policy inventory declared, behavioral cells pending — tenant isolation covered in app/tests/rls.integration.ts lane D cases.",
   },
   {
     table: "billing_milestones",
@@ -1943,7 +1943,7 @@ export const POLICY_MATRIX: TableDeclaration[] = [
       { name: "support_feedback_events_select_policy", cmd: "SELECT", permissive: "PERMISSIVE", roles: ["public"] },
     ],
     coverage: "pending",
-    pendingReason: "S093 feedback triage audit (dark, Dec 31); policy inventory declared, behavioral cells pending.",
+    pendingReason: "S093 feedback triage audit (dark, Dec 31); policy inventory declared, behavioral cells pending — tenant isolation covered in app/tests/rls.integration.ts lane D cases.",
   },
   {
     table: "support_feedback_items",
@@ -1955,7 +1955,7 @@ export const POLICY_MATRIX: TableDeclaration[] = [
       { name: "support_feedback_update_policy", cmd: "UPDATE", permissive: "PERMISSIVE", roles: ["public"] },
     ],
     coverage: "pending",
-    pendingReason: "S093 feedback queue (dark, Dec 31); policy inventory declared, behavioral cells pending.",
+    pendingReason: "S093 feedback queue (dark, Dec 31); policy inventory declared, behavioral cells pending — tenant isolation covered in app/tests/rls.integration.ts lane D cases.",
   },
   {
     table: "saved_views",

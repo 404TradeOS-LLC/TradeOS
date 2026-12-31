@@ -112,7 +112,8 @@ ALTER TABLE public.support_feedback_events FORCE ROW LEVEL SECURITY;
 CREATE POLICY support_feedback_events_select_policy ON public.support_feedback_events
 FOR SELECT USING (
   org_id = (SELECT public.current_app_org_id())
-  AND (SELECT public.current_app_role()) IN ('owner','admin')
+  AND ((SELECT public.current_app_role()) IN ('owner','admin')
+       OR actor_user_id = (SELECT public.current_app_user_id()))
 );
 CREATE POLICY support_feedback_events_insert_policy ON public.support_feedback_events
 FOR INSERT WITH CHECK (

@@ -134,7 +134,8 @@ export class SupportFeedbackService {
       throw new ApiError(400, "Unknown status");
     const resolution = input.resolution?.trim();
     if (resolution !== undefined && resolution.length > 2000) throw new ApiError(400, "resolution too long");
-    if ((input.status === "resolved" || input.status === "wont_fix") && !(resolution ?? existing.resolution))
+    const mergedStatus = input.status ?? existing.status;
+    if ((mergedStatus === "resolved" || mergedStatus === "wont_fix") && !(resolution ?? existing.resolution))
       throw new ApiError(400, "Closing feedback requires a resolution note");
     if (input.ownerUserId) {
       const member = await this.db.organizationMembership.findFirst({

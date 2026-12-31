@@ -54,13 +54,19 @@ export class BetaTenantLifecycleService {
   constructor(private readonly db: Db = prisma) {}
 
   async getState(orgId: string): Promise<LifecycleStateDTO> {
-    const [events, activeMembers, pendingInvites, onboarding] = await Promise.all([
+    const [events, completedHistory, activeMembers, pendingInvites, onboarding] = await Promise.all([
       this.db.betaTenantLifecycleEvent.findMany({ where: { orgId }, orderBy: { createdAt: "desc" }, take: 100 }),
+      // Authoritative derivation uses the complete completed history, so
+      // >100 blocked/skipped events can never bury an offboarding/export.
+      this.db.betaTenantLifecycleEvent.findMany({
+        where: { orgId, status: "completed" }, orderBy: { createdAt: "desc" },
+        select: { step: true, status: true },
+      }),
       this.db.organizationMembership.count({ where: { orgId, status: "active" } }),
       this.db.organizationInvite.count({ where: { orgId, status: "pending" } }),
       this.db.organizationOnboardingState.findFirst({ where: { orgId }, select: { status: true } }),
     ]);
-    const derived = deriveLifecycleState(events);
+    const derived = deriveLifecycleState(completedHistory);
     return {
       ...derived,
       health: { activeMembers, pendingInvites, onboardingStatus: onboarding?.status ?? null },

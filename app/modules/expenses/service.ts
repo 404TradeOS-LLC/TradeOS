@@ -139,7 +139,11 @@ export function normalizeExpenseDetail(
   if (!Number.isSafeInteger(unitRateCents) || unitRateCents < 0 || unitRateCents > 2147483647)
     throw new ApiError(400, "unitRateCents must be a non-negative integer cents value");
   if (!unit || unit.length > 32) throw new ApiError(400, "unit is required with quantity/rate (max 32 characters)");
-  if (Math.round(quantity * unitRateCents) !== amountCents)
+  // Exact decimal: quantity has <=4dp, so quantity*10000 is an integer;
+  // round half up on the exact product, never binary float multiplication.
+  const scaled = BigInt(Math.round(quantity * 10000)) * BigInt(unitRateCents);
+  const exactTotal = Number((scaled + 5000n) / 10000n);
+  if (exactTotal !== amountCents)
     throw new ApiError(400, "amountCents must equal round(quantity * unitRateCents)");
   return { quantity, unitRateCents, unit, changeOrderId: changeOrderId?.toLowerCase() ?? null };
 }
@@ -492,6 +496,21 @@ export class JobExpensesService {
     if (Object.keys(data).length === 0) return toDTO(existing);
     return runInDatabaseTransaction(this.db, async (tx) => {
       const current = await this.lockExpenseForMutation(tx, existing);
+      // Revalidate detail against the locked row: a concurrent update may
+      // have added/changed quantity-rate detail after the pre-read.
+      if (touchesDetail || data.amountCents !== undefined) {
+        const lockedDetail = detailOf(current);
+        const merged = normalizeExpenseDetail({
+          quantity: input.quantity !== undefined ? input.quantity : lockedDetail.quantity,
+          unitRateCents: input.unitRateCents !== undefined ? input.unitRateCents : lockedDetail.unitRateCents,
+          unit: input.unit !== undefined ? input.unit : lockedDetail.unit,
+          changeOrderId: input.changeOrderId !== undefined ? input.changeOrderId : lockedDetail.changeOrderId,
+        }, data.amountCents ?? current.amountCents);
+        if (touchesDetail) {
+          data.quantity = merged.quantity; data.unitRateCents = merged.unitRateCents;
+          data.unit = merged.unit; data.changeOrderId = merged.changeOrderId;
+        }
+      }
       const row = await tx.jobExpense.update({
         where: { id: existing.id, orgId: input.orgId, jobId: existing.jobId, voidedAt: null },
         data,
