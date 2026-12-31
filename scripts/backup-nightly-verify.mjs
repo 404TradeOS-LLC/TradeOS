@@ -514,6 +514,21 @@ function runChild(command, args, env, timeoutMs) {
   });
 }
 
+// Safe psql failure classification: category names only, raw stderr
+// (which can carry connection details) is never returned or printed.
+export function classifyPsqlStderr(text) {
+  const s = String(text ?? "");
+  if (/password authentication failed/i.test(s)) return "password-authentication-failed";
+  if (/no password supplied/i.test(s)) return "no-password-supplied";
+  if (/database .* does not exist/i.test(s)) return "database-does-not-exist";
+  if (/permission denied/i.test(s)) return "permission-denied";
+  if (/SSL|sslmode|certificate/i.test(s)) return "ssl-error";
+  if (/could not connect|connection refused|timeout expired|name or service not known|no route to host/i.test(s)) return "could-not-connect";
+  if (/server closed the connection|terminating connection|connection to server .* lost/i.test(s)) return "server-closed-connection";
+  if (/FATAL:|ERROR:/.test(s)) return "server-error";
+  return "unknown";
+}
+
 // Interactive psql session over pipes. Each phase sends its SQL plus a
 // sentinel SELECT and reads lines until the sentinel, so command tags
 // (BEGIN/COMMIT) and result rows are unambiguous. stderr is drained
@@ -523,7 +538,8 @@ function openPsqlSession(psqlBin, env) {
     env,
     stdio: ["pipe", "pipe", "pipe"],
   });
-  child.stderr.on("data", () => {});
+  let stderrText = "";
+  child.stderr.on("data", (chunk) => { if (stderrText.length < 8192) stderrText += chunk; });
   // A psql that dies mid-protocol must surface as a failed phase via
   // the close handler, not an unhandled EPIPE crashing the helper.
   child.stdin.on("error", () => {});
@@ -561,7 +577,7 @@ function openPsqlSession(psqlBin, env) {
         if (line === SENTINEL) return { ok: true, lines: collected };
         collected.push(line);
       }
-      if (closed) return { ok: false, reason: "psql session ended unexpectedly" };
+      if (closed) return { ok: false, reason: `psql session ended unexpectedly (${classifyPsqlStderr(stderrText)})` };
       const remaining = deadline - Date.now();
       if (remaining <= 0) return { ok: false, reason: "psql query timed out" };
       await Promise.race([
