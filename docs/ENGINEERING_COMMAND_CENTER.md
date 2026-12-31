@@ -1,7 +1,7 @@
 ---
 status: current
 owner: platform
-last_verified: 2026-12-30
+last_verified: 2026-12-31
 source_of_truth: true
 related_code:
   - AGENTS.md
@@ -52,6 +52,14 @@ related_code:
 ---
 
 # TradeOS Engineering Command Center
+
+Founder decisions recorded (2026-12-31): S091 founder-dogfooding only
+(Mike Lockler first later, note unsent, S091 stays `BLOCKED`); S090
+Stripe sandbox only, livemode OFF until after S100 GO + separate pricing
+decision (S090 stays `BLOCKED`); S100 GO criteria adopted
+(restore/migration/secrets/billing-sandbox/S099; sprint count not a
+criterion; S100 stays `PLANNED`). Detail: `docs/SPRINT_BACKLOG.md`
+S090/S091/S100 records. Nothing enabled, sent, charged, or marked DONE.
 
 S096/S098 DONE (2026-12-30): integration batch PR #1789 merged as squash `0e613cb1f`; retained nightly/RC run (S096) and retained staging s098 run + dispatcher-fixture provisioning (S098) are post-hoc certification, recorded in `docs/SPRINT_BACKLOG.md`.
 
