@@ -1,7 +1,7 @@
 ---
 status: current
 owner: platform
-last_verified: 2026-12-30
+last_verified: 2026-12-31
 source_of_truth: true
 related_code:
   - app/modules/auth
@@ -99,6 +99,22 @@ related_code:
   - web/src/lib/cached-org-reads.ts
   - .github/workflows/verify-repository.yml
 ---
+
+## Founder decisions S090/S091/S100 recorded (2026-12-31)
+
+Billy adopted Forge's recommendations: S091 cohort is
+founder-dogfooding only (Mike Lockler first when Billy reopens outside
+proof, note to Mike unsent; S091 stays `BLOCKED` — recording is not
+completion); S090 Stripe certification is sandbox-only with livemode
+OFF until after an S100 GO and a separate pricing decision (S090 stays
+`BLOCKED` on sandbox configuration/evidence and S079); S100 GO /
+CONDITIONAL GO / NO-GO criteria are adopted as recorded in
+`docs/SPRINT_BACKLOG.md` (restore within RPO ≤24h/RTO ≤4h + PITR before
+outside contractors, migration certification, secrets closure, billing
+sandbox, S099 rehearsal with no unresolved P0, release SHA = deployed
+SHA on user pages; sprint count is not a criterion; S100 stays
+`PLANNED` behind S099). Nothing enabled, sent, charged, or marked DONE
+by these decisions; production untouched.
 
 ## Component adoption — RecordRow, WorkspaceHeader, Skeleton (2026-12-31)
 
