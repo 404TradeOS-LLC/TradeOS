@@ -8,7 +8,7 @@ import {
   Phone,
 } from "lucide-react";
 import { getStaleProposalCutoffIso } from "@/components/dashboard/needs-attention-model";
-import { ListRowLink } from "@/components/shared/list-row-link";
+import { RecordRow } from "@/components/shared/record-row";
 import { PageHeader } from "@/components/shared/page-header";
 import { formatStatusLabel, StatusBadge } from "@/components/shared/status-badge";
 import { Badge } from "@/components/ui/badge";
@@ -348,7 +348,7 @@ export default async function CustomerDetailPage({ params }: { params: Promise<{
           </div>
           <div className="divide-y divide-border/60">
             {overdueInvoices.slice(0, 2).map(({ project, invoice }) => (
-              <ListRowLink
+              <RecordRow
                 key={`invoice-${invoice.id}`}
                 href={`/projects/${project.id}/invoices/${invoice.id}`}
                 title={`Invoice #${invoice.invoiceNumber} overdue`}
@@ -358,7 +358,7 @@ export default async function CustomerDetailPage({ params }: { params: Promise<{
               />
             ))}
             {staleProposals.slice(0, 2).map(({ project, proposal }) => (
-              <ListRowLink
+              <RecordRow
                 key={`proposal-${proposal.id}`}
                 href={`/projects/${project.id}/proposals/${proposal.id}`}
                 title={`${project.name} proposal needs follow-up`}
@@ -368,7 +368,7 @@ export default async function CustomerDetailPage({ params }: { params: Promise<{
               />
             ))}
             {blockedTasks.slice(0, 2).map(({ project, task }) => (
-              <ListRowLink
+              <RecordRow
                 key={`task-${task.id}`}
                 href={`/projects/${project.id}?tab=tasks`}
                 title={task.title}
@@ -548,7 +548,7 @@ export default async function CustomerDetailPage({ params }: { params: Promise<{
               ) : (
                 <div className="divide-y divide-border/60">
                   {fileRows.map((file) => (
-                    <ListRowLink
+                    <RecordRow
                       key={file.id}
                       href={`/projects/${file.projectId}?tab=documents`}
                       title={file.fileName}

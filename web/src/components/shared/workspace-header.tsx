@@ -19,7 +19,8 @@ interface WorkspaceHeaderProps {
 
 /**
  * Figma `WorkspaceHeader` (15:32) — named code counterpart, built dark
- * 2026-12-29, unused by any surface yet.
+ * 2026-12-29; adopted 2026-12-31 by the projects list (no eyebrow/status
+ * yet, so rendering is PageHeader verbatim inside the wrapper).
  *
  * `PageHeader` already owns the standard title block (breadcrumbs/back,
  * title, description, action), so this wrapper only adds the two slots

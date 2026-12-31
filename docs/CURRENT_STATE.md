@@ -100,6 +100,21 @@ related_code:
   - .github/workflows/verify-repository.yml
 ---
 
+## Component adoption — RecordRow, WorkspaceHeader, Skeleton (2026-12-31)
+
+Presentation-only adoption of the safest unused Dec 29–30 named
+components: `Skeleton` replaces hand-rolled `animate-pulse` divs in
+`DocumentDetailSkeleton` and `CustomerPortalSkeleton` (composed
+skeletons keep `role="status"` and their labels); `RecordRow` replaces
+`ListRowLink` on the projects list, customer detail, and
+recent-documents card (linked rows delegate verbatim, rendering
+unchanged); `WorkspaceHeader` replaces `PageHeader` on the projects
+list (no eyebrow/status yet). No behavior, flag, or gate change.
+ScopeComposer, SupplierPriceRow, JobActualComparison, the field trio,
+ControlDock, RadioGroup, and FreshnessIndicator remain unadopted
+behind their existing gates/decisions. Route `loading.tsx` pulse divs
+still hand-roll and can migrate opportunistically.
+
 ## Sprint evidence gates removed — merged = DONE (2026-12-30)
 
 Billy (2026-12-30 13:42 EST) removed sprint evidence/certification
