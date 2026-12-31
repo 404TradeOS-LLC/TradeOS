@@ -152,6 +152,10 @@ describe("spend reservation (audit Dec 27 A3)", () => {
     })).resolves.toBe(true);
     const call = queryRaw.mock.calls[0][0] as { sql: string };
     expect(call.sql).toContain("athena_settle_spend_reservation");
+    // Regression: uncast JS numbers bind as bigint and Postgres 42883s
+    // against the integer/numeric function signature.
+    expect(call.sql).toContain("::integer");
+    expect(call.sql).toContain("::numeric");
     queryRaw.mockResolvedValue([{ settled: false }]);
     await expect(settleSpendReservation({
       reservationId: "res-1", status: "cancelled", latencyMs: 0, completedAt: new Date(),

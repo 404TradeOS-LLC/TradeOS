@@ -168,11 +168,13 @@ export interface AthenaSpendSettlementInput {
 export async function settleSpendReservation(input: AthenaSpendSettlementInput): Promise<boolean> {
   return runInDatabaseTransaction(basePrisma, async () => {
     const rows = await prisma.$queryRaw<{ settled: boolean }[]>(
+      // Explicit casts: Prisma binds JS numbers as bigint, which does not
+      // match the function's integer/numeric parameters (42883 on staging).
       Prisma.sql`select public.athena_settle_spend_reservation(
-        ${input.reservationId}::uuid, ${input.status}, ${input.model ?? null}, ${input.failureCode ?? null},
-        ${input.providerVersion ?? null}, ${input.inputTokens ?? null}, ${input.outputTokens ?? null},
-        ${input.estimatedUsd ?? null}, ${input.latencyMs},
-        ${input.provenance ? JSON.stringify(input.provenance) : null}::jsonb, ${input.completedAt}
+        ${input.reservationId}::uuid, ${input.status}::text, ${input.model ?? null}::text, ${input.failureCode ?? null}::text,
+        ${input.providerVersion ?? null}::text, ${input.inputTokens ?? null}::integer, ${input.outputTokens ?? null}::integer,
+        ${input.estimatedUsd ?? null}::numeric, ${Math.round(input.latencyMs)}::integer,
+        ${input.provenance ? JSON.stringify(input.provenance) : null}::jsonb, ${input.completedAt}::timestamptz
       ) as settled`
     );
     return rows[0]?.settled === true;
