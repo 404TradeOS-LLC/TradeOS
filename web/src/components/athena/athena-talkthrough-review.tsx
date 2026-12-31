@@ -28,6 +28,8 @@ export function AthenaTalkthroughReview(props: {
   /** Inside the Athena workspace panel instead of a standalone page. */
   embedded?: boolean;
   confirmDisabled?: boolean;
+  /** Blockers open: parsed scope only — $0.00 is a price claim. */
+  hideMoney?: boolean;
 }) {
   const money = (n: number) => `$${n.toFixed(2)}`;
   const Wrapper = props.embedded ? "section" : "main";
@@ -58,7 +60,7 @@ export function AthenaTalkthroughReview(props: {
                 ) : null}
               </span>
               <span className="flex items-center gap-3">
-                <span>{money(line.amount)}</span>
+                {props.hideMoney ? null : <span>{money(line.amount)}</span>}
                 <button type="button" className="text-xs underline" aria-label={`Edit ${line.description}`} onClick={() => props.onEditLine(i)}>Edit</button>
               </span>
             </li>
@@ -67,6 +69,7 @@ export function AthenaTalkthroughReview(props: {
         {props.exclusions.length ? (
           <p className="mt-3 text-sm text-muted-foreground">Not included: {props.exclusions.join(", ")}.</p>
         ) : null}
+        {props.hideMoney ? null : (
         <dl className="mt-4 grid gap-1 text-sm">
           <div className="flex justify-between"><dt>Subtotal</dt><dd>{money(props.grossTotal)}</dd></div>
           {props.discountAmount > 0 ? (
@@ -74,6 +77,7 @@ export function AthenaTalkthroughReview(props: {
           ) : null}
           <div className="flex justify-between font-semibold"><dt>Total</dt><dd>{money(props.total)}</dd></div>
         </dl>
+        )}
         <button type="button" onClick={props.onConfirm} disabled={props.confirmDisabled} className="mt-5 min-h-11 rounded-xl bg-primary px-5 py-3 text-sm font-semibold text-primary-foreground disabled:opacity-60">
           Confirm estimate
         </button>

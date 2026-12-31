@@ -1084,6 +1084,7 @@ export function AthenaWorkspace({
                     total={talkthroughReview.total}
                     warnings={talkthroughReview.warnings}
                     confirmDisabled={talkthroughBusy || talkthroughReview.state !== "review"}
+                    hideMoney={talkthroughReview.state === "blockers"}
                     onConfirm={() => void runTalkthrough([...talkthroughTurns, { kind: "confirm" }])}
                     onEditLine={(index) => {
                       const line = talkthroughReview.lines[index];

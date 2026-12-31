@@ -171,10 +171,10 @@ function parseRate(text: string): { rate: number; matched: string } | null {
   // "an hour" too, or it survives as a garbled scope line.
   const numeric =
     text.match(
-      /\$\s?(\d{1,6}(?:\.\d{1,2})?)\s{0,3}(?:\/\s{0,3}hr|per hour|an hour|hourly)|\b(\d{1,6}(?:\.\d{1,2})?)\s{0,3}dollars?\s{1,3}(?:per hour|an hour|hourly)/i,
+      /\$?\s?(\d{1,6}(?:\.\d{1,2})?)\s{0,3}(?:dollars?|bucks?)?\s{0,3}(?:\/\s{0,3}(?:hr|hour)\b|per hour|an hour|hourly)/i,
     ) ?? text.match(/\brate\s{1,3}(?:is\s{1,3})?\$?\s?(\d{1,6}(?:\.\d{1,2})?)\b/i);
   if (numeric) {
-    const rate = Number(numeric[1] ?? numeric[2]);
+    const rate = Number(numeric[1]);
     if (rate > 0) return { rate, matched: numeric[0] };
   }
   const word = text.match(new RegExp(`\\b(${WORD_NUMBER_PATTERN})\\s{1,3}dollars?\\s{1,3}(?:per hour|an hour|hourly)`, "i"));
@@ -187,9 +187,14 @@ function parseRate(text: string): { rate: number; matched: string } | null {
 
 /** Customer name after "for", stopping before "at"/punctuation. */
 function parseCustomer(text: string): string | null {
-  const match = text.match(
-    /\b[Ff]or\s{1,3}((?!(?:cleanout|the|a|an)\b)[A-Za-z][a-z]{1,30}(?:\s{1,3}(?!(?:at|remove|demo|cleanout|pull|patch|broom)\b)[A-Za-z][a-z]{1,30}){0,3})(?=\s{1,3}at\b|[,;:.)]|$)/,
-  );
+  const match =
+    text.match(
+      /\b(?:[Ff]or|[Cc]ustomer(?:\s{1,3}is|\s{0,3}:))\s{1,3}((?!(?:cleanout|the|a|an)\b)[A-Za-z][a-z]{1,30}(?:\s{1,3}(?!(?:at|remove|demo|cleanout|pull|patch|broom)\b)[A-Za-z][a-z]{1,30}){0,3})(?=\s{1,3}at\b|[,;:.)]|$)/,
+    ) ??
+    // Placeholder order: "John Crowell, 7927 S Sweetleaf St, $30/hr, …"
+    text.match(
+      /^\s{0,3}((?!(?:cleanout|demo|the)\b)[A-Z][a-z]{1,30}(?:\s{1,3}[A-Z][a-z]{1,30}){1,3})\s{0,3},\s{0,3}\d{1,6}\s{1,3}/,
+    );
   if (!match) return null;
   // Dictated names may be lowercase; present them title-cased.
   return match[1].trim().replace(/\b[a-z]/g, (c) => c.toUpperCase());
@@ -198,9 +203,14 @@ function parseCustomer(text: string): string | null {
 /** Street address, bounded so following sentences are not swallowed. */
 function parseAddress(text: string): string | null {
   const match = text.match(
-    /\b(\d{1,6}\s{1,3}(?:[A-Za-z0-9]{1,30}\s{1,3}){0,6}?(?:St|Street|Ave|Avenue|Rd|Road|Dr|Drive|Ln|Lane|Blvd|Ct|Court|Way|Pl|Place)\b(?:(?:\s{0,3},\s{0,3}[A-Z][a-z]{1,30}(?:\s{1,3}[A-Z][a-z]{1,30})?\s{0,3},\s{0,3}[A-Z]{2}\b|\s{1,3}[A-Z][a-z]{1,30}(?:\s{1,3}[A-Z][a-z]{1,30})?\s{1,3}[A-Z]{2}\b)(?:\s{1,3}\d{5}(?:-\d{4})?)?|(?:\s{1,3}\d{5}(?:-\d{4})?)?))/,
+    /\b(\d{1,6}\s{1,3}(?:[A-Za-z0-9]{1,30}\s{1,3}){0,6}?(?:St|st|Street|street|Ave|ave|Avenue|avenue|Rd|rd|Road|road|Dr|dr|Drive|drive|Ln|ln|Lane|lane|Blvd|blvd|Ct|ct|Court|court|Way|way|Pl|pl|Place|place|Cir|cir|Circle|circle|Ter|ter|Terrace|terrace|Trl|trl|Trail|trail|Hwy|hwy|Highway|highway|Pkwy|pkwy|Parkway|parkway)\b(?:(?:\s{0,3},\s{0,3}[A-Z][a-z]{1,30}(?:\s{1,3}[A-Z][a-z]{1,30})?\s{0,3},\s{0,3}[A-Z]{2}\b|\s{1,3}[A-Z][a-z]{1,30}(?:\s{1,3}[A-Z][a-z]{1,30})?\s{1,3}[A-Z]{2}\b)(?:\s{1,3}\d{5}(?:-\d{4})?)?|(?:\s{1,3}\d{5}(?:-\d{4})?)?))/,
   );
-  return match ? match[1].trim() : null;
+  if (match) return match[1].trim();
+  // No suffix, but a comma-city boundary: "7927 S Sweetleaf, Terre Haute"
+  const bare = text.match(
+    /\b(\d{1,6}\s{1,3}(?:[NSEW]\s{1,3})?[A-Z][a-z]{1,30}(?:\s{1,3}[A-Z][a-z]{1,30}){0,2})\s{0,3},\s{0,3}[A-Z][a-z]{1,30}(?:\s{1,3}[A-Z][a-z]{1,30})?(?=\s{0,3},|\s{1,3}\$|\s*$)/,
+  );
+  return bare ? bare[1].trim() : null;
 }
 
 /** Stated total dictated inside the dump ("make it 800", "total $420"). */
@@ -270,10 +280,25 @@ export class TalkthroughSession {
     // (customer/address/rate/stated total) out of the text, then split
     // on periods, commas, and "and"/"then" so each work item is a line
     // instead of one garbled $0 mega-line.
-    let scopePart = text.includes(":") ? text.slice(text.indexOf(":") + 1) : text;
-    if (!text.includes(":")) {
+    const workLabel = text.match(/\b(?:work|scope)\s{0,3}:\s{0,3}/i);
+    const colonIdx = workLabel
+      ? (workLabel.index ?? 0) + workLabel[0].length - 1
+      : [...text.matchAll(/:/g)].find((m) => !/\d/.test(text[(m.index ?? 0) - 1] ?? "") || !/\d/.test(text[(m.index ?? 0) + 1] ?? ""))?.index ?? -1;
+    let scopePart = colonIdx >= 0 ? text.slice(colonIdx + 1) : text;
+    if (colonIdx < 0) {
       if (this.customerName) scopePart = scopePart.split(this.customerName).join(" ");
-      if (this.address) scopePart = scopePart.split(this.address).join(" ");
+      if (this.address) {
+        scopePart = scopePart.split(this.address).join(" ");
+        // Bare address + comma-city: the city is header residue, strip
+        // only that positively identified text ("…, Terre Haute, …").
+        scopePart = scopePart.replace(
+          /^\s{0,3},\s{0,3}[A-Z][a-z]{1,30}(?:\s{1,3}[A-Z][a-z]{1,30})?(?=\s{0,3},)/,
+          " ",
+        ).replace(
+          /(\s),\s{0,3}[A-Z][a-z]{1,30}(?:\s{1,3}[A-Z][a-z]{1,30})?(?=\s{0,3},\s{0,3}\$)/,
+          "$1",
+        );
+      }
       if (parsedRate) scopePart = scopePart.split(parsedRate.matched).join(" ");
       scopePart = scopePart
         .replace(/\bmake it\s{1,3}\$?\s?[\d,]{1,12}(?:\.\d{1,2})?(?:\s{1,3}dollars?)?\b/gi, " ")
@@ -283,16 +308,23 @@ export class TalkthroughSession {
     const dictated = !/[;\n]/.test(scopePart);
     const rawClauses = dictated
       ? scopePart
+          .replace(/,\s{1,3}(?=including\b)/gi, " ")
           .split(/(?:\.\s{1,3}|,\s{1,3}|\s{1,3}then\s{1,3})/i)
           // "remove sink and countertop (3 hours)": one stated duration
           // covers the coordinated work — splitting on "and" would
           // invent extra suggested hours. Only split when no stated
           // duration binds the segment.
-          .flatMap((segment) =>
-            /(?:\d|hours?|hrs?)\b[^.]{0,20}$/i.test(segment.trim()) && /\b(?:hours?|hrs?)\b/i.test(segment)
-              ? [segment]
-              : segment.split(/\s{1,3}and\s{1,3}/i),
-          )
+          .flatMap((segment) => {
+            if (
+              /(?:\d|hours?|hrs?)\b[^.]{0,20}$/i.test(segment.trim()) &&
+              /\b(?:hours?|hrs?)\b/i.test(segment)
+            ) return [segment];
+            // Split on "and" only when the next chunk starts with a
+            // work verb; "countertops and sink removal" is one item.
+            return segment.split(
+              /\s{1,3}and\s{1,3}(?=(?:remove|pull|patch|broom|clean|demo|paint|install|replace|tear|protect|sweep|haul|dispose|fix|repair|build|hang|lay|trim|wash|scrub|empty|clear|strip|sand|prime|caulk|grout|tile|frame)\b)/i,
+            );
+          })
       : scopePart.split(/[;\n]+/);
     for (const raw of rawClauses) {
       let clause = cleanClause(raw).replace(/\s+/g, " ").trim();
@@ -312,8 +344,24 @@ export class TalkthroughSession {
       }
       if (clause.length < 4) continue;
       if (/^(?:for|at|demo|cleanout|only|rate|total)(?:\s{1,3}(?:for|at|demo|cleanout|only|rate|total|is)){0,8}$/i.test(clause)) continue;
-      if (/^(demo|cleanout only|labor only|owner[^;]{0,40}dumpster|helper|only)\b/i.test(clause) && !/\d/.test(clause)) continue;
+      if (/^(cleanout only|labor only|owner[^;]{0,40}dumpster|helper|only)\b/i.test(clause) && !/\d/.test(clause)) continue;
+      if (/^start(?:ing)?\s{1,3}at\s{1,3}\d{1,2}:\d{2}/i.test(clause)) continue;
       if (/^(?:rate|total|make it)\b/i.test(clause)) continue;
+      const dumpExclude =
+        clause.match(/^exclude\s{1,3}([a-z][a-z -]{0,60}?)$/i) ??
+        clause.match(/^([a-z][a-z -]{0,60}?)\s{1,3}(?:is\s{1,3})?not included$/i);
+      if (dumpExclude) {
+        const term = dumpExclude[1].trim();
+        if (!this.exclusions.some((e) => e.toLowerCase() === term.toLowerCase())) {
+          this.exclusions.push(term.replace(/^./, (c) => c.toUpperCase()));
+        }
+        continue;
+      }
+      const dumpRemove = clause.match(/^remove\s{1,3}([a-z][a-z -]{0,60}?)\s{1,3}entirely$/i);
+      if (dumpRemove) {
+        this.removedTerms.push(dumpRemove[1].trim().toLowerCase());
+        continue;
+      }
       const halfMatch =
         clause.match(new RegExp(`\\b(${WORD_NUMBER_PATTERN}|\\d{1,6})\\s{1,3}and\\s{1,3}a\\s{1,3}half\\s{1,3}(?:hours?|hrs?)\\b`, "i")) ??
         clause.match(/\b(an?\s{1,3}hour\s{1,3}and\s{1,3}a\s{1,3}half|half\s{1,3}an?\s{1,3}hour)\b/i);
@@ -348,6 +396,14 @@ export class TalkthroughSession {
         const suggestion = HOUR_SUGGESTIONS.find(([re]) => re.test(clause));
         this.lines.push({ description, hours: suggestion ? suggestion[1] : 2, hoursProvenance: "suggested" });
       }
+    }
+    for (const term of this.removedTerms) {
+      const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const subject = new RegExp(`(^|\\b(remove|removal of)\\s{1,3})${escaped}\\b|\\b${escaped}\\s{1,3}(removal|remove)\\b`, "i");
+      this.lines = this.lines
+        .filter((l) => !subject.test(l.description))
+        .map((l) => ({ ...l, description: l.description.replace(new RegExp(escaped, "gi"), "").replace(/\s+/g, " ").trim() }))
+        .filter((l) => l.description.length >= 2);
     }
     // A total stated in the dump itself ("make it 800") is the
     // contractor's number: derive the discount exactly like the
