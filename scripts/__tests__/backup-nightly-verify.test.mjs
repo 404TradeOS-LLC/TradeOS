@@ -572,8 +572,7 @@ test("classifyPsqlStderr: categories only, never raw text", () => {
 });
 
 test("cleanPgEnv: discrete libpq variables, no URI in PGDATABASE", () => {
-  const env = cleanPgEnv("  postgres://user%40ref:p%40ss@aws-0-us-east-2.pooler.supabase.com:5432/postgres?sslmode=require
-");
+  const env = cleanPgEnv("  postgres://user%40ref:p%40ss@aws-0-us-east-2.pooler.supabase.com:5432/postgres?sslmode=require\n");
   assert.equal(env.PGHOST, "aws-0-us-east-2.pooler.supabase.com");
   assert.equal(env.PGPORT, "5432");
   assert.equal(env.PGUSER, "user@ref");
