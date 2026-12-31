@@ -188,7 +188,7 @@ function parseRate(text: string): { rate: number; matched: string } | null {
 /** Customer name after "for", stopping before "at"/punctuation. */
 function parseCustomer(text: string): string | null {
   const match = text.match(
-    /\b[Ff]or\s{1,3}((?!(?:demo|cleanout|the|a|an)\b)[A-Za-z][a-z]{1,30}(?:\s{1,3}(?!(?:at|remove|demo|cleanout|pull|patch|broom)\b)[A-Za-z][a-z]{1,30}){0,3})(?=\s{1,3}at\b|[,;:.)]|$)/,
+    /\b[Ff]or\s{1,3}((?!(?:cleanout|the|a|an)\b)[A-Za-z][a-z]{1,30}(?:\s{1,3}(?!(?:at|remove|demo|cleanout|pull|patch|broom)\b)[A-Za-z][a-z]{1,30}){0,3})(?=\s{1,3}at\b|[,;:.)]|$)/,
   );
   if (!match) return null;
   // Dictated names may be lowercase; present them title-cased.
@@ -198,7 +198,7 @@ function parseCustomer(text: string): string | null {
 /** Street address, bounded so following sentences are not swallowed. */
 function parseAddress(text: string): string | null {
   const match = text.match(
-    /\b(\d{1,6}\s{1,3}(?:[A-Za-z0-9]{1,30}\s{1,3}){0,6}?(?:St|Street|Ave|Avenue|Rd|Road|Dr|Drive|Ln|Lane|Blvd|Ct|Court|Way|Pl|Place)\b(?:\s{0,3},\s{0,3}[A-Z][a-z]{1,30}(?:\s{1,3}[A-Z][a-z]{1,30})?\s{0,3},\s{0,3}[A-Z]{2}\b)?(?:\s{1,3}\d{5}(?:-\d{4})?)?)/,
+    /\b(\d{1,6}\s{1,3}(?:[A-Za-z0-9]{1,30}\s{1,3}){0,6}?(?:St|Street|Ave|Avenue|Rd|Road|Dr|Drive|Ln|Lane|Blvd|Ct|Court|Way|Pl|Place)\b(?:(?:\s{0,3},\s{0,3}[A-Z][a-z]{1,30}(?:\s{1,3}[A-Z][a-z]{1,30})?\s{0,3},\s{0,3}[A-Z]{2}\b|\s{1,3}[A-Z][a-z]{1,30}(?:\s{1,3}[A-Z][a-z]{1,30})?\s{1,3}[A-Z]{2}\b)(?:\s{1,3}\d{5}(?:-\d{4})?)?|(?:\s{1,3}\d{5}(?:-\d{4})?)?))/,
   );
   return match ? match[1].trim() : null;
 }
@@ -206,10 +206,10 @@ function parseAddress(text: string): string | null {
 /** Stated total dictated inside the dump ("make it 800", "total $420"). */
 function parseStatedTotal(text: string): number | null {
   const match = text.match(
-    /\bmake it\s{1,3}\$?\s?([\d,]{1,12}(?:\.\d{1,2})?)(?:\s{1,3}dollars?)?\b(?!\s{0,3}(?:hours?|hrs?)\b)|\btotal\s{1,3}(?:should be\s{1,3}|is\s{1,3})?\$?\s?([\d,]{1,12}(?:\.\d{1,2})?)\b(?!\s{0,3}(?:hours?|hrs?)\b)/i,
+    /\bmake it\s{1,3}\$?\s?([\d,]{1,12}(?:\.\d{1,2})?)(?:\s{1,3}dollars?)?\b(?!\s{0,3}(?:hours?|hrs?|rooms?|items?|lines?)\b)|\btotal\s{1,3}(?:(?:should be|is)\s{1,3}\$?\s?([\d,]{1,12}(?:\.\d{1,2})?)|\$\s?([\d,]{1,12}(?:\.\d{1,2})?)|([\d,]{1,12}(?:\.\d{1,2})?)\s{1,3}dollars?)\b/i,
   );
   if (!match) return null;
-  const stated = Number((match[1] ?? match[2]).replace(/,/g, ""));
+  const stated = Number((match[1] ?? match[2] ?? match[3] ?? match[4]).replace(/,/g, ""));
   return Number.isFinite(stated) && stated >= 0 ? stated : null;
 }
 
@@ -224,6 +224,7 @@ export class TalkthroughSession {
   private removedTerms: string[] = [];
   private discountAmount = 0;
   private manualStatedTotal: number | null = null;
+  private pendingStatedTotal: number | null = null;
   /** Set when a scope edit shrank gross below the stored discount and
    *  the discount was clamped to gross (dark-gate C1): the reduction is
    *  surfaced on the review screen, never silent. */
@@ -313,21 +314,34 @@ export class TalkthroughSession {
       if (/^(?:for|at|demo|cleanout|only|rate|total)(?:\s{1,3}(?:for|at|demo|cleanout|only|rate|total|is)){0,8}$/i.test(clause)) continue;
       if (/^(demo|cleanout only|labor only|owner[^;]{0,40}dumpster|helper|only)\b/i.test(clause) && !/\d/.test(clause)) continue;
       if (/^(?:rate|total|make it)\b/i.test(clause)) continue;
-      const statedHours = clause.match(/(\d{1,6}(?:\.\d{1,2})?)\s{0,3}(?:hours?|hrs?|h)\b/i);
-      const wordHours = statedHours
+      const halfMatch =
+        clause.match(new RegExp(`\\b(${WORD_NUMBER_PATTERN}|\\d{1,6})\\s{1,3}and\\s{1,3}a\\s{1,3}half\\s{1,3}(?:hours?|hrs?)\\b`, "i")) ??
+        clause.match(/\b(an?\s{1,3}hour\s{1,3}and\s{1,3}a\s{1,3}half|half\s{1,3}an?\s{1,3}hour)\b/i);
+      const statedHours = halfMatch ? null : clause.match(/(\d{1,6}(?:\.\d{1,2})?)\s{0,3}(?:hours?|hrs?|h)\b/i);
+      const wordHours = statedHours || halfMatch
         ? null
         : clause.match(new RegExp(`\\b(${WORD_NUMBER_PATTERN})\\s{1,3}(?:hours?|hrs?)\\b`, "i"));
-      const hours = statedHours
-        ? Number(statedHours[1])
+      const hours = halfMatch
+        ? halfMatch[1] && /^\d/.test(halfMatch[1])
+          ? Number(halfMatch[1]) + 0.5
+          : halfMatch[1] && !/^(?:an?|half)\b/i.test(halfMatch[1])
+            ? (parseWordNumber(halfMatch[1]) ?? 0) + 0.5
+            : /^half/i.test(halfMatch[0])
+              ? 0.5
+              : 1.5
+        : statedHours
+          ? Number(statedHours[1])
         : wordHours
           ? parseWordNumber(wordHours[1])
           : null;
       const description = clause
+        .replace(new RegExp(`\\b(?:${WORD_NUMBER_PATTERN}|\\d{1,6})\\s{1,3}and\\s{1,3}a\\s{1,3}half\\s{1,3}(?:hours?|hrs?)\\b`, "i"), "")
+        .replace(/\b(?:an?\s{1,3}hour\s{1,3}and\s{1,3}a\s{1,3}half|half\s{1,3}an?\s{1,3}hour)\b/i, "")
         .replace(/\(?\d{1,6}(?:\.\d{1,2})?\s{0,3}(?:hours?|hrs?)\)?/i, "")
         .replace(new RegExp(`\\b${WORD_NUMBER_PATTERN}\\s{1,3}(?:hours?|hrs?)\\b`, "i"), "")
         .replace(/\(\s*\)/g, "").replace(/\s+/g, " ").trim()
         .replace(/^./, (c) => c.toUpperCase());
-      if (description.length < 4) continue;
+      if (description.length < 2) continue;
       if (hours !== null && hours >= 0) {
         this.lines.push({ description, hours, hoursProvenance: "contractor" });
       } else {
@@ -339,7 +353,12 @@ export class TalkthroughSession {
     // contractor's number: derive the discount exactly like the
     // adjustment turn, gated the same way. Above-gross refuses
     // honestly and leaves the honest gross total standing.
-    if (statedTotal !== null && this.lines.length > 0) {
+    if (statedTotal !== null && this.lines.length > 0 && this.ratePerHour === null) {
+      // No rate yet: gross is $0, so resolving now would refuse the
+      // contractor's total as "above gross". Hold it for the blocker
+      // round instead of dropping it.
+      this.pendingStatedTotal = statedTotal;
+    } else if (statedTotal !== null && this.lines.length > 0) {
       if (!this.manualDiscountEnabled && statedTotal < this.gross()) {
         this.refusal =
           `Discounts aren't enabled in this environment yet (${MANUAL_DISCOUNT_FLAG}), ` +
@@ -365,6 +384,23 @@ export class TalkthroughSession {
     if (input.address) this.address = input.address;
     if (input.ratePerHour && input.ratePerHour > 0) {
       this.ratePerHour = input.ratePerHour; this.rateProvenance = "contractor";
+    }
+    if (this.pendingStatedTotal !== null && this.ratePerHour !== null && this.lines.length > 0) {
+      const statedTotal = this.pendingStatedTotal;
+      this.pendingStatedTotal = null;
+      if (!this.manualDiscountEnabled && statedTotal < this.gross()) {
+        this.refusal =
+          `Discounts aren't enabled in this environment yet (${MANUAL_DISCOUNT_FLAG}), ` +
+          `so I can't set that total from chat — total unchanged at $${this.gross().toFixed(2)}.`;
+        this.refusalBlocksConfirm = false;
+      } else {
+        const resolved = resolveManualDiscount({
+          grossPreTaxTotalPrice: this.gross(),
+          manualStatedTotal: statedTotal,
+        });
+        if (!resolved.ok) { this.refusal = resolved.message; this.refusalBlocksConfirm = false; }
+        else { this.discountAmount = resolved.discountAmount; this.manualStatedTotal = resolved.manualStatedTotal; }
+      }
     }
     this.enforceDiscountInvariant();
     return this.review();
@@ -411,7 +447,7 @@ export class TalkthroughSession {
       this.lines = this.lines
         .filter((l) => !subject.test(l.description))
         .map((l) => ({ ...l, description: scrub(l.description) }))
-        .filter((l) => l.description.length >= 4);
+        .filter((l) => l.description.length >= 2);
       this.exclusions = this.exclusions
         .filter((e) => e.toLowerCase() !== term)
         .map(scrub).filter(Boolean);
