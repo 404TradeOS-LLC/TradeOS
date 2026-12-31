@@ -102,8 +102,11 @@ test("private project-file access is session- and project-authorized before Stor
   assert.match(routeSource, /getSessionToken\(\)/);
   assert.match(routeSource, /getProject\(token, projectId\)/);
   assert.match(routeSource, /candidate\.id === fileId/);
-  assert.match(routeSource, /isGeneratedProjectFileStoragePath\(projectId, file\.storagePath\)/);
-  assert.match(routeSource, /download\(file\.storagePath\)/);
+  // S075: managed and legacy rows resolve through the single pinned-path
+  // resolver; only a managed resolution may reach the Storage download.
+  assert.match(routeSource, /resolveProjectFileStorage\(projectId, file\)/);
+  assert.match(routeSource, /resolution\?\.kind !== "managed"/);
+  assert.match(routeSource, /download\(storagePath\)/);
   assert.match(routeSource, /data\.size > maxResponseBytes/);
   assert.match(routeSource, /data\.stream\(\)/);
   assert.doesNotMatch(routeSource, /data\.arrayBuffer\(\)/);

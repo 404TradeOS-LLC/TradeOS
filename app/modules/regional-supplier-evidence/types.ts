@@ -83,8 +83,13 @@ export interface RegionalSupplierEvidenceListItem {
   effectivePrice: number | null;
   normalizedUnitPrice: number | null;
   normalizedUnit: string | null;
+  /** Persisted observation provenance URL, carried through for review. */
+  sourceUrl: string | null;
   sourceFile: string | null;
   sourceRow: number | null;
+  /** S082 catalog-only handling (e.g. Carter): catalog presence, never a price. */
+  catalogOnly: boolean;
+  handling: "catalog-only" | "priced-evidence";
 }
 
 export interface RegionalSupplierEvidenceSummary {

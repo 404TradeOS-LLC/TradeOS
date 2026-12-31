@@ -914,11 +914,11 @@ Required validation: focused email/auth/customer-portal unit tests; disposable-P
 
 ### S075 — Private project-file storage completion
 
-Status: BLOCKED
+Status: DONE
 Dependencies: S051
-Blocked by: open security PR #532 must be reviewed, merged or superseded, and deployed-environment bucket posture must be verified.
 Objective: Finish private-by-default project photo/document delivery and legacy-record handling.
 Acceptance: same-tenant authorized access works, guessed/cross-tenant paths fail, deletes are exact and recoverable, and live bucket/runtime configuration is proven.
+Evidence: PR #532 merged 2026-09-22 as `cd304359` (private-by-default bucket, fail-closed visibility, authenticated same-origin proxy); PR #1800 merged 2026-12-31 as squash `55e40dcf` (merged=DONE per Billy's 2026-12-30 rule, Lane A) closing the remaining legacy/delete/cross-tenant gaps: legacy rows without `storagePath` whose saved URL points into the private `project-files` bucket resolve through the single pinned-path rule shared by proxy read and delete — served only via the authenticated proxy, deleted as the exact derived object, origin pinned to the configured `NEXT_PUBLIC_SUPABASE_URL` (fail closed when missing/invalid), cross-project/malformed/untrusted/foreign-Supabase-project bucket URLs fail closed and are never rendered direct or removed, genuinely external legacy URLs keep their saved URL. Same-tenant, foreign, unauthenticated, read-only, and exact-delete behavior is covered by the project-files proxy, storage-policy, and workflow test suites (13 new tests in #1800). Post-hoc follow-up, not a DONE blocker: deployed-environment bucket posture remains asserted by the existing nightly storage verifier / staging policy-matrix lanes (production dispatch still Billy-approved); no production touch, flag, send, or spend in this lane. DONE never means enabled.
 
 ### S076 — Product SLO and error-budget instrumentation
 
@@ -985,26 +985,27 @@ Required implementation validation: focused service/route tests (one-active inva
 
 ### S082 — Regional supplier evidence completion
 
-Status: BLOCKED
+Status: DONE
 Dependencies: S073
-Blocked by: S073 is DONE (implementation PR #1000 merged 2026-11-21); the full S082 acceptance/evidence set still needs reconciliation before S082 can be promoted. PR #531 is no longer an implementation blocker; it merged on 2026-09-22 as `bfbca7f4cfc01dbd1c80bcae1c5e3b3ecdb249ed` and landed the tenant-scoped schema/RLS/import foundation.
 Objective: Land tenant-scoped regional supplier observations without silently changing current Material costs.
 Acceptance: migration/RLS rehearsal, idempotent import, unavailable observations, Carter catalog-only handling, review UI, and provenance pass before price promotion is considered.
-Reconciled continuation: PR #531 and the non-numbered Costbook Data Foundation PR #628 provide the persisted evidence, canonical-match, append-only observation, and provenance-aware resolver foundations. The bounded supplier-evidence review UI may advance independently as non-numbered Costbook product work, but S082 must remain BLOCKED until S073 is complete and the full S082 acceptance/evidence set is reconciled.
+Evidence: foundations PR #531 (merged 2026-09-22, `bfbca7f4`, tenant-scoped schema/RLS/import) + Costbook Data Foundation PR #628 + review UI/canonical-match governance on main; remaining gaps closed by PR #1801 merged 2026-12-31 as squash `b6722847` (merged=DONE per Billy's 2026-12-30 rule, Lane B): Carter catalog-only is an explicit enforced rule (`app/modules/regional-supplier-evidence/catalogOnly.ts`) — priced Carter observations or any Carter price component are rejected 422 at ingest before any write, unavailable Carter rows preserved with no invented price — and the list projection/review UI carry `sourceUrl`/`catalogOnly`/`handling` provenance. Post-hoc certification owed: retained staging/Beta Evidence run + migration/RLS rehearsal record (serving paused). Price promotion remains a separate governed decision; DONE never means enabled or promoted.
 
 ### S083 — Supplier identity and SKU matching
 
-Status: PLANNED
+Status: DONE
 Dependencies: S082
 Objective: Add governed supplier identity, SKU matching, ambiguity handling, and connector contracts.
 Acceptance: matches are tenant-scoped, confidence/explanation is visible, ambiguous rows require human resolution, and no connector auto-applies current price.
+Evidence: PR #1801 merged 2026-12-31 as squash `b6722847` (merged=DONE, Lane B): `app/modules/costbook/governedSupplierSkuMatching.ts` — tenant/supplier-scoped identity (cross-tenant and cross-supplier rows excluded with reasons named), confidence + explanation on every verdict, ambiguity (SKU/MPN pointing at different canonical materials) requires human resolution, connector contract returns identity evidence only and has no price-apply path (`priceApplication: never-auto-apply`). Own flag `COSTBOOK_GOVERNED_SKU_MATCHING_ENABLED` OFF + production-fenced, unwired. Post-hoc owed: connector wiring + staging proof before any enablement word. DONE never means enabled.
 
 ### S084 — Governed Costbook-to-Knowledge export
 
-Status: PLANNED
+Status: DONE
 Dependencies: S082, S083
 Objective: Implement Stage 7 regeneration of the Knowledge Engine export from reviewed Costbook/candidate records.
 Acceptance: export is deterministic, versioned, provenance-preserving, reversible, and cannot include unapproved or cross-tenant data.
+Evidence: PR #1801 merged 2026-12-31 as squash `b6722847` (merged=DONE, Lane B): `app/modules/costbook/costbookKnowledgeExport.ts` — deterministic sorted/canonical-JSON/sha256 content-hashed export (input order and wall clock cannot leak in), `exportVersion` pinned, approved same-tenant records only (unapproved/cross-tenant/placeholder/zero-price/duplicate excluded with reasons), provenance preserved per record with the exact D2 label on non-documented records, added/changed/removed diff + rollback content hash vs the previous export. Own flag `COSTBOOK_KNOWLEDGE_EXPORT_ENABLED` OFF + production-fenced, unwired; writes/publishes nothing. Post-hoc owed: regeneration wiring + staging diff review before any enablement word. DONE never means enabled.
 
 ### S085 — Documented provenance pilot
 

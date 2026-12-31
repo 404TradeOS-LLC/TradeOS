@@ -5,6 +5,10 @@ import {
   deleteAuthorizedProjectFileStorage,
 } from "./projectFileStorage.ts";
 
+// Legacy bucket URLs resolve only against this deployment's configured
+// Supabase origin (S075); the legacy fixtures below use example.supabase.co.
+process.env.NEXT_PUBLIC_SUPABASE_URL = "https://example.supabase.co";
+
 const PROJECT_ID = "11111111-1111-4111-8111-111111111111";
 const FILE_ID = "22222222-2222-4222-8222-222222222222";
 const OBJECT_ID = "33333333-3333-4333-8333-333333333333";
@@ -158,6 +162,138 @@ test("unexpected storage path is never removed after authorized metadata deletio
     projectId: PROJECT_ID,
     fileId: FILE_ID,
     listProjectFiles: async () => [{ id: FILE_ID, storagePath: "other/project.pdf" }],
+    deleteMetadata: async () => {
+      calls.push("delete");
+    },
+    removeStorage: async () => {
+      calls.push("remove");
+    },
+  });
+
+  assert.deepEqual(result, { removed: false, reason: "unexpected-path" });
+  assert.deepEqual(calls, ["delete"]);
+});
+
+const LEGACY_BUCKET_URL =
+  `https://example.supabase.co/storage/v1/object/public/project-files/${STORAGE_PATH}`;
+
+test("legacy bucket record delete removes metadata, then the exact derived object (S075)", async () => {
+  const calls: string[] = [];
+  const result = await deleteAuthorizedProjectFileStorage({
+    projectId: PROJECT_ID,
+    fileId: FILE_ID,
+    listProjectFiles: async () => [{ id: FILE_ID, storagePath: null, fileUrl: LEGACY_BUCKET_URL }],
+    deleteMetadata: async () => {
+      calls.push("delete");
+    },
+    removeStorage: async (storagePath) => {
+      calls.push(`remove:${storagePath}`);
+    },
+  });
+
+  assert.deepEqual(result, { removed: true, reason: "removed" });
+  assert.deepEqual(calls, ["delete", `remove:${STORAGE_PATH}`]);
+});
+
+test("legacy cross-project bucket record is never removed (S075)", async () => {
+  const calls: string[] = [];
+  const result = await deleteAuthorizedProjectFileStorage({
+    projectId: PROJECT_ID,
+    fileId: FILE_ID,
+    listProjectFiles: async () => [{
+      id: FILE_ID,
+      storagePath: null,
+      fileUrl:
+        "https://example.supabase.co/storage/v1/object/public/project-files/" +
+        `99999999-9999-4999-8999-999999999999/${OBJECT_ID}-scope.pdf`,
+    }],
+    deleteMetadata: async () => {
+      calls.push("delete");
+    },
+    removeStorage: async () => {
+      calls.push("remove");
+    },
+  });
+
+  assert.deepEqual(result, { removed: false, reason: "unexpected-path" });
+  assert.deepEqual(calls, ["delete"]);
+});
+
+test("legacy bucket record on an untrusted host is never removed (S075)", async () => {
+  const calls: string[] = [];
+  const result = await deleteAuthorizedProjectFileStorage({
+    projectId: PROJECT_ID,
+    fileId: FILE_ID,
+    listProjectFiles: async () => [{
+      id: FILE_ID,
+      storagePath: null,
+      fileUrl: `https://evil.example/storage/v1/object/public/project-files/${STORAGE_PATH}`,
+    }],
+    deleteMetadata: async () => {
+      calls.push("delete");
+    },
+    removeStorage: async () => {
+      calls.push("remove");
+    },
+  });
+
+  assert.deepEqual(result, { removed: false, reason: "unexpected-path" });
+  assert.deepEqual(calls, ["delete"]);
+});
+
+test("external legacy record delete has no storage object to remove (S075)", async () => {
+  const calls: string[] = [];
+  const result = await deleteAuthorizedProjectFileStorage({
+    projectId: PROJECT_ID,
+    fileId: FILE_ID,
+    listProjectFiles: async () => [{
+      id: FILE_ID,
+      storagePath: null,
+      fileUrl: "https://legacy.example/customer-document.pdf",
+    }],
+    deleteMetadata: async () => {
+      calls.push("delete");
+    },
+    removeStorage: async () => {
+      calls.push("remove");
+    },
+  });
+
+  assert.deepEqual(result, { removed: false, reason: "no-storage-path" });
+  assert.deepEqual(calls, ["delete"]);
+});
+
+test("cross-project generated storagePath is never removed (S075)", async () => {
+  const calls: string[] = [];
+  const result = await deleteAuthorizedProjectFileStorage({
+    projectId: PROJECT_ID,
+    fileId: FILE_ID,
+    listProjectFiles: async () => [{
+      id: FILE_ID,
+      storagePath: `99999999-9999-4999-8999-999999999999/${OBJECT_ID}-scope.pdf`,
+    }],
+    deleteMetadata: async () => {
+      calls.push("delete");
+    },
+    removeStorage: async () => {
+      calls.push("remove");
+    },
+  });
+
+  assert.deepEqual(result, { removed: false, reason: "unexpected-path" });
+  assert.deepEqual(calls, ["delete"]);
+});
+
+test("legacy bucket record from another Supabase project is never removed (S075)", async () => {
+  const calls: string[] = [];
+  const result = await deleteAuthorizedProjectFileStorage({
+    projectId: PROJECT_ID,
+    fileId: FILE_ID,
+    listProjectFiles: async () => [{
+      id: FILE_ID,
+      storagePath: null,
+      fileUrl: `https://otherproject.supabase.co/storage/v1/object/public/project-files/${STORAGE_PATH}`,
+    }],
     deleteMetadata: async () => {
       calls.push("delete");
     },

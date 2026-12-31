@@ -321,4 +321,29 @@ describe("RegionalSupplierEvidenceService immutable observation history", () => 
     await expect(new RegionalSupplierEvidenceService().ingest(input)).rejects.toMatchObject({ statusCode: 409 });
     expect(observationCreateMany).not.toHaveBeenCalled();
   });
+
+  it("rejects priced Carter evidence before any write (catalog-only, S082)", async () => {
+    supplierFindFirst.mockResolvedValue({ id: "supplier-a", name: "Carter Lumber" });
+    await expect(new RegionalSupplierEvidenceService().ingest(input)).rejects.toMatchObject({ statusCode: 422 });
+    expect(supplierProductUpsert).not.toHaveBeenCalled();
+    expect(observationCreateMany).not.toHaveBeenCalled();
+  });
+
+  it("preserves unavailable Carter evidence without inventing a price", async () => {
+    supplierFindFirst.mockResolvedValue({ id: "supplier-a", name: "Carter Lumber" });
+    observationFindUnique.mockResolvedValue(null);
+    const result = await new RegionalSupplierEvidenceService().ingest({
+      ...input,
+      observations: [{
+        observationKey: "carter-obs-1",
+        supplierProductKey: "SKU-1",
+        observedAt: new Date("2026-10-02T12:00:00.000Z"),
+        priceStatus: "unavailable" as const,
+      }],
+    });
+    expect(result.unavailableObservations).toBe(1);
+    expect(observationCreateMany).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ priceStatus: "unavailable", effectivePrice: null }),
+    }));
+  });
 });

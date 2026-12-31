@@ -4,6 +4,7 @@ import { ApiError } from "../../backend/middleware/errorHandler";
 import { runInDatabaseTransaction } from "../../db/requestSession";
 import { COSTBOOK_PILOT_CANONICAL_ITEMS, matchPilotCanonicalProduct } from "../costbook/canonicalProductMatcher";
 import { canonicalIdentityConflictsWithProductText, resolveTradeOsCanonicalMaterialKey } from "../costbook/supplierCanonicalIdentity";
+import { catalogOnlyObservationViolation, supplierEvidenceHandling } from "./catalogOnly";
 import type {
   IngestRegionalSupplierEvidenceInput,
   IngestRegionalSupplierEvidenceResult,
@@ -93,8 +94,11 @@ export class RegionalSupplierEvidenceService {
       effectivePrice: row.effectivePrice === null ? null : Number(row.effectivePrice),
       normalizedUnitPrice: row.normalizedUnitPrice === null ? null : Number(row.normalizedUnitPrice),
       normalizedUnit: row.normalizedUnit,
+      sourceUrl: row.sourceUrl,
       sourceFile: row.sourceFile,
       sourceRow: row.sourceRow,
+      catalogOnly: supplierEvidenceHandling(row.supplierProduct.supplier.name).catalogOnly,
+      handling: supplierEvidenceHandling(row.supplierProduct.supplier.name).handling,
     }));
   }
 
@@ -264,9 +268,17 @@ export class RegionalSupplierEvidenceService {
     return runInDatabaseTransaction(basePrisma, async (transaction) => {
       const supplier = await transaction.supplier.findFirst({
         where: { id: input.supplierId, orgId: input.orgId },
-        select: { id: true },
+        select: { id: true, name: true },
       });
       if (!supplier) throw new ApiError(404, `Supplier ${input.supplierId} not found`);
+
+      // S082: catalog-only suppliers (Carter) prove catalog presence and
+      // never carry a price. Reject the whole batch before any write so
+      // priced Carter evidence can never be stored or later promoted.
+      for (const observation of observations) {
+        const violation = catalogOnlyObservationViolation(supplier.name, observation);
+        if (violation) throw new ApiError(422, violation);
+      }
 
       const materialIds = [...new Set(products.flatMap((product) => product.materialId ? [product.materialId] : []))];
       if (materialIds.length > 0) {
