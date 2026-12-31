@@ -18,6 +18,18 @@ Status vocabulary: `DONE`, `IN_REVIEW`, `READY`, `BLOCKED`, `PLANNED`, `DEFERRED
 
 **Merged = DONE (Billy, 2026-12-30 13:42 EST):** sprint evidence/certification gates are removed as merge/DONE blockers. A sprint whose implementation is merged to `main` is `DONE`; retained evidence runs, certification, and pixel/staging acceptance become post-hoc follow-ups recorded in the sprint entry, never a reason to hold the next sprint. This changes sequencing only: hard gates are unchanged (money, passwords/secrets, production enablement/livemode/sends/payments, production-data deletion beyond clearly synthetic records, pushing straight to `main`, Crowell Condo Two stop, production-environment approval as Billy's click), budgets/sample floors are never loosened to pass, and DONE never means enabled — dark slices stay dark until their own enablement word. The at-most-one-`READY` invariant and the merge bar (non-draft, green required checks on the exact head, current branch, zero unresolved threads, no hold) still apply. Chain after this reconciliation: S097 `READY` (PR #1621 rebuild) → S070 → S050 → S101 → S095 (a11y lane already building dark) → S096 → S098, each promoted only when its dependencies are `DONE`; `BLOCKED` sprints behind hard gates (S039/S044/S045/S075/S078/S079/S080/S082/S085/S088/S090/S091) stay blocked until their gate clears.
 
+**Founder decisions recorded (Billy, 2026-12-31):** (1) S091 cohort =
+founder-dogfooding only — Mike Lockler first when Billy reopens outside
+proof, note to Mike unsent; S091 stays `BLOCKED` until Billy reopens it
+(recording the decision is not cohort completion). (2) S090 Stripe
+certification is sandbox-only; livemode stays OFF until after an S100 GO
+and a separate pricing decision; S090 stays `BLOCKED` on sandbox
+configuration/evidence and S079. (3) S100 GO / CONDITIONAL GO / NO-GO
+criteria adopted as recorded in the S100 entry (restore, migration,
+secrets, billing sandbox, S099 rehearsal; sprint count is explicitly not
+a criterion); S100 stays `PLANNED` behind S099. No sprint is marked DONE
+by these decisions, nothing is enabled, sent, or charged.
+
 This document owns current sprint status and merge evidence. Governance doctrine belongs in `docs/TRADEOS_BIBLE.md`; the sole executable startup and completion flows belong in `docs/agent-prompts/NEXT_SPRINT_PROTOCOL.md`.
 
 - **Autonomous engineering execution contract — PR #979 (merged 2026-11-13 as `e30b8d4a`, non-numbered):** Standing founder direction permits sequential, separately reconciled eligible bounded missions and safe dependency/tool recovery without routine approval prompts; it does not change any numbered sprint status, dependency, readiness, ownership, release certification, protected approval or review requirement. PR #979 is documentation-only and merged after exact-head CI and review. Runtime PR Commander repair orchestration is a separate implementation task; policy text alone is not working automation.
@@ -1053,7 +1065,8 @@ Remainder (historical, resolved 2026-12-31 above): quantity/rate and approved ch
 
 Status: BLOCKED
 Dependencies: S071, S073, S079
-Blocked by: protected billing/schema PR #491 and sandbox provider configuration/evidence.
+Blocked by: protected billing/schema PR #491, Stripe sandbox provider configuration/evidence (sandbox keys are Billy's placement via named placeholders), and S079 secrets closure.
+Decision (Billy, 2026-12-31, adopting Forge's recommendation): sandbox certification only; livemode stays OFF until after an S100 GO and a separate pricing decision. No real charges, no customer money touched, entitlements fail closed throughout; pricing amounts are Billy's call when livemode is considered — none are invented here. S103 customer payments stay dark with livemode OFF, distinct from this SaaS lane. This decision does not complete S090.
 Objective: Resolve the existing Stripe subscription lane and certify Checkout, webhook projection, entitlements, portal, cancellation, retry, and tenant isolation.
 Acceptance: provider amounts match the server catalog, webhooks are authentic/idempotent, entitlements fail closed, migration/RLS pass, and sandbox lifecycle evidence is retained before live-mode consideration.
 
@@ -1063,7 +1076,9 @@ Acceptance: provider amounts match the server catalog, webhooks are authentic/id
 
 Status: BLOCKED
 Dependencies: S048, S052, S053, S054, S055, S056, S057, S058, S059, S060
-Blocked by: founder selection of beta tenants, start window, support owner, and risk acceptance.
+Blocked by: Billy reopening outside-contractor proof. The cohort decision itself is recorded below (2026-12-31); S091 stays BLOCKED — recording the standing decision is not cohort completion, and no outside tenant is selected or enrolled.
+Decision (Billy, 2026-12-31, reaffirming 2026-12-18): cohort = founder-dogfooding only until Billy reopens it. Billy is the sole tester, under a tester account separate from the owner account. Mike Lockler is first for outside-contractor proof when Billy reopens it; the note to Mike stays unsent ("Don't send it") and is not re-raised. The trigger to revisit is Billy's word, not a date.
+Cohort record (acceptance shape, for the founder-only cohort and the day Billy reopens): eligibility — founder only, no outside tenants; consent — founder self-testing, outside consent terms to be approved before any outside enrollment; onboarding owner — Billy, with Forge preparing packets/tooling (S092 lifecycle tooling is dark, selects/enrolls nobody); data policy — founder's real records stay his, demo/synthetic records clearly labelled and never mixed with real records; support path — Billy/Forge directly, no outside support commitment; rollback — stop dogfooding / disable dark slices by flag, no production mutation to undo; stop criteria — any tenant-isolation, money, or data-loss finding stops expansion until fixed and re-proven.
 Objective: Convert the existing S048 decision into a controlled cohort and rollout record.
 Acceptance: tenant eligibility, consent, onboarding owner, data policy, support path, rollback, and stop criteria are approved.
 
@@ -1143,6 +1158,11 @@ Status: PLANNED
 Dependencies: S099
 Objective: Make the founder beta decision from current-head evidence rather than sprint count.
 Acceptance: all required contractor/customer journeys are current-head certified; the connection matrix has no P0 disconnected or unowned path; tenant/security, migration/restore, financial, mobile/accessibility, and environment gates pass; open risks have explicit owner and founder disposition; the exact release SHA and deployment are correlated; and the signed decision states `GO`, `CONDITIONAL GO`, or `NO-GO`.
+Adopted GO criteria (Billy, 2026-12-31, adopting Forge's recommendation; the backlog acceptance above is the checklist, with these dispositions pre-agreed):
+- `GO` requires: S078 restore evidence within RPO ≤24h / RTO ≤4h (PITR before any outside contractor, per standing gate); S080 migration certification passed; S079 secrets/environment inventory closed with no unowned secret; S090 sandbox certification passed (livemode not required for GO); S099 rehearsal completed with no unresolved P0; release SHA = deployed SHA verified on actual user pages.
+- `CONDITIONAL GO` = founder-dogfooding continues / expands only to Billy-named testers, with named conditions, owners, and dates (e.g. PITR pending, Prisma 7 held). This matches the founder-dogfooding posture and is the expected outcome if backup or billing evidence is incomplete.
+- `NO-GO` triggers: restore rehearsal fails or RPO unproven; migration certification fails; any P0 disconnected/unowned path in the connection matrix; any tenant-isolation or entitlement fail-open finding. Any one stops the clock regardless of sprint count.
+- Sprint count is explicitly not a criterion. Adopting these criteria does not complete S100; the signed decision still requires S099 and the evidence above.
 
 ## Phase 16 — Competitive Parity (Joist reference, founder-approved 2026-12-21)
 
