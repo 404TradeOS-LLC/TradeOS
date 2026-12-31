@@ -29,6 +29,10 @@ export const createExpenseSchema = z.object({
   vendor: z.string().trim().max(200).optional(),
   receiptNote: z.string().trim().max(2000).optional(),
   incurredOn: dateOnly,
+  quantity: z.number().positive().max(1_000_000).nullable().optional(),
+  unitRateCents: z.number().int().min(0).max(2147483647).nullable().optional(),
+  unit: z.string().trim().max(32).optional(),
+  changeOrderId: z.guid().nullable().optional(),
 }).strict();
 export const updateExpenseSchema = z.object({
   amountCents: amount.optional(),
@@ -38,6 +42,10 @@ export const updateExpenseSchema = z.object({
   vendor: z.string().trim().max(200).optional(),
   receiptNote: z.string().trim().max(2000).optional(),
   incurredOn: dateOnly.optional(),
+  quantity: z.number().positive().max(1_000_000).nullable().optional(),
+  unitRateCents: z.number().int().min(0).max(2147483647).nullable().optional(),
+  unit: z.string().trim().max(32).optional(),
+  changeOrderId: z.guid().nullable().optional(),
 }).strict();
 
 export const expenseReceiptSchema = z.object({
@@ -89,6 +97,8 @@ export const expensesController = {
       category: body.category, paymentResponsibility: body.paymentResponsibility,
       vendor: body.vendor, receiptNote: body.receiptNote,
       incurredOn: toIncurredDate(body.incurredOn),
+      quantity: body.quantity, unitRateCents: body.unitRateCents,
+      unit: body.unit, changeOrderId: body.changeOrderId,
     }));
   },
   async update(req: Request, res: Response) {

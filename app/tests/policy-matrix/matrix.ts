@@ -629,6 +629,17 @@ export const POLICY_MATRIX: TableDeclaration[] = [
     pendingReason: "S077 operator run ledger: owner/admin SELECT, org-match INSERT/UPDATE for cron spec identities; behavioral coverage in app/tests/operations.rls.integration.ts, matrix cells pending.",
   },
   {
+    table: "beta_tenant_lifecycle_events",
+    rls: true,
+    forceRls: true,
+    policies: [
+      { name: "beta_tenant_lifecycle_insert_policy", cmd: "INSERT", permissive: "PERMISSIVE", roles: ["public"] },
+      { name: "beta_tenant_lifecycle_select_policy", cmd: "SELECT", permissive: "PERMISSIVE", roles: ["public"] },
+    ],
+    coverage: "pending",
+    pendingReason: "S092 beta lifecycle surface (dark, Dec 31); policy inventory declared, behavioral cells pending.",
+  },
+  {
     table: "billing_milestones",
     rls: true,
     forceRls: true,
@@ -1922,6 +1933,29 @@ export const POLICY_MATRIX: TableDeclaration[] = [
     ],
     coverage: "pending",
     pendingReason: "Costbook/catalog/reference surface; policy inventory declared, behavioral cells pending (money/token/tenant surfaces prioritized).",
+  },
+  {
+    table: "support_feedback_events",
+    rls: true,
+    forceRls: true,
+    policies: [
+      { name: "support_feedback_events_insert_policy", cmd: "INSERT", permissive: "PERMISSIVE", roles: ["public"] },
+      { name: "support_feedback_events_select_policy", cmd: "SELECT", permissive: "PERMISSIVE", roles: ["public"] },
+    ],
+    coverage: "pending",
+    pendingReason: "S093 feedback triage audit (dark, Dec 31); policy inventory declared, behavioral cells pending.",
+  },
+  {
+    table: "support_feedback_items",
+    rls: true,
+    forceRls: true,
+    policies: [
+      { name: "support_feedback_insert_policy", cmd: "INSERT", permissive: "PERMISSIVE", roles: ["public"] },
+      { name: "support_feedback_select_policy", cmd: "SELECT", permissive: "PERMISSIVE", roles: ["public"] },
+      { name: "support_feedback_update_policy", cmd: "UPDATE", permissive: "PERMISSIVE", roles: ["public"] },
+    ],
+    coverage: "pending",
+    pendingReason: "S093 feedback queue (dark, Dec 31); policy inventory declared, behavioral cells pending.",
   },
   {
     table: "saved_views",
