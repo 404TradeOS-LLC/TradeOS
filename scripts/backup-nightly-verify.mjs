@@ -548,6 +548,7 @@ function openPsqlSession(psqlBin, env) {
   const lines = [];
   const waiters = [];
   let closed = false;
+  let exitInfo = "no-exit-info";
   child.stdout.setEncoding("utf8");
   child.stdout.on("data", (chunk) => {
     buffer += chunk;
@@ -558,12 +559,14 @@ function openPsqlSession(psqlBin, env) {
     }
     while (waiters.length > 0 && lines.length > 0) waiters.shift()();
   });
-  child.on("close", () => {
+  child.on("close", (code, signal) => {
     closed = true;
+    exitInfo = `exit=${code ?? "null"} signal=${signal ?? "none"} stderrBytes=${stderrText.length}`;
     while (waiters.length > 0) waiters.shift()();
   });
-  child.on("error", () => {
+  child.on("error", (err) => {
     closed = true;
+    exitInfo = `spawn-error=${err?.code ?? "unknown"} stderrBytes=${stderrText.length}`;
     while (waiters.length > 0) waiters.shift()();
   });
 
@@ -577,7 +580,7 @@ function openPsqlSession(psqlBin, env) {
         if (line === SENTINEL) return { ok: true, lines: collected };
         collected.push(line);
       }
-      if (closed) return { ok: false, reason: `psql session ended unexpectedly (${classifyPsqlStderr(stderrText)})` };
+      if (closed) return { ok: false, reason: `psql session ended unexpectedly (${classifyPsqlStderr(stderrText)}; ${exitInfo})` };
       const remaining = deadline - Date.now();
       if (remaining <= 0) return { ok: false, reason: "psql query timed out" };
       await Promise.race([
