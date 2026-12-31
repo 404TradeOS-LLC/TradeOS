@@ -269,3 +269,58 @@ describe("S087 operational action certification", () => {
     expect(report.tools[0].blockers.join(" ")).toMatch(/uncertifiable/);
   });
 });
+
+describe("review-hardening regressions", () => {
+  it("S085 rejects impossible/non-ISO dates and every duplicate occurrence", () => {
+    const impossible = auditDocumentedProvenancePilot(
+      [{ ...documentedEntry, sourceDate: "2026-02-30", retrievedAt: "2026-03-03T00:00:00.000Z", reviewedAt: "2026-03-04T00:00:00.000Z" }],
+      { env: ON, now: NOW },
+    );
+    expect(impossible.verdicts[0].status).toBe("unverified-legacy");
+    const nonIso = auditDocumentedProvenancePilot(
+      [{ ...documentedEntry, sourceDate: "1", retrievedAt: "2", reviewedAt: "3" }],
+      { env: ON, now: NOW },
+    );
+    expect(nonIso.pilotReady).toBe(false);
+    expect(nonIso.counts.documented).toBe(0);
+    const dup = auditDocumentedProvenancePilot([documentedEntry, { ...documentedEntry }], {
+      env: ON,
+      now: NOW,
+    });
+    expect(dup.counts.documented).toBe(0);
+    expect(dup.verdicts.every((v) => v.gaps.join(" ").includes("duplicate"))).toBe(true);
+  });
+
+  it("S086 post-approval edits and explanation changes invalidate approval", () => {
+    const plan = buildGovernedEstimateActionPlan(planInput);
+    const base = {
+      env: EST_ON,
+      permissionAllowed: true,
+      approval: { approvedBy: "Billy", approvedAt: NOW.toISOString(), planHash: plan.planHash },
+      estimateStatus: "draft",
+      currentEstimateVersion: 3,
+    };
+    const tamperedTotal = { ...plan, totalCents: 999999 };
+    expect(decideGovernedEstimateApply(tamperedTotal, base).denial).toBe("plan_content_mismatch");
+    const tamperedLine = {
+      ...plan,
+      lines: plan.lines.map((l) => ({ ...l, unitPriceCents: 999999 })),
+    };
+    expect(decideGovernedEstimateApply(tamperedLine, base).denial).toBe("plan_content_mismatch");
+    const reExplained = buildGovernedEstimateActionPlan({
+      ...planInput,
+      lines: [{ ...planInput.lines[0], explanation: "Different explanation." }],
+    });
+    expect(reExplained.planHash).not.toBe(plan.planHash);
+    expect(decideGovernedEstimateApply(reExplained, base).denial).toBe("approval_plan_mismatch");
+  });
+
+  it("S086 overflow totals are never applyable", () => {
+    const plan = buildGovernedEstimateActionPlan({
+      ...planInput,
+      lines: [{ ...planInput.lines[0], quantity: 1e308, unitPriceCents: 100 }],
+    });
+    expect(plan.applyableAfterApproval).toBe(false);
+    expect(plan.totalCents).toBeNull();
+  });
+});

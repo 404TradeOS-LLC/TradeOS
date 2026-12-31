@@ -99,23 +99,38 @@ const CONFIDENCE_SET: ReadonlySet<string> = new Set<CostbookCandidateConfidence>
   "high",
 ]);
 
-function parseDate(value: string | undefined): number | null {
-  if (!value || !value.trim()) return null;
-  const time = Date.parse(value);
+// Strict ISO parsing: Date.parse alone normalizes impossible calendar
+// dates (2026-02-30 -> Mar 2) and accepts non-ISO strings, either of
+// which would fabricate provenance. Components are validated for real.
+function parseIsoCalendarDate(value: string | undefined): number | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value?.trim() ?? "");
+  if (!match) return null;
+  const [year, month, day] = [Number(match[1]), Number(match[2]), Number(match[3])];
+  const date = new Date(Date.UTC(year, month - 1, day));
+  return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day
+    ? date.getTime()
+    : null;
+}
+
+function parseIsoTimestamp(value: string | undefined): number | null {
+  const trimmed = value?.trim() ?? "";
+  const match = /^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2}):(\d{2})(\.\d+)?(Z|[+-]\d{2}:\d{2})$/.exec(trimmed);
+  if (!match || parseIsoCalendarDate(match[1]) === null) return null;
+  if (Number(match[2]) > 23 || Number(match[3]) > 59 || Number(match[4]) > 60) return null;
+  const time = Date.parse(trimmed);
   return Number.isFinite(time) ? time : null;
 }
 
 function auditEntry(
   entry: DocumentedProvenancePilotEntry,
   nowMs: number,
-  seenIds: Set<string>,
+  duplicateIds: ReadonlySet<string>,
 ): DocumentedProvenancePilotVerdict {
   const gaps: string[] = [];
   const claimed = normalizeCostDataProvenanceStatus(entry.provenanceStatus);
 
   if (!entry.id?.trim()) gaps.push("id is required");
-  else if (seenIds.has(entry.id)) gaps.push(`duplicate pilot id: ${entry.id}`);
-  else seenIds.add(entry.id);
+  else if (duplicateIds.has(entry.id)) gaps.push(`duplicate pilot id: ${entry.id}`);
   if (entry.kind !== "item" && entry.kind !== "assembly") gaps.push("kind must be item or assembly");
   if (!entry.name?.trim()) gaps.push("name is required");
   if (!entry.unitOfMeasure?.trim()) gaps.push("unitOfMeasure is required");
@@ -138,12 +153,12 @@ function auditEntry(
   }
   if (!entry.reviewedBy?.trim()) gaps.push("reviewedBy (named reviewer) is required");
 
-  const sourceMs = parseDate(entry.sourceDate);
-  const retrievedMs = parseDate(entry.retrievedAt);
-  const reviewedMs = parseDate(entry.reviewedAt);
-  if (sourceMs === null) gaps.push("sourceDate must be a valid date");
-  if (retrievedMs === null) gaps.push("retrievedAt must be a valid timestamp");
-  if (reviewedMs === null) gaps.push("reviewedAt must be a valid timestamp");
+  const sourceMs = parseIsoCalendarDate(entry.sourceDate);
+  const retrievedMs = parseIsoTimestamp(entry.retrievedAt);
+  const reviewedMs = parseIsoTimestamp(entry.reviewedAt);
+  if (sourceMs === null) gaps.push("sourceDate must be a valid ISO calendar date");
+  if (retrievedMs === null) gaps.push("retrievedAt must be a valid ISO timestamp");
+  if (reviewedMs === null) gaps.push("reviewedAt must be a valid ISO timestamp");
   if (sourceMs !== null && retrievedMs !== null && sourceMs > retrievedMs) {
     gaps.push("sourceDate cannot be after retrievedAt");
   }
@@ -171,8 +186,13 @@ export function auditDocumentedProvenancePilot(
   const enabled = isDocumentedProvenancePilotEnabled(options.env ?? process.env);
   const minimumPilotSize = Math.max(1, options.minimumPilotSize ?? 1);
   const nowMs = (options.now ?? new Date()).getTime();
-  const seenIds = new Set<string>();
-  const verdicts = entries.map((entry) => auditEntry(entry, nowMs, seenIds));
+  // Every occurrence of a duplicated id fails, including the first.
+  const idCounts = new Map<string, number>();
+  for (const entry of entries) {
+    if (entry.id?.trim()) idCounts.set(entry.id, (idCounts.get(entry.id) ?? 0) + 1);
+  }
+  const duplicateIds = new Set([...idCounts].filter(([, count]) => count > 1).map(([id]) => id));
+  const verdicts = entries.map((entry) => auditEntry(entry, nowMs, duplicateIds));
   const counts = {
     total: verdicts.length,
     documented: verdicts.filter((v) => v.status === "documented").length,

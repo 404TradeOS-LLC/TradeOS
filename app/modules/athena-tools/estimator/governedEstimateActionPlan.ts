@@ -95,6 +95,7 @@ function canonicalPlanJson(input: GovernedEstimateActionPlanInput): string {
       unitOfMeasure: line.unitOfMeasure,
       unitPriceCents: line.unitPriceCents,
       provenanceStatus: normalizeCostDataProvenanceStatus(line.provenanceStatus),
+      explanation: line.explanation,
     })),
   });
 }
@@ -119,15 +120,18 @@ export function buildGovernedEstimateActionPlan(
     }
     const priced =
       line.unitPriceCents !== null && Number.isInteger(line.unitPriceCents) && line.unitPriceCents > 0;
-    return {
-      ...line,
-      provenanceStatus,
-      lineTotalCents:
-        priced && Number.isFinite(line.quantity) && line.quantity > 0
-          ? Math.round(line.quantity * (line.unitPriceCents as number))
-          : null,
-      blockers,
-    };
+    const rawTotal =
+      priced && Number.isFinite(line.quantity) && line.quantity > 0
+        ? Math.round(line.quantity * (line.unitPriceCents as number))
+        : null;
+    // Money bounds: a non-finite or unsafe-integer total is never an
+    // approvable amount, however finite the individual inputs were.
+    const lineTotalCents =
+      rawTotal !== null && Number.isSafeInteger(rawTotal) && rawTotal > 0 ? rawTotal : null;
+    if (priced && lineTotalCents === null) {
+      blockers.push("line total is outside supported money bounds");
+    }
+    return { ...line, provenanceStatus, lineTotalCents, blockers };
   });
   const blockedLineCount = lines.filter((line) => line.blockers.length > 0).length;
   return {
@@ -137,10 +141,11 @@ export function buildGovernedEstimateActionPlan(
     estimateId: input.estimateId,
     expectedEstimateVersion: input.expectedEstimateVersion,
     lines,
-    totalCents:
-      lines.length > 0 && lines.every((line) => line.lineTotalCents !== null)
-        ? lines.reduce((sum, line) => sum + (line.lineTotalCents as number), 0)
-        : null,
+    totalCents: (() => {
+      if (lines.length === 0 || lines.some((line) => line.lineTotalCents === null)) return null;
+      const total = lines.reduce((sum, line) => sum + (line.lineTotalCents as number), 0);
+      return Number.isSafeInteger(total) && total > 0 ? total : null;
+    })(),
     approvalRequired: true,
     applyableAfterApproval: lines.length > 0 && blockedLineCount === 0,
     audit: {
@@ -158,6 +163,7 @@ export type GovernedEstimateApplyDenial =
   | "plan_not_applyable"
   | "approval_missing"
   | "approval_plan_mismatch"
+  | "plan_content_mismatch"
   | "estimate_not_draft"
   | "estimate_version_stale"
   | "already_applied";
@@ -206,7 +212,26 @@ export function decideGovernedEstimateApply(
 
   if (!isGovernedEstimateActionsEnabled(context.env ?? process.env)) return deny("flag_disabled");
   if (!context.permissionAllowed) return deny("permission_denied");
-  if (!plan.applyableAfterApproval || plan.totalCents === null) return deny("plan_not_applyable");
+  // Revalidate contents, never trust stored derived fields: the plan
+  // object is mutable, so rebuild it from its own lines and require the
+  // hash, idempotency key, totals, and eligibility to reproduce exactly.
+  // Any post-approval edit (lines, explanation, totals, target) fails here.
+  const rebuilt = buildGovernedEstimateActionPlan({
+    orgId: plan.orgId,
+    actorUserId: plan.audit.actorUserId,
+    estimateId: plan.estimateId,
+    expectedEstimateVersion: plan.expectedEstimateVersion,
+    lines: plan.lines,
+  });
+  if (
+    rebuilt.planHash !== plan.planHash ||
+    rebuilt.idempotencyKey !== plan.idempotencyKey ||
+    rebuilt.totalCents !== plan.totalCents ||
+    rebuilt.applyableAfterApproval !== plan.applyableAfterApproval
+  ) {
+    return deny("plan_content_mismatch");
+  }
+  if (!rebuilt.applyableAfterApproval || rebuilt.totalCents === null) return deny("plan_not_applyable");
   if (!context.approval?.approvedBy?.trim() || !context.approval.approvedAt?.trim()) {
     return deny("approval_missing");
   }
@@ -223,7 +248,7 @@ export function decideGovernedEstimateApply(
       estimateId: plan.estimateId,
       expectedEstimateVersion: plan.expectedEstimateVersion,
       idempotencyKey: plan.idempotencyKey,
-      totalCents: plan.totalCents,
+      totalCents: rebuilt.totalCents,
       approvedBy: context.approval.approvedBy,
     },
     audit: { action: "athena.estimate_action.apply_decided", planHash: plan.planHash, allowed: true },
