@@ -5,6 +5,7 @@ const GENERATED_PROJECT_FILE_OBJECT_PATTERN =
 export interface ProjectFileStorageRecord {
   id: string;
   storagePath?: string | null;
+  fileUrl?: string | null;
 }
 
 export interface StorageMutationResult {
@@ -30,6 +31,86 @@ export function isGeneratedProjectFileStoragePath(projectId: string, storagePath
   const prefix = `${projectId}/`;
   if (!storagePath.startsWith(prefix)) return false;
   return GENERATED_PROJECT_FILE_OBJECT_PATTERN.test(storagePath.slice(prefix.length));
+}
+
+// S075 legacy records: rows created before storagePath metadata carry only a
+// fileUrl. When that URL points into the private project-files bucket, the
+// object path embedded in it is the record's storage location — it must be
+// served/deleted through the same pinned-path checks as managed rows, never
+// rendered as a direct (guessed/public/signed) storage URL.
+const PROJECT_FILES_OBJECT_PATH_PATTERN =
+  /^\/storage\/v1\/object\/(?:public|authenticated|sign)\/project-files\/(.+)$/;
+
+export function extractProjectFilesBucketPath(fileUrl: string | null | undefined): string | null {
+  if (!fileUrl) return null;
+  let url: URL;
+  try {
+    url = new URL(fileUrl);
+  } catch {
+    return null;
+  }
+  const match = PROJECT_FILES_OBJECT_PATH_PATTERN.exec(url.pathname);
+  if (!match) return null;
+  try {
+    return decodeURIComponent(match[1]);
+  } catch {
+    return match[1];
+  }
+}
+
+function isTrustedLegacyStorageUrl(fileUrl: string): boolean {
+  // Origin-pinned to this deployment's configured Supabase project (same
+  // rule as backend metadata-create containment): a legacy URL naming a
+  // different Supabase project must never resolve against the local bucket,
+  // and a missing/invalid configuration fails closed.
+  const configured = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  if (!configured) return false;
+  let expectedOrigin: string;
+  let url: URL;
+  try {
+    expectedOrigin = new URL(configured).origin;
+    url = new URL(fileUrl);
+  } catch {
+    return false;
+  }
+  return (
+    url.protocol === "https:" &&
+    !url.username &&
+    !url.password &&
+    url.origin === expectedOrigin
+  );
+}
+
+export type ProjectFileStorageResolution =
+  | { kind: "managed"; storagePath: string }
+  | { kind: "unexpected-path" }
+  | { kind: "no-storage-path" };
+
+// Single resolution rule for read (proxy) and delete: a managed storagePath
+// wins; a legacy bucket URL resolves only when it is a trusted Supabase URL
+// naming a generated object inside this project's namespace. Bucket-shaped
+// URLs that are cross-project, malformed, or untrusted are unexpected-path
+// (fail closed, never removed, never rendered direct); genuinely external
+// legacy URLs have no storage object to manage.
+export function resolveProjectFileStorage(
+  projectId: string,
+  file: { storagePath?: string | null; fileUrl?: string | null }
+): ProjectFileStorageResolution {
+  if (file.storagePath) {
+    return isGeneratedProjectFileStoragePath(projectId, file.storagePath)
+      ? { kind: "managed", storagePath: file.storagePath }
+      : { kind: "unexpected-path" };
+  }
+  const legacyPath = extractProjectFilesBucketPath(file.fileUrl);
+  if (legacyPath === null) return { kind: "no-storage-path" };
+  if (
+    file.fileUrl &&
+    isTrustedLegacyStorageUrl(file.fileUrl) &&
+    isGeneratedProjectFileStoragePath(projectId, legacyPath)
+  ) {
+    return { kind: "managed", storagePath: legacyPath };
+  }
+  return { kind: "unexpected-path" };
 }
 
 async function removeStorageOrThrow(
@@ -92,12 +173,10 @@ export async function deleteAuthorizedProjectFileStorage(options: {
 
   await options.deleteMetadata();
 
-  if (!projectFile.storagePath) {
-    return { removed: false, reason: "no-storage-path" };
-  }
-  if (!isGeneratedProjectFileStoragePath(options.projectId, projectFile.storagePath)) {
-    return { removed: false, reason: "unexpected-path" };
+  const resolution = resolveProjectFileStorage(options.projectId, projectFile);
+  if (resolution.kind !== "managed") {
+    return { removed: false, reason: resolution.kind };
   }
 
-  return removeStorageOrThrow(projectFile.storagePath, options.removeStorage);
+  return removeStorageOrThrow(resolution.storagePath, options.removeStorage);
 }

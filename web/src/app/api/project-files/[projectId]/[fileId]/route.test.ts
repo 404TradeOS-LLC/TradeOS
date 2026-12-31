@@ -10,6 +10,10 @@ import * as storageVisibility from "../../../../../lib/storage-visibility.ts";
 // project-files proxy must 401/404 before any service-role Storage touch.
 // Same vm-load pattern as the job-expense-receipts route tests.
 
+// Legacy bucket URLs resolve only against this deployment's configured
+// Supabase origin (S075); the legacy fixtures below use example.supabase.co.
+process.env.NEXT_PUBLIC_SUPABASE_URL = "https://example.supabase.co";
+
 const PROJECT = "11111111-1111-4111-8111-111111111111";
 const FILE = "22222222-2222-4222-8222-222222222222";
 const OBJECT = "33333333-3333-4333-8333-333333333333";
@@ -123,4 +127,87 @@ test("authorized project file downloads from the exact pinned path, private no-s
   assert.equal(result.headers.get("Cache-Control"), "private, no-store");
   assert.ok(route.calls.includes("bucket:project-files"));
   assert.ok(route.calls.includes("download:" + storagePath));
+});
+
+test("legacy same-project bucket record serves the exact derived path via proxy (S075)", async () => {
+  const route = await loadRoute({
+    token: "auth",
+    files: [{
+      id: FILE,
+      storagePath: null,
+      fileUrl: `https://example.supabase.co/storage/v1/object/public/project-files/${storagePath}`,
+      fileType: "document",
+      fileName: "contract.pdf",
+    }],
+  });
+  const result = await route.get();
+  assert.equal(result.status, 200);
+  assert.equal(result.headers.get("Cache-Control"), "private, no-store");
+  assert.ok(route.calls.includes("download:" + storagePath));
+});
+
+test("legacy cross-project bucket record never reaches Storage (S075)", async () => {
+  const route = await loadRoute({
+    token: "auth",
+    files: [{
+      id: FILE,
+      storagePath: null,
+      fileUrl:
+        "https://example.supabase.co/storage/v1/object/public/project-files/" +
+        `99999999-9999-4999-8999-999999999999/${OBJECT}-contract.pdf`,
+      fileType: "document",
+      fileName: "contract.pdf",
+    }],
+  });
+  const result = await route.get();
+  assert.equal(result.status, 404);
+  assert.equal(route.calls.includes("storage-admin"), false);
+});
+
+test("legacy bucket record on an untrusted host never reaches Storage (S075)", async () => {
+  const route = await loadRoute({
+    token: "auth",
+    files: [{
+      id: FILE,
+      storagePath: null,
+      fileUrl: `https://evil.example/storage/v1/object/public/project-files/${storagePath}`,
+      fileType: "document",
+      fileName: "contract.pdf",
+    }],
+  });
+  const result = await route.get();
+  assert.equal(result.status, 404);
+  assert.equal(route.calls.includes("storage-admin"), false);
+});
+
+test("external legacy record is not served by the proxy (S075)", async () => {
+  const route = await loadRoute({
+    token: "auth",
+    files: [{
+      id: FILE,
+      storagePath: null,
+      fileUrl: "https://legacy.example/customer-document.pdf",
+      fileType: "document",
+      fileName: "contract.pdf",
+    }],
+  });
+  const result = await route.get();
+  assert.equal(result.status, 404);
+  assert.equal(route.calls.includes("storage-admin"), false);
+});
+
+test("legacy bucket record from another Supabase project never reaches Storage (S075)", async () => {
+  const route = await loadRoute({
+    token: "auth",
+    files: [{
+      id: FILE,
+      storagePath: null,
+      fileUrl: `https://otherproject.supabase.co/storage/v1/object/public/project-files/${storagePath}`,
+      fileType: "document",
+      fileName: "contract.pdf",
+    }],
+  });
+  const result = await route.get();
+  assert.equal(result.status, 404);
+  assert.equal(route.calls.includes("storage-admin"), false);
 });
