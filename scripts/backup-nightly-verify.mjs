@@ -489,12 +489,24 @@ export function compareCounts(expectedPayload, actualPayload) {
 
 const SENTINEL = "__BACKUP_SNAPSHOT_SENTINEL__";
 
-function cleanPgEnv(databaseUrl) {
+export function cleanPgEnv(databaseUrl) {
   const env = { ...process.env };
   for (const name of PG_OVERRIDE_VARS) delete env[name];
-  // libpq accepts a full URI in PGDATABASE; credentials stay out of argv.
-  env.PGDATABASE = databaseUrl;
-  env.PGCONNECT_TIMEOUT = "15";
+  // Discrete libpq variables, parsed from the validated URL.
+  // Credentials stay in the child environment, never in argv.
+  const url = new URL(String(databaseUrl ?? "").trim());
+  env.PGHOST = url.hostname;
+  env.PGPORT = url.port || "5432";
+  env.PGUSER = decodeURIComponent(url.username);
+  env.PGPASSWORD = decodeURIComponent(url.password);
+  env.PGDATABASE = decodeURIComponent(url.pathname.replace(/^\//, "")) || "postgres";
+  const sslmode = url.searchParams.get("sslmode");
+  if (sslmode) env.PGSSLMODE = sslmode;
+  const sslrootcert = url.searchParams.get("sslrootcert");
+  if (sslrootcert) env.PGSSLROOTCERT = sslrootcert;
+  const appName = url.searchParams.get("application_name");
+  if (appName) env.PGAPPNAME = appName;
+  env.PGCONNECT_TIMEOUT = url.searchParams.get("connect_timeout") || "15";
   return env;
 }
 

@@ -8,6 +8,7 @@ import yaml from "js-yaml";
 import {
   COUNT_TABLES,
   classifyPsqlStderr,
+  cleanPgEnv,
   classifyRestoreStderr,
   compareCounts,
   freshnessReport,
@@ -568,4 +569,14 @@ test("classifyPsqlStderr: categories only, never raw text", () => {
   assert.equal(classifyPsqlStderr("psql: error: FATAL: password authentication failed for user \"x\""), "password-authentication-failed");
   assert.equal(classifyPsqlStderr("could not connect to server: Connection refused"), "could-not-connect");
   assert.equal(classifyPsqlStderr("something else entirely"), "unknown");
+});
+
+test("cleanPgEnv: discrete libpq variables, no URI in PGDATABASE", () => {
+  const env = cleanPgEnv("  postgres://user%40ref:p%40ss@aws-0-us-east-2.pooler.supabase.com:5432/postgres?sslmode=require\n");
+  assert.equal(env.PGHOST, "aws-0-us-east-2.pooler.supabase.com");
+  assert.equal(env.PGPORT, "5432");
+  assert.equal(env.PGUSER, "user@ref");
+  assert.equal(env.PGPASSWORD, "p@ss");
+  assert.equal(env.PGDATABASE, "postgres");
+  assert.equal(env.PGSSLMODE, "require");
 });
