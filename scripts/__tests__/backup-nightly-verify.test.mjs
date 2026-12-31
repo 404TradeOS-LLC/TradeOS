@@ -571,7 +571,13 @@ test("classifyPsqlStderr: categories only, never raw text", () => {
   assert.equal(classifyPsqlStderr("something else entirely"), "unknown");
 });
 
-test("cleanPgEnv: postgres:// scheme and whitespace normalized for libpq", () => {
-  assert.equal(cleanPgEnv("  postgres://u:p@h:5432/postgres\n").PGDATABASE, "postgresql://u:p@h:5432/postgres");
-  assert.equal(cleanPgEnv("postgresql://u:p@h:5432/postgres").PGDATABASE, "postgresql://u:p@h:5432/postgres");
+test("cleanPgEnv: discrete libpq variables, no URI in PGDATABASE", () => {
+  const env = cleanPgEnv("  postgres://user%40ref:p%40ss@aws-0-us-east-2.pooler.supabase.com:5432/postgres?sslmode=require
+");
+  assert.equal(env.PGHOST, "aws-0-us-east-2.pooler.supabase.com");
+  assert.equal(env.PGPORT, "5432");
+  assert.equal(env.PGUSER, "user@ref");
+  assert.equal(env.PGPASSWORD, "p@ss");
+  assert.equal(env.PGDATABASE, "postgres");
+  assert.equal(env.PGSSLMODE, "require");
 });
