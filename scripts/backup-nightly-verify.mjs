@@ -423,7 +423,7 @@ export function classifyRestoreStderr(text, exitCode) {
     } else {
       fatal += 1;
       categories["unexpected-error"] = (categories["unexpected-error"] ?? 0) + 1;
-      if (unexpectedTemplates.length < 5) unexpectedTemplates.push(safePsqlStderrTemplate(message));
+      if (unexpectedTemplates.length < 5) unexpectedTemplates.push(safePsqlStderrTemplate(message.split(":")[0]));
     }
   }
 
