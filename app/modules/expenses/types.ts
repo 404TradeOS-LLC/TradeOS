@@ -25,6 +25,12 @@ export interface JobExpenseDTO {
   receiptContentType: ReceiptContentType | null;
   receiptSizeBytes: number | null;
   incurredOn: string;
+  // S089 remainder: quantity/rate detail and approved change-order
+  // attribution. Null/empty on amount-only legacy rows.
+  quantity: number | null;
+  unitRateCents: number | null;
+  unit: string;
+  changeOrderId: string | null;
   createdById: string;
   createdAt: string;
   updatedAt: string;
@@ -46,6 +52,10 @@ export interface CreateJobExpenseInput {
   vendor?: string;
   receiptNote?: string;
   incurredOn: Date;
+  quantity?: number | null;
+  unitRateCents?: number | null;
+  unit?: string;
+  changeOrderId?: string | null;
 }
 
 export interface UpdateJobExpenseInput {
@@ -60,6 +70,10 @@ export interface UpdateJobExpenseInput {
   vendor?: string;
   receiptNote?: string;
   incurredOn?: Date;
+  quantity?: number | null;
+  unitRateCents?: number | null;
+  unit?: string;
+  changeOrderId?: string | null;
 }
 
 export interface AttachJobExpenseReceiptInput {
@@ -89,8 +103,13 @@ export interface JobCostSummaryDTO {
   actualCents: number;
   customerPaidCents: number;
   byCategoryCents: Record<string, number>;
+  // Approved change-order attributed actuals (subset of actualCents).
+  changeOrderActualCents: number;
   estimatedCents: number | null;
   estimateId: string | null;
+  // Estimate-vs-actual variance is TOTAL-ONLY by scope decision
+  // (Billy Dec 31 2026, Forge recommendation): no per-category or
+  // per-line estimate variance is computed or implied.
   varianceCents: number | null;
   // Recorded job costs cannot by themselves establish earned revenue/profit.
   recognizedRevenueCents: null;

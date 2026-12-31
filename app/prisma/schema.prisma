@@ -61,6 +61,9 @@ model Organization {
   jobCrewAssignments JobCrewAssignment[]
   siteVisitCrewAssignments SiteVisitCrewAssignment[]
   jobExpenses    JobExpense[]
+  betaTenantLifecycleEvents BetaTenantLifecycleEvent[]
+  supportFeedbackItems SupportFeedbackItem[]
+  supportFeedbackEvents SupportFeedbackEvent[]
   jobExpenseEvents JobExpenseEvent[]
   codesJobAssessments CodesJobAssessment[]
   permitTasks    CodesPermitTask[]
@@ -309,6 +312,10 @@ model AppUser {
   attachments   Attachment[]
   comments      Comment[]
   fieldSyncRecordsSubmitted FieldSyncRecord[] @relation("FieldSyncSubmittedBy")
+  betaTenantLifecycleEvents BetaTenantLifecycleEvent[] @relation("BetaLifecycleActor")
+  reportedSupportFeedback SupportFeedbackItem[] @relation("SupportFeedbackReporter")
+  ownedSupportFeedback SupportFeedbackItem[] @relation("SupportFeedbackOwner")
+  supportFeedbackEvents SupportFeedbackEvent[] @relation("SupportFeedbackEventActor")
   fieldSyncRecordsReviewed FieldSyncRecord[] @relation("FieldSyncReviewedBy")
   savedViews    SavedView[]
   recentItems   RecentItem[]
@@ -1388,6 +1395,7 @@ model ChangeOrder {
   lineItems ChangeOrderLineItem[]
   billings  ChangeOrderBilling[]
   billingMilestones BillingMilestone[]
+  jobExpenses JobExpense[]
 
   @@unique([projectId, coNumber])
   @@map("change_orders")
@@ -1999,6 +2007,10 @@ model JobExpense {
   createdById           String   @map("created_by_id")
   createdAt             DateTime @default(now()) @map("created_at")
   updatedAt             DateTime @default(now()) @updatedAt @map("updated_at")
+  quantity              Decimal? @db.Decimal(14, 4)
+  unitRateCents         Int?     @map("unit_rate_cents")
+  unit                  String   @default("")
+  changeOrderId         String?  @map("change_order_id")
   voidedAt              DateTime? @map("voided_at")
   voidedById            String?  @map("voided_by_id") @db.Uuid
   voidReason            String   @default("") @map("void_reason")
@@ -2007,12 +2019,14 @@ model JobExpense {
   job          Job          @relation(fields: [jobId], references: [id], onDelete: Cascade)
   createdBy    AppUser      @relation("JobExpenseCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
   voidedBy AppUser? @relation("JobExpenseVoidedBy", fields: [voidedById], references: [id], onDelete: Restrict)
+  changeOrder ChangeOrder? @relation(fields: [changeOrderId], references: [id], onDelete: SetNull)
   events       JobExpenseEvent[]
 
   @@unique([orgId, jobId, idempotencyKey], map: "job_expenses_org_job_idempotency_key_idx")
   @@index([orgId, jobId], map: "job_expenses_org_job_idx")
   @@index([orgId, jobId, voidedAt], map: "job_expenses_org_job_voided_idx")
   @@index([jobId, incurredOn(sort: Desc)], map: "job_expenses_job_incurred_idx")
+  @@index([changeOrderId], map: "job_expenses_change_order_idx")
   @@map("job_expenses")
 }
 
@@ -3800,4 +3814,70 @@ model AbcCatalogSyncState {
   lastSuccessfulRun AbcCatalogSyncRun? @relation("AbcCatalogSyncStateLastSuccessfulRun", fields: [lastSuccessfulRunId], references: [id], onDelete: SetNull)
 
   @@map("abc_catalog_sync_state")
+}
+
+// S092 beta tenant lifecycle tooling (dark, 2026-12-31): append-only
+// lifecycle step record for the caller's own org. Suspension/offboarding
+// are recorded states here, never an auth/production mutation.
+model BetaTenantLifecycleEvent {
+  id          String   @id @default(uuid())
+  orgId       String   @map("org_id")
+  actorUserId String   @map("actor_user_id")
+  step        String
+  status      String
+  note        String   @default("")
+  detailJson  Json     @default("{}") @map("detail_json")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  organization Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  actor        AppUser      @relation("BetaLifecycleActor", fields: [actorUserId], references: [id], onDelete: Restrict)
+
+  @@index([orgId, createdAt(sort: Desc)], map: "beta_tenant_lifecycle_org_created_idx")
+  @@map("beta_tenant_lifecycle_events")
+}
+
+// S093 in-product feedback / support triage (dark, 2026-12-31).
+// Diagnostics are stored only with explicit consent and only allowlisted
+// keys (service-enforced); no secrets or customer data.
+model SupportFeedbackItem {
+  id                 String    @id @default(uuid())
+  orgId              String    @map("org_id")
+  reporterUserId     String    @map("reporter_user_id")
+  severity           String
+  category           String
+  workflowLocation   String    @map("workflow_location")
+  message            String
+  diagnosticsConsent Boolean   @default(false) @map("diagnostics_consent")
+  diagnosticsJson    Json?     @map("diagnostics_json")
+  status             String    @default("open")
+  ownerUserId        String?   @map("owner_user_id")
+  resolution         String    @default("")
+  escalationDueAt    DateTime? @map("escalation_due_at")
+  createdAt          DateTime  @default(now()) @map("created_at")
+  updatedAt          DateTime  @updatedAt @map("updated_at")
+
+  organization Organization           @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  reporter     AppUser                @relation("SupportFeedbackReporter", fields: [reporterUserId], references: [id], onDelete: Restrict)
+  owner        AppUser?               @relation("SupportFeedbackOwner", fields: [ownerUserId], references: [id], onDelete: SetNull)
+  events       SupportFeedbackEvent[]
+
+  @@index([orgId, status, createdAt(sort: Desc)], map: "support_feedback_org_status_created_idx")
+  @@map("support_feedback_items")
+}
+
+model SupportFeedbackEvent {
+  id          String   @id @default(uuid())
+  orgId       String   @map("org_id")
+  feedbackId  String   @map("feedback_id")
+  actorUserId String   @map("actor_user_id")
+  eventType   String   @map("event_type")
+  payloadJson Json     @default("{}") @map("payload_json")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  organization Organization        @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  feedback     SupportFeedbackItem @relation(fields: [feedbackId], references: [id], onDelete: Cascade)
+  actor        AppUser             @relation("SupportFeedbackEventActor", fields: [actorUserId], references: [id], onDelete: Restrict)
+
+  @@index([orgId, feedbackId, createdAt], map: "support_feedback_events_org_feedback_idx")
+  @@map("support_feedback_events")
 }
