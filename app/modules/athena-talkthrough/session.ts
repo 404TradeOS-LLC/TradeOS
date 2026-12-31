@@ -146,10 +146,18 @@ const WORD_NUMBERS: Record<string, number> = {
   seventy: 70, eighty: 80, ninety: 90,
 };
 const WORD_NUMBER_PATTERN =
-  "(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[- ](?:one|two|three|four|five|six|seven|eight|nine))?";
+  "(?:(?:one|two|three|four|five|six|seven|eight|nine) hundred(?: (?:and )?(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[- ](?:one|two|three|four|five|six|seven|eight|nine))?| (?:and )?(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen))?|zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[- ](?:one|two|three|four|five|six|seven|eight|nine))?";
 
 function parseWordNumber(raw: string): number | null {
-  const parts = raw.toLowerCase().split(/[- ]+/).filter(Boolean);
+  const parts = raw.toLowerCase().split(/[- ]+/).filter((part) => part && part !== "and");
+  if (parts[1] === "hundred") {
+    const hundreds = WORD_NUMBERS[parts[0]];
+    if (hundreds === undefined) return null;
+    const rest = parts.slice(2);
+    if (rest.length === 0) return hundreds * 100;
+    const restValue = rest.reduce((sum, part) => sum + (WORD_NUMBERS[part] ?? NaN), 0);
+    return Number.isFinite(restValue) ? hundreds * 100 + restValue : null;
+  }
   if (parts.length === 1) return WORD_NUMBERS[parts[0]] ?? null;
   if (parts.length === 2 && WORD_NUMBERS[parts[0]] !== undefined && WORD_NUMBERS[parts[1]] !== undefined) {
     return WORD_NUMBERS[parts[0]] + WORD_NUMBERS[parts[1]];
@@ -180,15 +188,17 @@ function parseRate(text: string): { rate: number; matched: string } | null {
 /** Customer name after "for", stopping before "at"/punctuation. */
 function parseCustomer(text: string): string | null {
   const match = text.match(
-    /\b[Ff]or\s{1,3}([A-Z][a-z]{1,30}(?:\s{1,3}(?!at\b)[A-Z][a-z]{1,30}){0,3})(?=\s{1,3}at\b|[,;:.)]|$)/,
+    /\b[Ff]or\s{1,3}((?!(?:demo|cleanout|the|a|an)\b)[A-Za-z][a-z]{1,30}(?:\s{1,3}(?!(?:at|remove|demo|cleanout|pull|patch|broom)\b)[A-Za-z][a-z]{1,30}){0,3})(?=\s{1,3}at\b|[,;:.)]|$)/,
   );
-  return match ? match[1].trim() : null;
+  if (!match) return null;
+  // Dictated names may be lowercase; present them title-cased.
+  return match[1].trim().replace(/\b[a-z]/g, (c) => c.toUpperCase());
 }
 
 /** Street address, bounded so following sentences are not swallowed. */
 function parseAddress(text: string): string | null {
   const match = text.match(
-    /\b(\d{1,6}\s{1,3}(?:[A-Za-z0-9]{1,30}\s{1,3}){0,6}?(?:St|Street|Ave|Avenue|Rd|Road|Dr|Drive|Ln|Lane|Blvd|Ct|Court|Way|Pl|Place)\b(?:\s{0,3},\s{0,3}[A-Z][a-z]{1,30}(?:\s{1,3}[A-Z][a-z]{1,30})?)?(?:\s{0,3},\s{0,3}[A-Z]{2}\b)?(?:\s{1,3}\d{5}(?:-\d{4})?)?)/,
+    /\b(\d{1,6}\s{1,3}(?:[A-Za-z0-9]{1,30}\s{1,3}){0,6}?(?:St|Street|Ave|Avenue|Rd|Road|Dr|Drive|Ln|Lane|Blvd|Ct|Court|Way|Pl|Place)\b(?:\s{0,3},\s{0,3}[A-Z][a-z]{1,30}(?:\s{1,3}[A-Z][a-z]{1,30})?\s{0,3},\s{0,3}[A-Z]{2}\b)?(?:\s{1,3}\d{5}(?:-\d{4})?)?)/,
   );
   return match ? match[1].trim() : null;
 }
@@ -196,7 +206,7 @@ function parseAddress(text: string): string | null {
 /** Stated total dictated inside the dump ("make it 800", "total $420"). */
 function parseStatedTotal(text: string): number | null {
   const match = text.match(
-    /\bmake it\s{1,3}\$?\s?([\d,]{1,12}(?:\.\d{1,2})?)(?:\s{1,3}dollars?)?\b|\btotal\s{1,3}(?:should be\s{1,3}|is\s{1,3})?\$?\s?([\d,]{1,12}(?:\.\d{1,2})?)\b/i,
+    /\bmake it\s{1,3}\$?\s?([\d,]{1,12}(?:\.\d{1,2})?)(?:\s{1,3}dollars?)?\b(?!\s{0,3}(?:hours?|hrs?)\b)|\btotal\s{1,3}(?:should be\s{1,3}|is\s{1,3})?\$?\s?([\d,]{1,12}(?:\.\d{1,2})?)\b(?!\s{0,3}(?:hours?|hrs?)\b)/i,
   );
   if (!match) return null;
   const stated = Number((match[1] ?? match[2]).replace(/,/g, ""));
@@ -266,20 +276,38 @@ export class TalkthroughSession {
       if (parsedRate) scopePart = scopePart.split(parsedRate.matched).join(" ");
       scopePart = scopePart
         .replace(/\bmake it\s{1,3}\$?\s?[\d,]{1,12}(?:\.\d{1,2})?(?:\s{1,3}dollars?)?\b/gi, " ")
-        .replace(/\btotal\s{1,3}(?:should be\s{1,3}|is\s{1,3})?\$?\s?[\d,]{1,12}(?:\.\d{1,2})?\b/gi, " ")
+        .replace(/\btotal\s{1,3}(?:should be\s{1,3}|is\s{1,3})?\$?\s?[\d,]{1,12}(?:\.\d{1,2})?\b(?!\s{0,3}(?:hours?|hrs?)\b)/gi, " ")
         .replace(/\brate\s{1,3}is\b/gi, " ");
     }
-    const rawClauses = /[;\n]/.test(scopePart)
-      ? scopePart.split(/[;\n]+/)
-      : scopePart.split(/(?:\.\s{1,3}|,\s{1,3}|\s{1,3}and\s{1,3}|\s{1,3}then\s{1,3})/i);
+    const dictated = !/[;\n]/.test(scopePart);
+    const rawClauses = dictated
+      ? scopePart
+          .split(/(?:\.\s{1,3}|,\s{1,3}|\s{1,3}then\s{1,3})/i)
+          // "remove sink and countertop (3 hours)": one stated duration
+          // covers the coordinated work — splitting on "and" would
+          // invent extra suggested hours. Only split when no stated
+          // duration binds the segment.
+          .flatMap((segment) =>
+            /(?:\d|hours?|hrs?)\b[^.]{0,20}$/i.test(segment.trim()) && /\b(?:hours?|hrs?)\b/i.test(segment)
+              ? [segment]
+              : segment.split(/\s{1,3}and\s{1,3}/i),
+          )
+      : scopePart.split(/[;\n]+/);
     for (const raw of rawClauses) {
       let clause = cleanClause(raw).replace(/\s+/g, " ").trim();
       // Peel header words left behind after customer/address/rate
       // stripping ("Cleanout for at" is header residue, not work).
-      for (let i = 0; i < 4; i += 1) {
-        const peeled = clause.replace(/^(?:for|at|demo|cleanout|demo\/cleanout|only)\b\s{0,3}/i, "").trim();
-        if (peeled === clause) break;
-        clause = peeled;
+      if (dictated) {
+        for (let i = 0; i < 4; i += 1) {
+          // Peel header residue only: demo/cleanout are work words
+          // ("cleanout garage") unless followed by for/at/only/end.
+          const peeled = clause
+            .replace(/^(?:for|at|only)\b\s{0,3}/i, "")
+            .replace(/^(?:demo|cleanout|demo\/cleanout)(?:\s{1,3}only)?(?=\s{1,3}(?:for|at)\b|\s*$)/i, "")
+            .trim();
+          if (peeled === clause) break;
+          clause = peeled;
+        }
       }
       if (clause.length < 4) continue;
       if (/^(?:for|at|demo|cleanout|only|rate|total)(?:\s{1,3}(?:for|at|demo|cleanout|only|rate|total|is)){0,8}$/i.test(clause)) continue;
@@ -300,7 +328,7 @@ export class TalkthroughSession {
         .replace(/\(\s*\)/g, "").replace(/\s+/g, " ").trim()
         .replace(/^./, (c) => c.toUpperCase());
       if (description.length < 4) continue;
-      if (hours !== null && hours > 0) {
+      if (hours !== null && hours >= 0) {
         this.lines.push({ description, hours, hoursProvenance: "contractor" });
       } else {
         const suggestion = HOUR_SUGGESTIONS.find(([re]) => re.test(clause));

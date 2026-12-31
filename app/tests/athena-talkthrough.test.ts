@@ -203,3 +203,32 @@ describe("athena talk-through: natural dictated dump (Dec 31 staging)", () => {
     expect(r.warnings.join(" ")).toContain(D2_LABEL);
   });
 });
+
+describe("athena talk-through: review-finding regressions", () => {
+  it("shared stated hours across 'and' are not doubled", () => {
+    const s = new TalkthroughSession({ customerName: "Demo Customer", address: "1 Example St", ratePerHour: 30 }, DISCOUNT_ON);
+    const r = s.scopeDump("remove sink and countertop (3 hours), broom clean (2 hours)");
+    expect(r.totalHours).toBe(5);
+    expect(r.total).toBe(150);
+  });
+  it("capitalized work after address is not consumed as city", () => {
+    const s = new TalkthroughSession({}, DISCOUNT_ON);
+    const r = s.scopeDump("For Demo Customer at 1 Example St, Remove Carpet (4 hours), broom clean (2 hours), $30/hr");
+    expect(r.address).toBe("1 Example St");
+    expect(r.lines.map((l) => l.hours)).toEqual([4, 2]);
+  });
+  it("cleanout as work keeps its suggestion; zero hours preserved", () => {
+    const s = new TalkthroughSession({ customerName: "Demo Customer", address: "1 Example St", ratePerHour: 30 }, DISCOUNT_ON);
+    expect(s.scopeDump("Scope: cleanout garage; broom sweep").total).toBe(300);
+    const z = new TalkthroughSession({ customerName: "Demo Customer", address: "1 Example St", ratePerHour: 30 }, DISCOUNT_ON);
+    expect(z.scopeDump("remove contents (0 hours); broom clean (2 hours)").total).toBe(60);
+  });
+  it("lowercase customer and hundred rate parse; total hours is not money", () => {
+    const s = new TalkthroughSession({}, DISCOUNT_ON);
+    const r = s.scopeDump("for john crowell, 1 Example St, one hundred thirty dollars an hour: remove contents (8 hours); broom clean (2 hours); total 10 hours");
+    expect(r.customerName).toBe("John Crowell");
+    expect(r.lines[0].ratePerHour).toBe(130);
+    expect(r.discountAmount).toBe(0);
+    expect(r.total).toBe(1300);
+  });
+});
