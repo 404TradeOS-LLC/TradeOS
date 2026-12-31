@@ -1,6 +1,6 @@
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
-import { ListRowLink } from "@/components/shared/list-row-link";
+import { RecordRow } from "@/components/shared/record-row";
 import { StatusBadge } from "@/components/shared/status-badge";
 
 interface RecentDocumentsCardProps {
@@ -18,7 +18,7 @@ export function RecentDocumentsCard({ documents }: RecentDocumentsCardProps) {
           <EmptyState title="No documents yet." description="Proposals, invoices, and contracts will appear here once you create them." />
         ) : (
           documents.map((document) => (
-            <ListRowLink
+            <RecordRow
               key={document.id}
               href={document.href}
               title={document.label}

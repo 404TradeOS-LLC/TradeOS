@@ -88,3 +88,22 @@ test("PhotoEvidence requires alt text and states the not-uploaded case", async (
   assert.match(source, /alt: string/, "alt is required, never decorative");
   assert.match(source, /Photo not uploaded yet/);
 });
+
+// Adoption (2026-12-31): the safest unused components now render on real
+// surfaces, presentation-only. RecordRow linked rows delegate verbatim to
+// ListRowLink; WorkspaceHeader without eyebrow/status is PageHeader inside
+// its wrapper; Skeleton replaces hand-rolled animate-pulse divs in the two
+// composed skeletons (which keep owning role="status" + the sr-only label).
+test("adopted components are used by real surfaces, not only their own files", async () => {
+  const projects = await readSource("../../app/(app)/projects/page.tsx");
+  assert.match(projects, /<RecordRow/);
+  assert.match(projects, /<WorkspaceHeader/);
+  assert.match(await readSource("../../app/(app)/customers/[id]/page.tsx"), /<RecordRow/);
+  assert.match(await readSource("../projects/recent-documents-card.tsx"), /<RecordRow/);
+  for (const composed of ["./document-detail-skeleton.tsx", "./customer-portal-skeleton.tsx"]) {
+    const source = await readSource(composed);
+    assert.match(source, /<Skeleton/);
+    assert.doesNotMatch(source, /animate-pulse/, "pulse lives in the Skeleton primitive only");
+    assert.match(source, /role="status"/, "composed skeleton keeps the status role");
+  }
+});

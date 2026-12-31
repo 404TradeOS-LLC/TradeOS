@@ -1,3 +1,5 @@
+import { Skeleton } from "@/components/ui/skeleton";
+
 interface CustomerPortalSkeletonProps {
   label: string;
   /** Number of stacked card placeholders below the header. */
@@ -20,13 +22,13 @@ export function CustomerPortalSkeleton({ label, cards = 2 }: CustomerPortalSkele
       aria-label={label}
     >
       <div className="space-y-3">
-        <div className="h-3 w-32 animate-pulse rounded-md bg-muted" />
-        <div className="h-8 w-64 animate-pulse rounded-md bg-muted" />
-        <div className="h-4 w-80 max-w-full animate-pulse rounded-md bg-muted" />
+        <Skeleton className="h-3 w-32" />
+        <Skeleton className="h-8 w-64" />
+        <Skeleton className="h-4 w-80 max-w-full" />
       </div>
       <div className="grid gap-4 md:grid-cols-2">
         {Array.from({ length: cards }).map((_, index) => (
-          <div key={index} className="h-40 animate-pulse rounded-xl border border-border/70 bg-muted/30" />
+          <Skeleton key={index} className="h-40 rounded-xl border border-border/70 bg-muted/30" />
         ))}
       </div>
     </main>
