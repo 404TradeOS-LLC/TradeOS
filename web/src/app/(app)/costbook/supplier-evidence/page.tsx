@@ -233,7 +233,7 @@ export default async function SupplierEvidencePage({
                         <EvidenceStatus status={row.priceStatus} />
                       </div>
                       <p className="mt-1 text-xs text-muted-foreground">
-                        {row.supplierName}{row.storeName ? ` · ${row.storeName}` : ""}
+                        {row.supplierName}{row.storeName ? ` · ${row.storeName}` : ""}{row.catalogOnly ? " · Catalog-only (no price)" : ""}
                       </p>
                       <p className="mt-1 truncate font-mono text-[11px] text-muted-foreground">
                         {row.canonicalMaterialKey ?? "Canonical identity unlinked"}
@@ -290,6 +290,17 @@ export default async function SupplierEvidencePage({
                 <Detail label="Supplier product key" value={selected.supplierProductKey} mono />
                 <Detail label="Current canonical key" value={selected.canonicalMaterialKey ?? "Not linked"} mono />
                 <Detail label="Observation key" value={selected.observationKey} mono />
+                <Detail label="Handling" value={selected.catalogOnly ? "Catalog-only — proves catalog presence, never a price" : "Priced evidence — promotion still requires a separate governed decision"} />
+                {safeSourceUrl(selected.sourceUrl) ? (
+                  <div>
+                    <dt className="text-xs text-muted-foreground">Source</dt>
+                    <dd className="mt-1 break-all text-sm">
+                      <a className="underline underline-offset-2" href={safeSourceUrl(selected.sourceUrl)!} target="_blank" rel="noreferrer">
+                        {selected.sourceUrl}
+                      </a>
+                    </dd>
+                  </div>
+                ) : null}
               </dl>
 
               <div className="mt-4 border-t border-border/70 pt-4">
@@ -444,6 +455,16 @@ function evidenceHref(
   base.searchParams.set("observationId", observationId);
   base.searchParams.set("productId", productId);
   return `${base.pathname}?${base.searchParams.toString()}`;
+}
+
+function safeSourceUrl(value: string | null | undefined): string | null {
+  if (!value) return null;
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" || url.protocol === "http:" ? url.toString() : null;
+  } catch {
+    return null;
+  }
 }
 
 function sourceLabel(sourceFile: string, sourceRow: number | null) {

@@ -71,8 +71,11 @@ export interface RegionalSupplierEvidenceItem {
   effectivePrice: number | null;
   normalizedUnitPrice: number | null;
   normalizedUnit: string | null;
+  sourceUrl?: string | null;
   sourceFile: string | null;
   sourceRow: number | null;
+  catalogOnly?: boolean;
+  handling?: "catalog-only" | "priced-evidence";
 }
 
 export interface RegionalSupplierEvidenceSummary {

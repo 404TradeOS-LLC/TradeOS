@@ -737,7 +737,7 @@ Draft PR #531 adds a separate, tenant-scoped evidence boundary for regional supp
 - `POST /api/v1/costbook/supplier-evidence/import` derives organization scope from the authenticated request, resolves an explicitly supplied tenant-local Supplier, validates optional Material links in that same organization, and requires `costbook.manage`.
 - `GET /api/v1/costbook/supplier-evidence` and `GET /api/v1/costbook/supplier-evidence/summary` are tenant-scoped review reads requiring `costbook.read`.
 - Both tables use forced RLS with tenant-scoped reads and manager-only writes. No production import or migration deployment is included in the draft PR.
-- The supplied eight-workbook bundle validated to 5,189 products/observations, including 701 unavailable observations. Carter Lumber is preserved as catalog-only evidence because its 670 observations are unavailable.
+- The supplied eight-workbook bundle validated to 5,189 products/observations, including 701 unavailable observations. Carter Lumber is preserved as catalog-only evidence because its 670 observations are unavailable; since 2026-12-31 (S082) that is an enforced ingest rule — priced Carter observations or any Carter price component are rejected before any write, and review rows carry `sourceUrl`/`catalogOnly`/`handling` provenance.
 
 ## Codes & Permits reference tables (issue #946)
 

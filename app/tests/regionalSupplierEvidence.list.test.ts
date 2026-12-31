@@ -41,6 +41,7 @@ describe("RegionalSupplierEvidenceService list paging", () => {
       effectivePrice: 12.5,
       normalizedUnitPrice: 6.25,
       normalizedUnit: "EACH",
+      sourceUrl: "https://example.test/cad-1",
       sourceFile: "regional.csv",
       sourceRow: 2,
       supplierProduct: {
@@ -82,6 +83,9 @@ describe("RegionalSupplierEvidenceService list paging", () => {
         supplierProductId: "33333333-3333-4333-8333-333333333333",
         currency: "CAD",
         normalizedUnitPrice: 6.25,
+        sourceUrl: "https://example.test/cad-1",
+        catalogOnly: false,
+        handling: "priced-evidence",
       }),
     ]);
   });
