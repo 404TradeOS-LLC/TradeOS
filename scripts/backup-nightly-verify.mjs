@@ -536,6 +536,14 @@ export function classifyPsqlStderr(text) {
   return "unknown";
 }
 
+// Allowlist-redacted stderr template: only known libpq/psql words
+// survive; every other token (hosts, users, values) becomes *.
+const PSQL_SAFE_WORDS = new Set(("psql error fatal warning notice connection server at port failed could not connect to database user role password authentication supplied ssl required support does exist permission denied tenant found remaining slots reserved superuser attribute sorry too many clients already prepared statement pgbouncer pooler timeout expired refused route host name service known translate temporary failure resolution invalid option uri missing unsupported sendauth scram channel binding method closing closed terminating lost unexpected eof reading writing packet startup packet length version protocol unsupported frontend backend cancel request").split(" "));
+export function safePsqlStderrTemplate(text) {
+  return String(text ?? "").toLowerCase().replace(/[^a-z ]+/g, " ").split(/\s+/).filter(Boolean)
+    .map((w) => (PSQL_SAFE_WORDS.has(w) ? w : "*")).join(" ").slice(0, 200);
+}
+
 // Interactive psql session over pipes. Each phase sends its SQL plus a
 // sentinel SELECT and reads lines until the sentinel, so command tags
 // (BEGIN/COMMIT) and result rows are unambiguous. stderr is drained
@@ -568,7 +576,7 @@ function openPsqlSession(psqlBin, env) {
   });
   child.on("close", (code, signal) => {
     closed = true;
-    exitInfo = `exit=${code ?? "null"} signal=${signal ?? "none"} stderrBytes=${stderrText.length}`;
+    exitInfo = `exit=${code ?? "null"} signal=${signal ?? "none"} stderrBytes=${stderrText.length} template="${safePsqlStderrTemplate(stderrText)}"`;
     while (waiters.length > 0) waiters.shift()();
   });
   child.on("error", (err) => {
