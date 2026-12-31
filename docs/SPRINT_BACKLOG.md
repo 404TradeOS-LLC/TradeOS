@@ -1033,20 +1033,21 @@ Evidence: PR #1798 merged 2026-12-31 as squash `40b50586` (merged=DONE, Lane C):
 
 ### S088 — Live financial intelligence completion
 
-Status: BLOCKED
+Status: DONE
+Evidence: Lane D PR #1804 merged 2026-12-31 as squash `3d299400c` (2026-12-31, merged=DONE per Billy 2026-12-30 rule; certification post-hoc). Named blocker PR #507 merged 2026-10-02 — stale. Completion: `actualJobCosts` in `app/modules/intelligence/financialSummary.ts` now aggregates recorded non-voided job expenses (contractor vs customer-paid, expense/job counts) behind `FINANCIAL_ACTUALS_ENABLED` (OFF, production-fenced; OFF keeps exact prior unavailable semantics). Coverage is always `partial` when on — recorded expenses only, never claimed as actual job margin. Cash/receivables/unsigned/projected-margin sources and per-source degraded-unavailable semantics unchanged. Dark: enablement + staging/browser proof post-hoc, Billy's word.
 Dependencies: S058, S060
-Blocked by: open draft PR #507 is the single existing financial-summary lane and must be rebased, verified, and advanced rather than duplicated.
 Objective: Complete truthful cash, receivables, unsigned opportunity, and projected-margin intelligence with explicit coverage metadata.
 Acceptance: exact aggregation, missing-data semantics, tenant/RLS evidence, degraded UI, and current-head browser proof pass without claiming unavailable actual job margin.
 
 ### S089 — Actual job-cost capture foundation
 
-Status: PARTLY DONE
+Status: DONE
+Evidence: Lane D PR #1804 merged 2026-12-31 as squash `3d299400c` (2026-12-31, merged=DONE; certification post-hoc). Scope decision (Billy Dec 31 2026, Forge recommendation): estimate-vs-actual variance stays TOTAL-ONLY — no per-category/per-line estimate variance. Remainder built dark behind `JOB_ACTUALS_DETAIL_ENABLED` (OFF, production-fenced): `quantity`/`unitRateCents`/`unit` on job expenses with exact `amountCents = round(quantity × unitRateCents)` enforcement, and `changeOrderId` attribution restricted to approved change orders on the job's project; audit snapshot, idempotency fingerprint, and summary `changeOrderActualCents` subset included. Amount-only legacy writes unchanged while OFF; detail supplied while OFF fails closed. Migration `20261231120000_lane_d_s088_s089_s092_s093` additive; staging apply + enablement post-hoc.
 Dependencies: S057, S081
 Objective: Persist verified labor, material, equipment, and approved change cost actuals against Jobs without replacing accounting systems.
 Acceptance: source, quantity/rate, correction, attribution, audit, permissions, RLS, and estimate-vs-actual reconciliation are explicit and financially tested.
 Evidence (DEV-21 verdict, 2026-11-21, verified on main `4bf8d880`): job expenses shipped — PR #887 (merged 2026-11-02, `dc1c8710`: `job_expenses` table + forced RLS, org-scoped API, field rollup); PR #891 (merged 2026-11-04, `e1ee4718`: payment responsibility, receipt upload/link, edit + void UI, append-only audit, idempotency; issue #885 CLOSED); PR #926 (merged 2026-11-04, `dc3ab561`: hardened receipt storage fail-closed); PR #898 (`9c73054d`) + #907 (`8fa2de9c`, merged 2026-11-02): field gate + protected staging migration runner. Deployments: production migration run 41807896658 succeeded 2026-11-04; staging preflight + apply succeeded 2026-11-06 (ledger 67→70). Tests: 64 cases across 7 files, genuinely financial; RLS matrix lists both expense tables COVERED.
-Remainder (why not DONE): quantity/rate NOT implemented (amount-only model, no quantity/unit-rate fields — S089 acceptance explicitly names them); approved change-cost actuals NOT implemented (`ChangeOrder` model exists but expenses carry no `changeOrderId`); estimate-vs-actual is total-level variance only, not per-category/line-item. S089 stays open until the remainder is scoped (new slices or a T7 status decision — Billy's call).
+Remainder (historical, resolved 2026-12-31 above): quantity/rate and approved change-cost actuals were unimplemented; estimate-vs-actual total-level variance only — retained as the total-only scope decision.
 
 ### S090 — SaaS subscription billing certification
 
@@ -1068,14 +1069,16 @@ Acceptance: tenant eligibility, consent, onboarding owner, data policy, support 
 
 ### S092 — Beta tenant lifecycle tooling
 
-Status: PLANNED
+Status: DONE
+Evidence: Lane D PR #1804 merged 2026-12-31 as squash `3d299400c` (2026-12-31, merged=DONE; certification post-hoc). Dark behind `BETA_TENANT_LIFECYCLE_ENABLED` (OFF, production-fenced, 404 while OFF): append-only `beta_tenant_lifecycle_events` (forced RLS, owner/admin own-org only) + `/api/v1/beta-lifecycle` state/step endpoints covering provision, invite, training, health check (derived member/invite/onboarding health), suspension/reactivation (reversible, reason required), export (counts-only manifest, no customer data), and offboarding (export-first guard). Suspension/offboarding are recorded states only — no auth suspension, deletion, invite send, or production mutation. S091 cohort decision remains founder-gated and unchanged; this tooling does not select or enroll tenants. Enablement post-hoc, Billy's word.
 Dependencies: S091
 Objective: Make provision, invite, training, health check, suspension, export, and offboarding repeatable for beta tenants.
 Acceptance: every step is least-privilege, auditable, reversible where possible, and does not require ad hoc production mutation.
 
 ### S093 — In-product feedback and support triage
 
-Status: PLANNED
+Status: DONE
+Evidence: Lane D PR #1804 merged 2026-12-31 as squash `3d299400c` (2026-12-31, merged=DONE; certification post-hoc). Dark behind `SUPPORT_FEEDBACK_ENABLED` (OFF, production-fenced, 404 while OFF): `support_feedback_items` + append-only `support_feedback_events` (forced RLS) and `/api/v1/support-feedback` create/queue/triage. Severity P0–P3 with escalation due-times (P0 4h, P1 24h, P2 72h), workflow location, owner (active same-org member), resolution-required close, and consented diagnostics limited to an allowlist (app version, viewport, browser/OS family) with an explicit disclosure string in every DTO; diagnostics without consent or with secret-like/unknown keys are rejected. Nothing is sent. Enablement + in-product UI wiring post-hoc, Billy's word.
 Dependencies: S092
 Objective: Capture contextual beta feedback, severity, workflow location, consented diagnostics, owner, and resolution without collecting secrets or excess customer data.
 Acceptance: feedback reaches a governed queue, P0/P1 escalation is defined, and users can understand what diagnostic context is shared.
