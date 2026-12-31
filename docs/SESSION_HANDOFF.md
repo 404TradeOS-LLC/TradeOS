@@ -12,6 +12,19 @@ related_docs:
   - docs/agent-prompts/NEXT_SPRINT_PROTOCOL.md
 ---
 
+## Founder decisions S090/S091/S100 recorded (2026-12-31)
+
+Billy's Dec 31 decisions recorded in `docs/SPRINT_BACKLOG.md` +
+`docs/CURRENT_STATE.md` (docs/governance only): S091 founder-dogfooding
+only, Mike Lockler first later, note unsent, S091 stays `BLOCKED`;
+S090 Stripe sandbox only, livemode OFF until after S100 GO + separate
+pricing decision, S090 stays `BLOCKED`; S100 GO criteria adopted
+(restore/migration/secrets/billing-sandbox/S099, sprint count not a
+criterion), S100 stays `PLANNED`. No sprint marked DONE, nothing
+enabled/sent/charged, production untouched. Remaining tail still hangs
+on S039/S044/S045 roots, Vercel restore 2027-01-23, and Billy's clicks
+(backup pastes, Stripe sandbox keys, production approvals).
+
 ## S088/S089/S092/S093 DONE (2026-12-31, Lane D)
 
 PR #1804 merged `3d299400c`: financial actuals, expense detail/change-order attribution, beta lifecycle, support feedback — all dark, flags OFF + production-fenced. DONE flips in this docs PR per merged=DONE. Post-hoc: staging migration apply, certification, enablement words (Billy). Production untouched.
