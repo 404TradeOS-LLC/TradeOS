@@ -6,8 +6,8 @@ import { buttonVariants } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
 import { SelectField } from "@/components/ui/select-field";
-import { ListRowLink } from "@/components/shared/list-row-link";
-import { PageHeader } from "@/components/shared/page-header";
+import { RecordRow } from "@/components/shared/record-row";
+import { WorkspaceHeader } from "@/components/shared/workspace-header";
 import { formatStatusLabel, StatusBadge } from "@/components/shared/status-badge";
 import { projectStatuses } from "@/domain";
 import {
@@ -126,7 +126,7 @@ export default async function ProjectsPage({
 
   return (
     <div className="flex flex-col gap-6">
-      <PageHeader
+      <WorkspaceHeader
         dataTour="tour-project tour-proposal-send tour-deposit-schedule tour-invoice-payments"
         title={intentCopy?.title ?? "Projects"}
         description={
@@ -231,7 +231,7 @@ export default async function ProjectsPage({
               <ul className="flex flex-col gap-2">
                 {visible.map((project) => (
                   <li key={project.id}>
-                    <ListRowLink
+                    <RecordRow
                       href={intent ? buildProjectIntentDestination(project.id, intent) : `/projects/${project.id}`}
                       title={project.name}
                       subtitle={projectSubtitle(project, intentCopy?.rowHelper)}

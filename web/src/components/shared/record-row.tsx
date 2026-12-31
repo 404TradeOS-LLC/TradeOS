@@ -16,7 +16,8 @@ interface RecordRowProps {
 
 /**
  * Figma `RecordRow` (1463:43086) — named code counterpart, built dark
- * 2026-12-29, unused by any surface yet.
+ * 2026-12-29; adopted 2026-12-31 by the projects list, customer detail,
+ * and recent-documents card (linked rows, no leading slot).
  *
  * The Dec 29 component-gaps assessment found the link-row job already owned
  * by `ListRowLink` (and the Needs You queue row by `AttentionItem`), so this
