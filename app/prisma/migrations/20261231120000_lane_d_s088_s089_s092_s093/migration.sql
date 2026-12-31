@@ -37,6 +37,9 @@ CREATE TABLE IF NOT EXISTS public.beta_tenant_lifecycle_events (
 );
 CREATE INDEX IF NOT EXISTS beta_tenant_lifecycle_org_created_idx
   ON public.beta_tenant_lifecycle_events (org_id, created_at DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS beta_tenant_lifecycle_one_provision_idx
+  ON public.beta_tenant_lifecycle_events (org_id)
+  WHERE step = 'provision' AND status = 'completed';
 ALTER TABLE public.beta_tenant_lifecycle_events ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.beta_tenant_lifecycle_events FORCE ROW LEVEL SECURITY;
 CREATE POLICY beta_tenant_lifecycle_select_policy ON public.beta_tenant_lifecycle_events

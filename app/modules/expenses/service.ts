@@ -141,11 +141,12 @@ export function normalizeExpenseDetail(
   if (!unit || unit.length > 32) throw new ApiError(400, "unit is required with quantity/rate (max 32 characters)");
   // Exact decimal: quantity has <=4dp, so quantity*10000 is an integer;
   // round half up on the exact product, never binary float multiplication.
+  const canonicalQuantity = Math.round(quantity * 10000) / 10000;
   const scaled = BigInt(Math.round(quantity * 10000)) * BigInt(unitRateCents);
   const exactTotal = Number((scaled + 5000n) / 10000n);
   if (exactTotal !== amountCents)
     throw new ApiError(400, "amountCents must equal round(quantity * unitRateCents)");
-  return { quantity, unitRateCents, unit, changeOrderId: changeOrderId?.toLowerCase() ?? null };
+  return { quantity: canonicalQuantity, unitRateCents, unit, changeOrderId: changeOrderId?.toLowerCase() ?? null };
 }
 
 function assertDetailEnabled(detail: ExpenseDetail): void {

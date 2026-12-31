@@ -111,6 +111,8 @@ export const expensesController = {
       paymentResponsibility: body.paymentResponsibility, vendor: body.vendor,
       receiptNote: body.receiptNote,
       incurredOn: body.incurredOn ? toIncurredDate(body.incurredOn) : undefined,
+      quantity: body.quantity, unitRateCents: body.unitRateCents,
+      unit: body.unit, changeOrderId: body.changeOrderId,
     }));
   },
   async attachReceipt(req: Request, res: Response) {

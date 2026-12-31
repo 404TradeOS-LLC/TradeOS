@@ -1,4 +1,5 @@
 import { ApiError } from "../../backend/middleware/errorHandler";
+import { Prisma } from "@prisma/client";
 import { prisma } from "../../db/client";
 import { runInDatabaseTransaction } from "../../db/requestSession";
 
@@ -104,7 +105,7 @@ export class SupportFeedbackService {
         data: {
           orgId: input.orgId, reporterUserId: input.reporterUserId, severity: input.severity,
           category: input.category, workflowLocation: location, message,
-          diagnosticsConsent: consent, diagnosticsJson: diagnostics as never,
+          diagnosticsConsent: consent, diagnosticsJson: (diagnostics ?? Prisma.DbNull) as never,
           escalationDueAt: escalationDueAt(input.severity),
         },
       });
@@ -144,6 +145,14 @@ export class SupportFeedbackService {
       if (!member) throw new ApiError(400, "Owner must be an active member of this organization");
     }
     return runInDatabaseTransaction(this.db, async (tx) => {
+      const locked = await tx.$queryRaw<Array<{ status: string; resolution: string }>>(
+        Prisma.sql`SELECT status, resolution FROM public.support_feedback_items
+          WHERE id = ${input.id}::uuid AND org_id = ${input.orgId}::uuid FOR UPDATE`);
+      if (!locked.length) throw new ApiError(404, "Feedback item not found");
+      const lockedStatus = input.status ?? locked[0].status;
+      if ((lockedStatus === "resolved" || lockedStatus === "wont_fix") &&
+          !(resolution ?? locked[0].resolution))
+        throw new ApiError(400, "Closing feedback requires a resolution note");
       const row = await tx.supportFeedbackItem.update({
         where: { id: input.id, orgId: input.orgId },
         data: {
@@ -155,7 +164,7 @@ export class SupportFeedbackService {
       await tx.supportFeedbackEvent.create({
         data: { orgId: input.orgId, feedbackId: input.id, actorUserId: input.actorUserId,
           eventType: "triaged",
-          payloadJson: { from: existing.status, to: row.status, ownerUserId: row.ownerUserId } },
+          payloadJson: { from: locked[0].status, to: row.status, ownerUserId: row.ownerUserId } },
       });
       return toDTO(row as Row);
     });
