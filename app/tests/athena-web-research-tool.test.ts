@@ -6,6 +6,7 @@
 // citation rejection, injection/price rejection, PII-safe queries, and
 // every fail-closed refusal (flag off, not opted in, D4 budget).
 import {
+  GoogleGeminiWebResearchGroundingClient,
   parseWebResearchGroundingPayload,
   WebResearchGroundingError,
   type WebResearchGroundingClient,
@@ -548,5 +549,26 @@ describe("coderabbit quick fixes", () => {
     expect(h.ledger).toHaveLength(1);
     expect(h.ledger[0].status).toBe("denied");
     expect(h.ledger[0].estimatedUsd).toBe(0);
+  });
+});
+
+describe("grounding provider rejection mapping (Dec 31 staging)", () => {
+  it("429 maps to grounding_quota_exhausted with provider status captured", async () => {
+    const fetchImpl = (async () =>
+      new Response(
+        JSON.stringify({ error: { code: 429, status: "RESOURCE_EXHAUSTED", message: "quota" } }),
+        { status: 429, headers: { "Content-Type": "application/json" } },
+      )) as typeof fetch;
+    const client = new GoogleGeminiWebResearchGroundingClient(
+      { GEMINI_API_KEY: "test-key" } as NodeJS.ProcessEnv,
+      fetchImpl,
+    );
+    const error = await client
+      .research({ query: "siding gap", signal: new AbortController().signal, deadline: new Date(Date.now() + 30_000) })
+      .catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(WebResearchGroundingError);
+    expect((error as WebResearchGroundingError).code).toBe("grounding_quota_exhausted");
+    expect((error as WebResearchGroundingError).providerStatus).toBe(429);
+    expect((error as WebResearchGroundingError).providerErrorStatus).toBe("RESOURCE_EXHAUSTED");
   });
 });

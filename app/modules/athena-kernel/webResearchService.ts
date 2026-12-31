@@ -30,6 +30,7 @@
 // (AIE-003). Injection-shaped or price-bearing answer text rejects the
 // whole finding. Outbound queries are server-built and PII-redacted.
 
+import { errorLogFields, logWarn } from "../../backend/logging";
 import { parseDailySpendCapUsd } from "./configuration";
 import { isAthenaWebResearchEnabled } from "./flags";
 import {
@@ -390,7 +391,13 @@ export async function runWebResearch(
       dailyCapUsd: parseDailySpendCapUsd(env),
       now: startedAt,
     });
-  } catch {
+  } catch (error) {
+    // Dec 31 staging: this path emitted no log, so a budget-reservation
+    // failure was indistinguishable from a provider rejection.
+    logWarn("athena_web_research.budget_reservation_failed", {
+      orgId: input.orgId, requestId: input.requestId, traceId: input.traceId,
+      ...errorLogFields(error),
+    });
     return { status: "unavailable", reason: "web_research_budget_unavailable" };
   }
   if (!reservation.allowed) return { status: "refused", reason: reservation.reason };
@@ -407,8 +414,13 @@ export async function runWebResearch(
   const finalize = async (entry: WebResearchLedgerEntry): Promise<void> => {
     try {
       await deps.finalizeLedger(reservationId, entry);
-    } catch {
-      // Reservation remains counted; see header.
+    } catch (error) {
+      // Reservation remains counted; see header. Log so a finalize
+      // defect (e.g. a 42883 signature mismatch) is visible.
+      logWarn("athena_web_research.ledger_finalize_failed", {
+        orgId: input.orgId, requestId: input.requestId, traceId: input.traceId,
+        failureCode: entry.failureCode, ...errorLogFields(error),
+      });
     }
   };
 
@@ -420,6 +432,14 @@ export async function runWebResearch(
       error instanceof WebResearchGroundingError
         ? error
         : new WebResearchGroundingError({ code: "grounding_unavailable", message: "Web research is temporarily unavailable." });
+    logWarn("athena_web_research.grounding_rejected", {
+      orgId: input.orgId, requestId: input.requestId, traceId: input.traceId,
+      failureCode: groundingError.code,
+      providerStatus: groundingError.providerStatus,
+      providerErrorStatus: groundingError.providerErrorStatus,
+      dispatched: groundingError.dispatched,
+      latencyMs: Math.max(0, now().getTime() - startedAt.getTime()),
+    });
     if (!groundingError.dispatched) {
       // Preflight refusal (never dispatched) is not chargeable: release
       // the reservation so it consumes no D4 allowance.

@@ -59,6 +59,10 @@ export class WebResearchGroundingError extends Error {
   readonly webSearchQueryCount: number;
   /** False only when the call never dispatched (no key / already aborted). */
   readonly dispatched: boolean;
+  /** Provider HTTP status on a non-OK response (never the key/body). */
+  readonly providerStatus?: number;
+  /** Provider error status string, e.g. RESOURCE_EXHAUSTED. */
+  readonly providerErrorStatus?: string;
 
   constructor(input: {
     code: string;
@@ -68,6 +72,8 @@ export class WebResearchGroundingError extends Error {
     estimatedTokenUsd?: number;
     webSearchQueryCount?: number;
     dispatched?: boolean;
+    providerStatus?: number;
+    providerErrorStatus?: string;
   }) {
     super(input.message);
     this.name = "WebResearchGroundingError";
@@ -77,6 +83,8 @@ export class WebResearchGroundingError extends Error {
     this.estimatedTokenUsd = input.estimatedTokenUsd;
     this.webSearchQueryCount = input.webSearchQueryCount ?? 0;
     this.dispatched = input.dispatched ?? true;
+    this.providerStatus = input.providerStatus;
+    this.providerErrorStatus = input.providerErrorStatus;
   }
 }
 
@@ -231,9 +239,32 @@ export class GoogleGeminiWebResearchGroundingClient implements WebResearchGround
       });
     }
     if (!response.ok) {
+      // Capture the provider status/error-status so a rejection is
+      // diagnosable from logs (Dec 31 staging: grounded calls 429 on a
+      // free-tier Gemini key while ungrounded chat succeeds — folding
+      // that into "temporarily unavailable" hid the billing cause).
+      // Only the status string is read; never the key or query.
+      let providerErrorStatus: string | undefined;
+      try {
+        const errorBody: unknown = await response.json();
+        const errorRecord = isRecord(errorBody) && isRecord(errorBody.error) ? errorBody.error : undefined;
+        providerErrorStatus = asString(errorRecord?.status)?.slice(0, 64);
+      } catch {
+        // Non-JSON error body: status code alone still logs.
+      }
       throw new WebResearchGroundingError({
-        code: response.status === 401 || response.status === 403 ? "grounding_not_configured" : "grounding_unavailable",
-        message: "Web research is temporarily unavailable.",
+        code:
+          response.status === 401 || response.status === 403
+            ? "grounding_not_configured"
+            : response.status === 429
+              ? "grounding_quota_exhausted"
+              : "grounding_unavailable",
+        message:
+          response.status === 429
+            ? "Web research quota is exhausted at the provider."
+            : "Web research is temporarily unavailable.",
+        providerStatus: response.status,
+        providerErrorStatus,
       });
     }
     let payload: unknown;
