@@ -985,26 +985,27 @@ Required implementation validation: focused service/route tests (one-active inva
 
 ### S082 — Regional supplier evidence completion
 
-Status: BLOCKED
+Status: DONE
 Dependencies: S073
-Blocked by: S073 is DONE (implementation PR #1000 merged 2026-11-21); the full S082 acceptance/evidence set still needs reconciliation before S082 can be promoted. PR #531 is no longer an implementation blocker; it merged on 2026-09-22 as `bfbca7f4cfc01dbd1c80bcae1c5e3b3ecdb249ed` and landed the tenant-scoped schema/RLS/import foundation.
 Objective: Land tenant-scoped regional supplier observations without silently changing current Material costs.
 Acceptance: migration/RLS rehearsal, idempotent import, unavailable observations, Carter catalog-only handling, review UI, and provenance pass before price promotion is considered.
-Reconciled continuation: PR #531 and the non-numbered Costbook Data Foundation PR #628 provide the persisted evidence, canonical-match, append-only observation, and provenance-aware resolver foundations. The bounded supplier-evidence review UI may advance independently as non-numbered Costbook product work, but S082 must remain BLOCKED until S073 is complete and the full S082 acceptance/evidence set is reconciled.
+Evidence: foundations PR #531 (merged 2026-09-22, `bfbca7f4`, tenant-scoped schema/RLS/import) + Costbook Data Foundation PR #628 + review UI/canonical-match governance on main; remaining gaps closed by PR #1801 merged 2026-12-31 as squash `b6722847` (merged=DONE per Billy's 2026-12-30 rule, Lane B): Carter catalog-only is an explicit enforced rule (`app/modules/regional-supplier-evidence/catalogOnly.ts`) — priced Carter observations or any Carter price component are rejected 422 at ingest before any write, unavailable Carter rows preserved with no invented price — and the list projection/review UI carry `sourceUrl`/`catalogOnly`/`handling` provenance. Post-hoc certification owed: retained staging/Beta Evidence run + migration/RLS rehearsal record (serving paused). Price promotion remains a separate governed decision; DONE never means enabled or promoted.
 
 ### S083 — Supplier identity and SKU matching
 
-Status: PLANNED
+Status: DONE
 Dependencies: S082
 Objective: Add governed supplier identity, SKU matching, ambiguity handling, and connector contracts.
 Acceptance: matches are tenant-scoped, confidence/explanation is visible, ambiguous rows require human resolution, and no connector auto-applies current price.
+Evidence: PR #1801 merged 2026-12-31 as squash `b6722847` (merged=DONE, Lane B): `app/modules/costbook/governedSupplierSkuMatching.ts` — tenant/supplier-scoped identity (cross-tenant and cross-supplier rows excluded with reasons named), confidence + explanation on every verdict, ambiguity (SKU/MPN pointing at different canonical materials) requires human resolution, connector contract returns identity evidence only and has no price-apply path (`priceApplication: never-auto-apply`). Own flag `COSTBOOK_GOVERNED_SKU_MATCHING_ENABLED` OFF + production-fenced, unwired. Post-hoc owed: connector wiring + staging proof before any enablement word. DONE never means enabled.
 
 ### S084 — Governed Costbook-to-Knowledge export
 
-Status: PLANNED
+Status: DONE
 Dependencies: S082, S083
 Objective: Implement Stage 7 regeneration of the Knowledge Engine export from reviewed Costbook/candidate records.
 Acceptance: export is deterministic, versioned, provenance-preserving, reversible, and cannot include unapproved or cross-tenant data.
+Evidence: PR #1801 merged 2026-12-31 as squash `b6722847` (merged=DONE, Lane B): `app/modules/costbook/costbookKnowledgeExport.ts` — deterministic sorted/canonical-JSON/sha256 content-hashed export (input order and wall clock cannot leak in), `exportVersion` pinned, approved same-tenant records only (unapproved/cross-tenant/placeholder/zero-price/duplicate excluded with reasons), provenance preserved per record with the exact D2 label on non-documented records, added/changed/removed diff + rollback content hash vs the previous export. Own flag `COSTBOOK_KNOWLEDGE_EXPORT_ENABLED` OFF + production-fenced, unwired; writes/publishes nothing. Post-hoc owed: regeneration wiring + staging diff review before any enablement word. DONE never means enabled.
 
 ### S085 — Documented provenance pilot
 
