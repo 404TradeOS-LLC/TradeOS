@@ -7,7 +7,7 @@ import path from "node:path";
 // Prisma, the database client, or an application service directly itself.
 const ROOT = path.join(__dirname, "..", "modules", "athena-action-engine");
 
-const FORBIDDEN_IMPORT_PATTERNS: RegExp[] = [/db\/client/, /db\/requestSession/, /@prisma\/client/, /modules\/[^/'"]+\/service/];
+const FORBIDDEN_IMPORT_PATTERNS: RegExp[] = [/db\/client/, /db\/requestSession/, /@prisma\/client/, /generated\/prisma/, /modules\/[^/'"]+\/service/];
 
 function collectTsFiles(dir: string): string[] {
   return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {

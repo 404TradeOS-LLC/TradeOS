@@ -559,7 +559,6 @@ describe("CrmService", () => {
     expect(recordPaidEventMock).not.toHaveBeenCalled();
   });
 
-
   it.each(["paid", "voided", "void"])(
     "rejects payment recording for a terminal %s invoice before creating a payment",
     async (status) => {

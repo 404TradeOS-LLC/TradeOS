@@ -1,15 +1,16 @@
-import { PrismaClient } from "@prisma/client";
+
 import request from "supertest";
 import { signAuthToken } from "../backend/auth/jwt";
 import { createServer } from "../backend/server";
 import { basePrisma, prisma } from "../db/client";
 import { runWithDatabaseSession } from "../db/requestSession";
 import { listCodeReferencesFromDb } from "../modules/costbook/codes/service";
+import { createPrismaClient } from "../db/createPrismaClient";
 
 const appDatabaseUrl = requiredEnvironment("TEST_DATABASE_URL");
 const adminDatabaseUrl = requiredEnvironment("TEST_DATABASE_ADMIN_URL");
-const appClient = new PrismaClient({ datasources: { db: { url: appDatabaseUrl } } });
-const adminClient = new PrismaClient({ datasources: { db: { url: adminDatabaseUrl } } });
+const appClient = createPrismaClient(appDatabaseUrl);
+const adminClient = createPrismaClient(adminDatabaseUrl);
 
 // Fixed 9460-prefixed fixtures: no other integration file uses this prefix.
 const orgA = "94600000-0000-4000-8000-000000000001";

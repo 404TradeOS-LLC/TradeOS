@@ -131,7 +131,6 @@ describe("S103 migration shape", () => {
   });
 });
 
-
 describe("S103 disputes — design 2026-12-26 (sandbox-only, dark)", () => {
   it("classifies the full dispute event family", () => {
     expect(classifyConnectEvent("charge.dispute.created", {})).toBe("dispute_opened");

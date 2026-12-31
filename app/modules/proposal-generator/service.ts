@@ -802,7 +802,6 @@ function writeWarrantySection(doc: any, fonts: CopperlineFonts, records?: Warran
   }
 }
 
-
 function writeTextSection(doc: any, fonts: CopperlineFonts, title: string, content: string) {
   const normalized = normalizeLineBreaks(content).trim();
   if (!normalized) return;

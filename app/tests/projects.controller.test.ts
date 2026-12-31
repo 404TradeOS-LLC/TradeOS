@@ -132,7 +132,6 @@ describe("projectsController.getById", () => {
   });
 });
 
-
 describe("projectsController customer association and scope persistence", () => {
   beforeEach(() => {
     jest.clearAllMocks();
@@ -299,7 +298,6 @@ describe("projectsController.updateStatus", () => {
     expect(mockPrisma.project.update).not.toHaveBeenCalled();
   });
 });
-
 
 describe("projectFilesController.create storage containment (audit finding 9)", () => {
   const projectId = "11111111-1111-4111-8111-111111111111";

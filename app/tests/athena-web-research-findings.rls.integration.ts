@@ -7,9 +7,10 @@
 // technician while refusing a foreign org. Pattern follows
 // athena-spend-cap.integration.ts.
 
-import { Prisma, PrismaClient } from "@prisma/client";
+import { Prisma } from "../generated/prisma/client";
 import { runWithDatabaseSession, runWithPortalDatabaseSession } from "../db/requestSession";
 import type { SupportedRole } from "../domain";
+import { createPrismaClient } from "../db/createPrismaClient";
 
 function requiredEnvironment(name: string): string {
   const value = process.env[name];
@@ -19,8 +20,8 @@ function requiredEnvironment(name: string): string {
 
 const appDatabaseUrl = requiredEnvironment("TEST_DATABASE_URL");
 const adminDatabaseUrl = requiredEnvironment("TEST_DATABASE_ADMIN_URL");
-const appClient = new PrismaClient({ datasources: { db: { url: appDatabaseUrl } } });
-const adminClient = new PrismaClient({ datasources: { db: { url: adminDatabaseUrl } } });
+const appClient = createPrismaClient(appDatabaseUrl);
+const adminClient = createPrismaClient(adminDatabaseUrl);
 
 // Distinct fixture prefix (no other integration file uses f0000000/f1000000).
 const orgA = "f0000000-0000-0000-0000-000000000001";

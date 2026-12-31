@@ -1,10 +1,11 @@
 import { randomUUID } from "node:crypto";
-import { PrismaClient } from "@prisma/client";
+
 import { basePrisma, prisma } from "../db/client";
 import { runWithDatabaseSession } from "../db/requestSession";
 import { AdminDashboardService } from "../modules/admin-dashboard/service";
+import { createPrismaClient } from "../db/createPrismaClient";
 
-const admin = new PrismaClient({ datasources: { db: { url: process.env.TEST_DATABASE_ADMIN_URL } } });
+const admin = createPrismaClient(process.env.TEST_DATABASE_ADMIN_URL, { max: 4 }); // concurrent-provisioning subject
 const orgId = randomUUID();
 const otherOrgId = randomUUID();
 const ownerId = randomUUID();

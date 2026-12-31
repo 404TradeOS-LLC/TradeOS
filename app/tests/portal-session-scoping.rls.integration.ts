@@ -1,10 +1,11 @@
 import { randomUUID } from "node:crypto";
-import { Prisma, PrismaClient } from "@prisma/client";
+import { Prisma } from "../generated/prisma/client";
 import {
   getRequestDatabaseClient,
   runWithDatabaseSession,
   runWithPortalDatabaseSession,
 } from "../db/requestSession";
+import { createPrismaClient } from "../db/createPrismaClient";
 
 // KNOWN-GAP Lane 2 (policy-matrix Suite A, PR #1480): portal session
 // scoping. A customer-portal session (app.role='portal_customer' +
@@ -22,8 +23,8 @@ import {
 // functions. Reproduce-first: against pre-fix policies the portal
 // assertions below fail because every org row is visible.
 
-const app = new PrismaClient({ datasources: { db: { url: requiredEnvironment("TEST_DATABASE_URL") } } });
-const admin = new PrismaClient({ datasources: { db: { url: requiredEnvironment("TEST_DATABASE_ADMIN_URL") } } });
+const app = createPrismaClient(requiredEnvironment("TEST_DATABASE_URL"));
+const admin = createPrismaClient(requiredEnvironment("TEST_DATABASE_ADMIN_URL"));
 
 const orgId = randomUUID();
 const ownerId = randomUUID();

@@ -1,4 +1,4 @@
-import { Prisma } from "@prisma/client";
+import { Prisma } from "../../generated/prisma/client";
 import { getSupplierTokenRotationClient, prisma } from "../../db/client";
 import { getCurrentDatabaseSessionActor, getRequestDatabaseClient, runWithDatabaseSession } from "../../db/requestSession";
 

@@ -1,4 +1,4 @@
-import { Prisma } from "@prisma/client";
+import { Prisma } from "../../generated/prisma/client";
 import { prisma } from "../../db/client";
 import { ApiError } from "../../backend/middleware/errorHandler";
 import { CreateProjectTaskInput, ListAssignedJobTasksInput, ListProjectTasksInput, ProjectTaskDTO, ProjectTaskListItemDTO, ProjectTaskStatus, UpdateProjectTaskInput, UpdateAssignedTaskStatusInput } from "./types";
@@ -33,7 +33,6 @@ const sharedInclude = {
     },
   },
 } as const;
-
 
 export class ProjectTasksService {
   constructor(private readonly db: typeof prisma = prisma) {}

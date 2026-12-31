@@ -1,6 +1,6 @@
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import { z } from "zod";
-import { Prisma } from "@prisma/client";
+import { Prisma } from "../../generated/prisma/client";
 import { basePrisma, prisma } from "../../db/client";
 import { SANDBOX_AUTHORIZE_URL, SANDBOX_TOKEN_URL } from "./abcSupply";
 import { resolveAbcEnvironment } from "./abcEnvironment";

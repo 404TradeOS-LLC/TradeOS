@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { extractPdfText, extractPdfTextRuns } from "./helpers/extract-pdf-text";
-import { Prisma, PrismaClient } from "@prisma/client";
+import { Prisma } from "../generated/prisma/client";
 import {
   getRequestDatabaseClient,
   runWithBackgroundDatabaseSession,
@@ -38,13 +38,14 @@ import { JobExpensesService } from "../modules/expenses/service";
 import { AuthService } from "../modules/auth/service";
 import { OrganizationSettingsService } from "../modules/settings/service";
 import { FinancialSummaryService } from "../modules/intelligence/financialSummary";
+import { createPrismaClient } from "../db/createPrismaClient";
 
 const appDatabaseUrl = requiredEnvironment("TEST_DATABASE_URL");
 const adminDatabaseUrl = requiredEnvironment("TEST_DATABASE_ADMIN_URL");
 const importerDatabaseUrl = requiredEnvironment("TEST_IMPORTER_DATABASE_URL");
-const appClient = new PrismaClient({ datasources: { db: { url: appDatabaseUrl } } });
-const adminClient = new PrismaClient({ datasources: { db: { url: adminDatabaseUrl } } });
-const importerClient = new PrismaClient({ datasources: { db: { url: importerDatabaseUrl } } });
+const appClient = createPrismaClient(appDatabaseUrl);
+const adminClient = createPrismaClient(adminDatabaseUrl);
+const importerClient = createPrismaClient(importerDatabaseUrl);
 
 const orgA = "10000000-0000-0000-0000-000000000001";
 const orgB = "20000000-0000-0000-0000-000000000002";
@@ -1831,7 +1832,6 @@ describe("live organization row-level security", () => {
       `);
     }
   });
-
 
   it("serializes concurrent expense updates so each audit before state matches committed reality", async () => {
     const expenseId = randomUUID();
@@ -6352,7 +6352,6 @@ function inLoginLookupSession<T>(operation: (transaction: Prisma.TransactionClie
     return operation(transaction);
   });
 }
-
 
 function currentTransaction() {
   const transaction = getRequestDatabaseClient();

@@ -1,4 +1,4 @@
-import { Prisma } from "@prisma/client";
+import { Prisma } from "../../generated/prisma/client";
 import { randomUUID } from "node:crypto";
 import { prisma, basePrisma } from "../../db/client";
 import { runInDatabaseTransaction } from "../../db/requestSession";

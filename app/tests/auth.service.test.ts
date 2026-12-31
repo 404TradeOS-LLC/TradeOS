@@ -908,7 +908,6 @@ describe("AuthService", () => {
 
 });
 
-
 function waitForScheduledEmail(): Promise<void> {
   return new Promise((resolve) => setImmediate(resolve));
 }

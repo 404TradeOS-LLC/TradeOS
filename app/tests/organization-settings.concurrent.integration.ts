@@ -1,10 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
-import { PrismaClient } from "@prisma/client";
+
 import { prisma } from "../db/client";
 import { runWithDatabaseSession } from "../db/requestSession";
 import { CrmService } from "../modules/crm/service";
 import { getAthenaOrganizationPolicy, updateAthenaOrganizationPolicy } from "../modules/athena-kernel/organizationPolicy";
+import { createPrismaClient } from "../db/createPrismaClient";
 
 function isolatedDatabaseUrl(name: "TEST_DATABASE_ADMIN_URL" | "TEST_DATABASE_URL"): string {
   const url = process.env[name];
@@ -14,8 +15,8 @@ function isolatedDatabaseUrl(name: "TEST_DATABASE_ADMIN_URL" | "TEST_DATABASE_UR
   return url;
 }
 
-const admin = new PrismaClient({ datasources: { db: { url: isolatedDatabaseUrl("TEST_DATABASE_ADMIN_URL") } } });
-const app = new PrismaClient({ datasources: { db: { url: isolatedDatabaseUrl("TEST_DATABASE_URL") } } });
+const admin = createPrismaClient(isolatedDatabaseUrl("TEST_DATABASE_ADMIN_URL"));
+const app = createPrismaClient(isolatedDatabaseUrl("TEST_DATABASE_URL"), { max: 4 }); // lock-race subject: needs concurrent sessions
 
 describe("organization settings concurrent writes", () => {
   const orgId = randomUUID();

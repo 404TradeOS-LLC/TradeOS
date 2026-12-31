@@ -1,4 +1,4 @@
-import { PrismaClient } from "@prisma/client";
+
 import { prisma } from "../db/client";
 import { runWithDatabaseSession } from "../db/requestSession";
 import { createPrismaAthenaEventRepository } from "../modules/athena-events/store";
@@ -7,11 +7,12 @@ import {
   runWithRequiredCanonicalEvents,
 } from "../modules/athena-events/transactionalContext";
 import type { AthenaBusinessEvent } from "../modules/athena-events/types";
+import { createPrismaClient } from "../db/createPrismaClient";
 
 const appDatabaseUrl = requiredEnvironment("TEST_DATABASE_URL");
 const adminDatabaseUrl = requiredEnvironment("TEST_DATABASE_ADMIN_URL");
-const appClient = new PrismaClient({ datasources: { db: { url: appDatabaseUrl } } });
-const adminClient = new PrismaClient({ datasources: { db: { url: adminDatabaseUrl } } });
+const appClient = createPrismaClient(appDatabaseUrl);
+const adminClient = createPrismaClient(adminDatabaseUrl);
 
 const orgId = "54000000-0000-0000-0000-000000000001";
 const adminUserId = "54000000-0000-0000-0000-000000000011";

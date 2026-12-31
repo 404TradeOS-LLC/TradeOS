@@ -1,4 +1,4 @@
-import { PrismaClient } from "@prisma/client";
+
 import { prisma } from "../db/client";
 import { runWithDatabaseSession } from "../db/requestSession";
 import { CostbookCandidateService } from "../modules/costbook/candidateCostItemService";
@@ -7,6 +7,7 @@ import {
   JONES_AND_SONS_SOURCE_NAME,
   TERRE_HAUTE_VERIFIED_RECORDS,
 } from "../modules/costbook/jonesAndSonsTerreHaute";
+import { createPrismaClient } from "../db/createPrismaClient";
 
 /**
  * Proves the one real, source-backed trade this pipeline has actually run
@@ -21,8 +22,8 @@ import {
 
 const appDatabaseUrl = requiredEnvironment("TEST_DATABASE_URL");
 const adminDatabaseUrl = requiredEnvironment("TEST_DATABASE_ADMIN_URL");
-const appClient = new PrismaClient({ datasources: { db: { url: appDatabaseUrl } } });
-const adminClient = new PrismaClient({ datasources: { db: { url: adminDatabaseUrl } } });
+const appClient = createPrismaClient(appDatabaseUrl);
+const adminClient = createPrismaClient(adminDatabaseUrl);
 
 const orgA = "43000000-0000-0000-0000-000000000001";
 const orgB = "44000000-0000-0000-0000-000000000002";

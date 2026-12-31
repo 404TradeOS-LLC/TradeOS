@@ -1,11 +1,12 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { randomUUID } from "node:crypto";
-import { PrismaClient } from "@prisma/client";
+
+import { createPrismaClient } from "../db/createPrismaClient";
 
 const adminUrl = process.env.TEST_DATABASE_ADMIN_URL;
 if (!adminUrl) throw new Error("TEST_DATABASE_ADMIN_URL is required for Team & Time RLS tests");
-const admin = new PrismaClient({ datasources: { db: { url: adminUrl } } });
+const admin = createPrismaClient(adminUrl);
 const rawMigration = readFileSync(
   resolve(__dirname, "../prisma/migrations/20261030010000_force_team_time_rls/migration.sql"), "utf8",
 );

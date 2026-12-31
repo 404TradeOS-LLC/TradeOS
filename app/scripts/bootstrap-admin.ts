@@ -1,7 +1,8 @@
 import "dotenv/config";
 import { randomUUID } from "node:crypto";
-import { PrismaClient } from "@prisma/client";
+
 import { hashPassword } from "../backend/auth/password";
+import { createPrismaClient } from "../db/createPrismaClient";
 
 type BootstrapRole = "owner" | "admin";
 
@@ -49,9 +50,7 @@ export async function bootstrapAdmin(config: BootstrapAdminConfig): Promise<void
   const organizationName = config.organizationName as string;
   const role = config.role as BootstrapRole;
 
-  const adminPrisma = new PrismaClient({
-    datasources: { db: { url: databaseAdminUrl } },
-  });
+  const adminPrisma = createPrismaClient(databaseAdminUrl);
 
   try {
     const organizations = await adminPrisma.organization.findMany({

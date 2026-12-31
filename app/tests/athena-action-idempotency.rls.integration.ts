@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { PrismaClient } from "@prisma/client";
+
 import { createPrismaAthenaIdempotencyStore } from "../db/athenaActionIdempotencyStore";
 import { runWithDatabaseSession } from "../db/requestSession";
 import type { SupportedRole } from "../domain";
@@ -14,11 +14,12 @@ import { executeAthenaAction } from "../modules/athena-action-engine/engine";
 import { buildMinimalAthenaContext } from "../modules/athena-kernel/context";
 import { evaluateAthenaPermission } from "../modules/athena-permissions/policy";
 import { computeCanonicalInputHash } from "../modules/athena-action-engine/inputHash";
+import { createPrismaClient } from "../db/createPrismaClient";
 
 const appDatabaseUrl = requiredEnvironment("TEST_DATABASE_URL");
 const adminDatabaseUrl = requiredEnvironment("TEST_DATABASE_ADMIN_URL");
-const appClient = new PrismaClient({ datasources: { db: { url: appDatabaseUrl } } });
-const adminClient = new PrismaClient({ datasources: { db: { url: adminDatabaseUrl } } });
+const appClient = createPrismaClient(appDatabaseUrl);
+const adminClient = createPrismaClient(adminDatabaseUrl);
 
 const orgA = randomUUID();
 const orgB = randomUUID();

@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { Prisma } from "@prisma/client";
+import { Prisma } from "../../generated/prisma/client";
 import { prisma } from "../../db/client";
 import { getRequestDatabaseClient, runInDatabaseTransaction } from "../../db/requestSession";
 import { ApiError } from "../../backend/middleware/errorHandler";
@@ -37,7 +37,6 @@ function formatWholeDollars(value: number): string {
     maximumFractionDigits: 0,
   }).format(Math.round(value));
 }
-
 
 /**
  * Lane B (Dec 26 job-add audit): proposal money columns
@@ -118,7 +117,6 @@ function proposalRequestHash(input: CreateProposalInput): string {
   );
   return createHash("sha256").update(JSON.stringify(canonicalize(request))).digest("hex");
 }
-
 
 async function withProposalCreateSavepoint<T>(operation: () => Promise<T>): Promise<T> {
   const activeTransaction = getRequestDatabaseClient();

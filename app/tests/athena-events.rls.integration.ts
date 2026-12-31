@@ -1,10 +1,11 @@
 import { randomUUID } from "node:crypto";
-import { PrismaClient } from "@prisma/client";
+
 import { prisma } from "../db/client";
 import { runWithDatabaseSession } from "../db/requestSession";
 import type { SupportedRole } from "../domain";
 import { createPrismaAthenaEventRepository } from "../modules/athena-events/store";
 import type { AthenaBusinessEvent } from "../modules/athena-events/types";
+import { createPrismaClient } from "../db/createPrismaClient";
 
 // Live RLS coverage for the A8 event tables (docs/athena/roadmap/
 // A8-event-integration-implementation-plan.md "Event Model And Isolation",
@@ -21,8 +22,8 @@ import type { AthenaBusinessEvent } from "../modules/athena-events/types";
 // precedent.
 const appDatabaseUrl = requiredEnvironment("TEST_DATABASE_URL");
 const adminDatabaseUrl = requiredEnvironment("TEST_DATABASE_ADMIN_URL");
-const appClient = new PrismaClient({ datasources: { db: { url: appDatabaseUrl } } });
-const adminClient = new PrismaClient({ datasources: { db: { url: adminDatabaseUrl } } });
+const appClient = createPrismaClient(appDatabaseUrl);
+const adminClient = createPrismaClient(adminDatabaseUrl);
 
 const orgA = "90000000-0000-0000-0000-000000000001";
 const orgB = "a0000000-0000-0000-0000-000000000002";

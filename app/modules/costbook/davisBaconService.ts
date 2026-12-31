@@ -3,7 +3,7 @@
  * synced store. Davis-Bacon rates are government-contract floors, not
  * open-market rates — every DTO carries the sam.gov provenance flag.
  */
-import { Prisma } from "@prisma/client";
+import { Prisma } from "../../generated/prisma/client";
 import { getRequestDatabaseClient } from "../../db/requestSession";
 
 export interface DavisBaconDeterminationDTO {

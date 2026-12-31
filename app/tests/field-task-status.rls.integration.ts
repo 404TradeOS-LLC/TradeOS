@@ -1,11 +1,12 @@
 import { randomUUID } from "node:crypto";
-import { Prisma, PrismaClient } from "@prisma/client";
+import { Prisma } from "../generated/prisma/client";
 import { runWithDatabaseSession, getRequestDatabaseClient } from "../db/requestSession";
 import { ProjectTasksService } from "../modules/project-tasks/service";
 import { projectTasksController } from "../backend/controllers/projectTasks.controller";
 import type { SupportedRole } from "../domain";
-const admin = new PrismaClient({ datasources: { db: { url: process.env.TEST_DATABASE_ADMIN_URL! } } });
-const app = new PrismaClient({ datasources: { db: { url: process.env.TEST_DATABASE_URL! } } });
+import { createPrismaClient } from "../db/createPrismaClient";
+const admin = createPrismaClient(process.env.TEST_DATABASE_ADMIN_URL!);
+const app = createPrismaClient(process.env.TEST_DATABASE_URL!, { max: 4 }); // serialization subject: needs concurrent sessions
 const org = randomUUID(), foreignOrg = randomUUID(), owner = randomUUID(), tech = randomUUID(), peer = randomUUID(), outsider = randomUUID(), dispatcher = randomUUID(), estimator = randomUUID();
 const project = randomUUID(), foreignProject = randomUUID(), customer = randomUUID(), address = randomUUID(), job = randomUUID(), assignment = randomUUID();
 const session = <T>(userId: string, orgId: string, role: SupportedRole, op: () => Promise<T>) => runWithDatabaseSession(app, { userId, orgId, role }, op, "integration-test");

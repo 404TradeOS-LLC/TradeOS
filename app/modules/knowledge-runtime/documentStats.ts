@@ -32,7 +32,7 @@
  * through this path. Nothing here mutates; there are no embeddings
  * or cache controls behind it.
  */
-import { Prisma } from "@prisma/client";
+import { Prisma } from "../../generated/prisma/client";
 import { prisma } from "../../db/client";
 import {
   DOCUMENT_MATERIAL_EFFECTIVE_START_KINDS,

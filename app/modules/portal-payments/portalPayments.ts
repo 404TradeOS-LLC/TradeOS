@@ -206,7 +206,6 @@ export function methodFromChargeType(type: string | undefined): "ach" | "card" {
   return type === "us_bank_account" ? "ach" : "card";
 }
 
-
 // ---------------------------------------------------------------------------
 // S103 disputes (design approved 2026-12-26, sandbox-only, NOT live-enabled).
 // Embedded calls: owner/admin card + banner; evidence handled by Stripe

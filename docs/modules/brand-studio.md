@@ -210,3 +210,18 @@ Draft note (2026-12-27, Copperline pixel-pass defects, stacked on #1669, status:
 Note (2026-12-30, D10 estimator hybrid, merged via integration batch): document brand resolution now carries the Settings estimator default (`estimatorDefault`) as the lowest hybrid layer for proposal/contract/invoice PDFs; empty settings render no Estimator block. Merged dark; not enabled.
 
 Note (2026-12-30, Purchase Order renderer, merged dark): `renderPurchaseOrderPdf` (`app/modules/documents/pdf-copperline-purchase-order.ts`) completes the Copperline document family with the vendor-facing Purchase Order (Figma Portal TARGET frames 397:157-159 + 400:1285-1286) as a pure renderer only — no PO model, route, send path, persistence, or flag; Brand Studio branding (accent, logo bytes per #870) applies as with the other Copperline documents. Cent-exact money throughout (order commitment, not proposal), cover default OFF with opt-in {projectId, fileId} picture, D2 label, remove-entirely lines, gated terms placeholder. Pinned by `app/tests/pdf-copperline-purchase-order.test.ts` (synthetic only). Not wired, sent, or enabled; wiring is a separate gated step.
+
+## Prisma 7 migration — held draft, no behavior change (2026-12-30)
+
+Draft PR #1773 (`status:do-not-merge`, not merged, deployed, or enabled)
+prepares Prisma 6.19.3 → 7.10.1: the generated client moves to
+`app/generated/prisma`, the datasource URL moves to
+`app/prisma.config.ts`, and every client is built through
+`app/db/createPrismaClient.ts` with a `max: 1` pg-adapter pool (Prisma 7
+ignores `connection_limit`). For the subject of this document there is no
+API, schema-model, migration, RLS-policy, permission, workflow, or
+behavior change — only the client import/construction path. Merge stays
+gated on CI, Render-staging proof, and Billy's batch decision; production
+runtime proof is impossible until Vercel serving returns (Jan 23, 2027).
+Until it merges, `main` remains on Prisma 6.19.3 and this document's
+shipped-behavior claims are unchanged.
