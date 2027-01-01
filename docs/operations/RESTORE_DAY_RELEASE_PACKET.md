@@ -35,10 +35,10 @@ batched set of founder clicks — not improvisation while production is down.
 | 138 | `20270101050000_revoke_public_execute_secdef_helpers` | grant-only revoke/grant, reversible | run 53120591953 |
 
 All five are additive or grant-only: no drops, no destructive rewrites.
-That is what makes the Dec 24 rollback pair schema-compatible after they
-apply — old code ignores new nullable columns/tables, and the SEC-4 revoke
-only removes public/anon/authenticated execute while granting
-`tradeos_app`, the runtime role both old and new code use.
+Old code ignores new nullable columns/tables, and the SEC-4 revoke only
+removes public/anon/authenticated execute while granting `tradeos_app`.
+That covers 134-138 only — it does NOT prove the Dec 24 pair compatible
+with the full current schema (see rollback caveat below).
 
 ## Candidate-SHA selection rule (do not pin a stale SHA)
 
@@ -49,9 +49,20 @@ only removes public/anon/authenticated execute while granting
    endpoint reporting candidate SHA + DB ready.
 4. Any merge after freeze either restarts candidate selection or is
    explicitly deferred until after restore verification. No silent drift.
-5. Dispatch `deploy-migrations.yml` **at the candidate SHA** (workflow
-   dispatch from that ref). Do not approve the stale waiting runs
-   (52933996629 / 53120570495) unless their head equals the candidate.
+5. First clear the concurrency group: `deploy-migrations.yml` runs in
+   group `deploy-migrations-production` with cancel-in-progress false, and
+   stale waiting run 52933996629 holds it (53120570495 pending behind it).
+   Operator rejects/cancels those stale waiting/pending runs (never cancel
+   a migration actually in flight) and confirms none remain.
+6. Dispatch `deploy-migrations.yml` **from `main` during the freeze** —
+   `scripts/verify-production-migration-target.mjs` rejects any
+   `GITHUB_REF` other than `refs/heads/main`, so a SHA/tag dispatch cannot
+   reach the migration step. Before approving, verify the run's head SHA
+   equals the recorded candidate; if main moved, restart candidate
+   selection. Do not approve stale runs unless head equals candidate.
+7. Classify any migration after 138 (added between packet preparation and
+   freeze) for additive shape and rollback compatibility before approval;
+   counts below refer to the candidate manifest, not a fixed 138.
 
 ## Migration-receipt-before-promotion sequence
 
@@ -63,11 +74,16 @@ against a 133-migration schema. The sequence removes that window:
 
 1. **Before serving returns** (migration workflow does not need Vercel):
    Billy approves the candidate-head `deploy-migrations.yml` run in the
-   `production` environment (Review deployments — never Cancel; GitHub
-   mobile shows only Cancel, use browser). Workflow verifies target ref,
-   pre-deploy ledger gate, applies 134–138, provisions app role, verifies
-   ledger = manifest. Retain run ID as the migration receipt.
-2. Verify production ledger 138/138 from the workflow log (names/counts).
+   `production` environment (Review deployments — never Cancel the
+   approval; GitHub mobile shows only Cancel, use browser). Workflow
+   verifies target ref, pre-deploy ledger gate, applies pending
+   migrations, provisions app role, verifies ledger = candidate manifest.
+   Retain run ID as the migration receipt. Verify provisioning actually
+   ran in the log — `deploy-migrations.sh` skips it when
+   `APP_DB_ROLE_PASSWORD` is absent; a green run alone does not prove
+   runtime grants.
+2. Verify production ledger names/count match the candidate's
+   `migration-manifest.json` from the workflow log.
 3. When Vercel serving returns: confirm both production deployments
    (API `tradeos-costbook`, web `tradeos-costbook-web`) are READY **and**
    serving the candidate SHA. If Vercel promoted an older/newer SHA,
@@ -76,21 +92,33 @@ against a 133-migration schema. The sequence removes that window:
 4. Health checks (below), then signed-in read-only smoke, then declare
    restored. Founder-only access until S100 GO regardless.
 
-If serving returns before step 1 completes: treat production as
-not-yet-open, apply migrations immediately (additive set is safe under
-running new code paths that don't touch the new columns until used; the
-risk window is errors on estimator-override/search-suggestions/pricing
-snapshot paths, not data loss), then re-verify pair + health.
+If serving returns before step 1 completes, enforce a traffic hold —
+"not-yet-open" does not stop Vercel serving an auto-promoted candidate,
+and candidate code selects columns (e.g. `estimator_override_json`) that
+do not exist pre-migration. Immediately repoint both production aliases
+to the Dec 24 traffic-hold pair and verify they serve it, apply
+migrations, then promote the candidate pair and re-verify. Release the
+hold only after migration receipt + health checks pass.
 
 ## Rollback pair and failure paths
 
-- **Rollback pair:** API `37cc90c` + web `eae5f79` (Dec 24 READY pair),
-  schema-compatible with the post-migration database per additive analysis
-  above. Rollback = Vercel promote/redeploy that pair; no DB rollback.
+- **Rollback / traffic-hold pair:** API `37cc90c` + web `eae5f79`
+  (Dec 24 READY pair). Caveat: compatibility with the full current schema
+  is NOT proven — migrations 116-133 already apply in production, and
+  `20261224230000_harden_resend_delivery_journal_rls` drops webhook
+  INSERT/UPDATE policies the Dec 24 code's direct journal writes relied
+  on, so outbound journaling/webhook status updates would fail on the old
+  pair. Treat it as a traffic-hold pair with known email-journal
+  degradation, not a clean rollback; name a clean rollback target only
+  after rehearsal against the candidate schema passes, otherwise
+  roll-forward fix is the recovery path. No DB rollback either way.
 - **Migration failure mid-run:** stop. Do not promote code. Read workflow
   log; Prisma ledger records finished/unfinished. Fix forward with a new
-  migration or complete the partial apply per
-  `reconcile-production-migration.yml`; never hand-edit the ledger.
+  migration or complete the partial apply via a separately reviewed
+  recovery procedure for the actual failed migration (never
+  `reconcile-production-migration.yml` — that one-time workflow only marks
+  the historical `20260728120000_add_settings_asset_uploads` applied and
+  cannot repair 134-138); never hand-edit the ledger.
   Destructive rollback is prohibited (see DEPLOYMENT_GUIDE rollback
   guidance: prefer roll-forward).
 - **Code failure after promotion:** roll back to the Dec 24 pair, keep
@@ -121,15 +149,21 @@ Signed-in read-only smoke (Billy watching, his password):
 - [ ] Athena responds; References citation renders
 - [ ] No sends, no edits to real records during smoke
 
-S094 slot: rerun performance budgets once on the restored staging
-candidate (exact SHA), before or immediately after restore; retain result
-either way. Budgets unchanged (2,500 ms median); last retained run
-2,637/2,511 ms.
+S094 slot: rerun performance budgets once on the restored Vercel staging
+deployment, before or immediately after restore; retain result either
+way. Record the staging deployment SHA separately — staging promotion
+merges main with a staging-only delta, so its SHA differs from the
+candidate main SHA; S094 correlates the deployed staging SHA, whose
+relationship to the candidate must be verified and recorded. Budgets
+unchanged (2,500 ms median); last retained run 2,637/2,511 ms.
 
 ## Batched founder clicks (one window)
 
-1. Paste production service_role into GitHub `backup-production` secret
-   (already staged; clipboard warning stands) → production backup
+1. Verify `backup-production` environment allows deployments from `main`
+   only (per BACKUP_NIGHTLY_WORKFLOW.md; without it any branch can read
+   its secrets), then paste production service_role into its
+   `BACKUP_SUPABASE_SERVICE_ROLE_KEY` secret (already staged; clipboard
+   warning stands) → production backup
    dry-run/execute/restore-verify approvals → nightly enable decision.
    Ideally before restore day; OPS-1 gate.
 2. Approve candidate-head production migration run (Review deployments).
