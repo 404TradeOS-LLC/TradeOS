@@ -24,6 +24,7 @@ import { AthenaDictation, type AthenaDictationProvenance } from "./athena-dictat
 import { prepareAthenaPhoto } from "@/lib/athena-photo";
 import { AthenaContextUsed, AthenaTrustRail } from "./athena-context-used";
 import { AthenaTalkthroughReview } from "./athena-talkthrough-review";
+import { GoogleSearchSuggestions } from "./google-search-suggestions";
 import {
   sendTalkthroughTurns,
   type TalkthroughReview,
@@ -246,6 +247,11 @@ function ResultCard({
       </div>
 
       <p className="mt-3 text-sm leading-6 text-foreground sm:text-[15px]">{result.summary}</p>
+      {result.webResearch?.searchSuggestionsHtml ? (
+        <div className="mt-3">
+          <GoogleSearchSuggestions html={result.webResearch.searchSuggestionsHtml} />
+        </div>
+      ) : null}
       {detail ? <p className="mt-2 text-sm leading-6 text-muted-foreground">{detail}</p> : null}
 
       {claimCounts.length > 0 ? (

@@ -66,6 +66,7 @@ const FINDING: WebResearchFinding = {
       retrievedAt: "2026-12-25T17:00:00.000Z",
     },
   ],
+  searchSuggestionsHtml: null,
   query: "hardie plank fastener spacing install",
   questionClass: "install_spec",
   retrievedAt: "2026-12-25T17:00:00.000Z",

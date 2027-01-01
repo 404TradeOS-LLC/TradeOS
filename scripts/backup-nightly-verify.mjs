@@ -360,6 +360,7 @@ export function retentionPlan(lines, target, { keepDaily, keepWeekly, maxDelete 
 
 const PERMITTED_RESTORE_ERRORS = Object.freeze([
   ["extension-unavailable", /^extension "[^"]+" is not available$/],
+  ["extension-does-not-exist", /^extension "[^"]+" does not exist$/],
   ["extension-control-file-missing", /^could not open extension control file "[^"]+": No such file or directory$/],
   ["role-missing", /^role "[^"]+" does not exist$/],
   [
@@ -385,6 +386,7 @@ export function classifyRestoreStderr(text, exitCode) {
   let permitted = 0;
   let fatal = 0;
   let warnings = 0;
+  const unexpectedTemplates = [];
   for (const rawLine of String(text ?? "").split("\n")) {
     const line = rawLine.trim();
     if (line === "") continue;
@@ -422,22 +424,23 @@ export function classifyRestoreStderr(text, exitCode) {
     } else {
       fatal += 1;
       categories["unexpected-error"] = (categories["unexpected-error"] ?? 0) + 1;
+      if (unexpectedTemplates.length < 5) unexpectedTemplates.push(safePsqlStderrTemplate(message.split(":")[0]));
     }
   }
 
   if (!Number.isInteger(exitCode)) {
-    return { ok: false, permitted, fatal: fatal + 1, warnings, categories, reason: "pg_restore did not exit normally" };
+    return { ok: false, permitted, fatal: fatal + 1, warnings, categories, unexpectedTemplates, reason: "pg_restore did not exit normally" };
   }
   if (fatal > 0) {
-    return { ok: false, permitted, fatal, warnings, categories, reason: "pg_restore reported unexpected errors" };
+    return { ok: false, permitted, fatal, warnings, categories, unexpectedTemplates, reason: "pg_restore reported unexpected errors" };
   }
   if (exitCode !== 0 && permitted === 0) {
     return {
-      ok: false, permitted, fatal: fatal + 1, warnings, categories,
+      ok: false, permitted, fatal: fatal + 1, warnings, categories, unexpectedTemplates,
       reason: "pg_restore exited non-zero with no recognized permitted errors",
     };
   }
-  return { ok: true, permitted, fatal, warnings, categories, reason: null };
+  return { ok: true, permitted, fatal, warnings, categories, unexpectedTemplates, reason: null };
 }
 
 // ---------------------------------------------------------------------
@@ -489,12 +492,24 @@ export function compareCounts(expectedPayload, actualPayload) {
 
 const SENTINEL = "__BACKUP_SNAPSHOT_SENTINEL__";
 
-function cleanPgEnv(databaseUrl) {
+export function cleanPgEnv(databaseUrl) {
   const env = { ...process.env };
   for (const name of PG_OVERRIDE_VARS) delete env[name];
-  // libpq accepts a full URI in PGDATABASE; credentials stay out of argv.
-  env.PGDATABASE = databaseUrl;
-  env.PGCONNECT_TIMEOUT = "15";
+  // Discrete libpq variables, parsed from the validated URL.
+  // Credentials stay in the child environment, never in argv.
+  const url = new URL(String(databaseUrl ?? "").trim());
+  env.PGHOST = url.hostname;
+  env.PGPORT = url.port || "5432";
+  env.PGUSER = decodeURIComponent(url.username);
+  env.PGPASSWORD = decodeURIComponent(url.password);
+  env.PGDATABASE = decodeURIComponent(url.pathname.replace(/^\//, "")) || "postgres";
+  const sslmode = url.searchParams.get("sslmode");
+  if (sslmode) env.PGSSLMODE = sslmode;
+  const sslrootcert = url.searchParams.get("sslrootcert");
+  if (sslrootcert) env.PGSSLROOTCERT = sslrootcert;
+  const appName = url.searchParams.get("application_name");
+  if (appName) env.PGAPPNAME = appName;
+  env.PGCONNECT_TIMEOUT = url.searchParams.get("connect_timeout") || "15";
   return env;
 }
 
@@ -514,6 +529,43 @@ function runChild(command, args, env, timeoutMs) {
   });
 }
 
+// Safe psql failure classification: category names only, raw stderr
+// (which can carry connection details) is never returned or printed.
+export function classifyPsqlStderr(text) {
+  const s = String(text ?? "");
+  if (/password authentication failed/i.test(s)) return "password-authentication-failed";
+  if (/no password supplied/i.test(s)) return "no-password-supplied";
+  if (/database .* does not exist/i.test(s)) return "database-does-not-exist";
+  if (/permission denied/i.test(s)) return "permission-denied";
+  if (/SSL|sslmode|certificate/i.test(s)) return "ssl-error";
+  if (/could not connect|connection refused|timeout expired|name or service not known|no route to host/i.test(s)) return "could-not-connect";
+  if (/server closed the connection|terminating connection|connection to server .* lost/i.test(s)) return "server-closed-connection";
+  if (/invalid connection option|invalid URI|missing "="|unsupported.*option/i.test(s)) return "invalid-connection-option";
+  if (/could not translate host|temporary failure in name resolution/i.test(s)) return "dns-failure";
+  if (/fe_sendauth|SCRAM|channel binding|authentication method/i.test(s)) return "auth-method-error";
+  if (/Tenant or user not found|tenant.*not found/i.test(s)) return "tenant-or-user-not-found";
+  if (/prepared statement|pgbouncer|pooler/i.test(s)) return "pooler-error";
+  const state = /SQLSTATE\s+([0-9A-Z]{5})/.exec(s) ?? /\b(28P01|28000|3D000|42501|08006|08001|57P03)\b/.exec(s);
+  if (state) return `sqlstate-${state[1]}`;
+  if (/FATAL:|ERROR:/.test(s)) return "server-error";
+  return "unknown";
+}
+
+// Allowlist-redacted stderr template: only known libpq/psql words
+// survive; every other token (hosts, users, values) becomes *.
+const PSQL_SAFE_WORDS = new Set(("psql error fatal warning notice connection server at port failed could not connect to database user role password authentication supplied ssl required support does exist permission denied tenant found remaining slots reserved superuser attribute sorry too many clients already prepared statement pgbouncer pooler timeout expired refused route host name service known translate temporary failure resolution invalid option uri missing unsupported sendauth scram channel binding method closing closed terminating lost unexpected eof reading writing packet startup packet length version protocol unsupported frontend backend cancel request operator class access method data type default function relation schema extension available exist does for with without using index constraint column table view sequence trigger policy publication subscription cast aggregate collation conversion domain event language procedure routine rule statistics text search configuration dictionary parser template transform wrapper mapping server foreign").split(" "));
+export function safePsqlStderrTemplate(text) {
+  // Quoted values and percent-encoded/URL-ish tokens are removed
+  // whole before the allowlist, so credential fragments that happen
+  // to be allowlisted words cannot survive.
+  const scrubbed = String(text ?? "")
+    .replace(/"[^"]*"/g, " * ")
+    .replace(/'[^']*'/g, " * ")
+    .split(/\s+/).map((tok) => (/%|@|:\/\//.test(tok) ? "*" : tok)).join(" ");
+  return scrubbed.toLowerCase().replace(/[^a-z ]+/g, " ").split(/\s+/).filter(Boolean)
+    .map((w) => (PSQL_SAFE_WORDS.has(w) ? w : "*")).join(" ").slice(0, 200);
+}
+
 // Interactive psql session over pipes. Each phase sends its SQL plus a
 // sentinel SELECT and reads lines until the sentinel, so command tags
 // (BEGIN/COMMIT) and result rows are unambiguous. stderr is drained
@@ -523,7 +575,8 @@ function openPsqlSession(psqlBin, env) {
     env,
     stdio: ["pipe", "pipe", "pipe"],
   });
-  child.stderr.on("data", () => {});
+  let stderrText = "";
+  child.stderr.on("data", (chunk) => { if (stderrText.length < 8192) stderrText += chunk; });
   // A psql that dies mid-protocol must surface as a failed phase via
   // the close handler, not an unhandled EPIPE crashing the helper.
   child.stdin.on("error", () => {});
@@ -532,6 +585,7 @@ function openPsqlSession(psqlBin, env) {
   const lines = [];
   const waiters = [];
   let closed = false;
+  let exitInfo = "no-exit-info";
   child.stdout.setEncoding("utf8");
   child.stdout.on("data", (chunk) => {
     buffer += chunk;
@@ -542,12 +596,14 @@ function openPsqlSession(psqlBin, env) {
     }
     while (waiters.length > 0 && lines.length > 0) waiters.shift()();
   });
-  child.on("close", () => {
+  child.on("close", (code, signal) => {
     closed = true;
+    exitInfo = `exit=${code ?? "null"} signal=${signal ?? "none"} stderrBytes=${stderrText.length} template="${safePsqlStderrTemplate(stderrText)}"`;
     while (waiters.length > 0) waiters.shift()();
   });
-  child.on("error", () => {
+  child.on("error", (err) => {
     closed = true;
+    exitInfo = `spawn-error=${err?.code ?? "unknown"} stderrBytes=${stderrText.length}`;
     while (waiters.length > 0) waiters.shift()();
   });
 
@@ -561,7 +617,7 @@ function openPsqlSession(psqlBin, env) {
         if (line === SENTINEL) return { ok: true, lines: collected };
         collected.push(line);
       }
-      if (closed) return { ok: false, reason: "psql session ended unexpectedly" };
+      if (closed) return { ok: false, reason: `psql session ended unexpectedly (${classifyPsqlStderr(stderrText)}; ${exitInfo})` };
       const remaining = deadline - Date.now();
       if (remaining <= 0) return { ok: false, reason: "psql query timed out" };
       await Promise.race([
@@ -762,7 +818,8 @@ export async function main(argv = process.argv.slice(2), env = process.env, io =
       .join(", ") || "none";
     io.log(
       `pg_restore classification: permitted=${result.permitted} fatal=${result.fatal} ` +
-        `warnings=${result.warnings} categories: ${categorySummary} (diagnostics withheld from logs).`,
+        `warnings=${result.warnings} categories: ${categorySummary} (diagnostics withheld from logs).` +
+        (result.unexpectedTemplates?.length ? ` unexpected templates: ${JSON.stringify(result.unexpectedTemplates)}` : ""),
     );
     if (!result.ok) {
       io.error(`FAIL: ${result.reason}; the drill does not accept an incomplete restore.`);

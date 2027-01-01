@@ -1117,6 +1117,7 @@ export class AthenaKernelService {
                   label: outcome.finding.label,
                   expiresAt: outcome.finding.expiresAt,
                   confirmationRequired: true,
+                  searchSuggestionsHtml: outcome.finding.searchSuggestionsHtml,
                 },
                 telemetry: { traceId, executionId },
               };

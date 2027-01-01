@@ -1032,7 +1032,13 @@ construction, and atomic D4 budget reservation on the generation ledger
 (migration `20261225120000_add_athena_web_research_budget_reservation`:
 advisory-locked reserve-before-dispatch + finalize-in-place). The tool is
 registered dark behind its feature flag; the global flag and per-org
-opt-in both default OFF and nothing is enabled.
+opt-in both default OFF and nothing is enabled. Google Search Suggestions
+HTML (`search_suggestions_html`, migration
+`20261231233000_add_athena_search_suggestions_html`, 2026-12-31, dark) is
+stored unmodified on the finding (nullable, length CHECK, guard-trigger
+pinned) and displayed only in a scriptless sandboxed srcDoc iframe
+alongside the claim; it is display markup, never a citation or prompt
+input.
 S102 entities (PR #1604): `ProposalPaymentTerms` (1:1 proposal, server-derived `totalCents`) and `ProposalPaymentScheduleRow` (deposit/milestone/final; percent-bp/fixed-cents/remainder basis; due trigger/date; derived `amountCents`) hold authored terms. `BillingPlan` (unique per accepted proposal) and `BillingMilestone` (frozen cents, derived+cached status, invoice/change-order links) are the accepted ledger; `Invoice.billingMilestoneId` links the billing invoice 1:1. All carry `orgId` for forced RLS. Legacy percent schedules convert on read; no backfill of accepted work.
 
 <!-- ci-fix-dec27-draft-train -->

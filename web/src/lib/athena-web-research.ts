@@ -27,12 +27,18 @@ export interface WebResearchCitation {
   retrievedAt: string;
 }
 
+/** Mirrors the server bound on stored Search Suggestions HTML. */
+export const WEB_RESEARCH_MAX_SEARCH_SUGGESTIONS_HTML_CHARS = 65_536;
+
 export interface WebResearchFinding {
   id: string;
   status: WebResearchFindingStatus;
   label: typeof WEB_RESEARCH_UNVERIFIED_LABEL;
   claim: string;
   citations: WebResearchCitation[];
+  /** Google Search Suggestions HTML unmodified; null when Google sent
+   * none / legacy row. Rendered only in a sandboxed iframe. */
+  searchSuggestionsHtml: string | null;
   query: string;
   questionClass: string;
   retrievedAt: string;
@@ -117,12 +123,27 @@ export function parseWebResearchFinding(value: unknown): WebResearchFinding | nu
       retrievedAt: asString(raw.retrievedAt) ?? "",
     });
   }
+  // Suggestions are display-required when Google sent them: a present
+  // but malformed/oversized value rejects the whole finding client-side
+  // rather than rendering the grounded claim without them. Absent/null
+  // (legacy rows, Google sent none) renders with no suggestions frame.
+  const rawSuggestions = value.searchSuggestionsHtml;
+  if (
+    rawSuggestions !== undefined &&
+    rawSuggestions !== null &&
+    (typeof rawSuggestions !== "string" ||
+      rawSuggestions.length === 0 ||
+      rawSuggestions.length > WEB_RESEARCH_MAX_SEARCH_SUGGESTIONS_HTML_CHARS)
+  ) {
+    return null;
+  }
   return {
     id,
     status,
     label: WEB_RESEARCH_UNVERIFIED_LABEL,
     claim,
     citations,
+    searchSuggestionsHtml: typeof rawSuggestions === "string" ? rawSuggestions : null,
     query: asString(value.query) ?? "",
     questionClass: asString(value.questionClass) ?? "",
     retrievedAt: asString(value.retrievedAt) ?? "",

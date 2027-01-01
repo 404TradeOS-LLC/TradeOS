@@ -207,6 +207,9 @@ jobs:
       RCLONE_CONFIG_R2_ACCESS_KEY_ID: ${{ secrets.BACKUP_R2_ACCESS_KEY_ID }}
       RCLONE_CONFIG_R2_SECRET_ACCESS_KEY: ${{ secrets.BACKUP_R2_SECRET_ACCESS_KEY }}
       RCLONE_CONFIG_R2_ENDPOINT: ${{ secrets.BACKUP_R2_ENDPOINT }}
+      # Bucket-scoped R2 token cannot CreateBucket; bucket pre-exists.
+      RCLONE_CONFIG_R2_NO_CHECK_BUCKET: 'true'
+      RCLONE_CONFIG_R2_REGION: auto
       BACKUP_R2_BUCKET: ${{ secrets.BACKUP_R2_BUCKET }}
     steps:
       - name: Refuse non-main dispatch
@@ -422,6 +425,9 @@ jobs:
       RCLONE_CONFIG_R2_ACCESS_KEY_ID: ${{ secrets.BACKUP_R2_ACCESS_KEY_ID }}
       RCLONE_CONFIG_R2_SECRET_ACCESS_KEY: ${{ secrets.BACKUP_R2_SECRET_ACCESS_KEY }}
       RCLONE_CONFIG_R2_ENDPOINT: ${{ secrets.BACKUP_R2_ENDPOINT }}
+      # Bucket-scoped R2 token cannot CreateBucket; bucket pre-exists.
+      RCLONE_CONFIG_R2_NO_CHECK_BUCKET: 'true'
+      RCLONE_CONFIG_R2_REGION: auto
       BACKUP_R2_BUCKET: ${{ secrets.BACKUP_R2_BUCKET }}
     steps:
       - name: Refuse non-main dispatch
@@ -636,6 +642,9 @@ jobs:
       RCLONE_CONFIG_R2_ACCESS_KEY_ID: ${{ secrets.BACKUP_R2_ACCESS_KEY_ID }}
       RCLONE_CONFIG_R2_SECRET_ACCESS_KEY: ${{ secrets.BACKUP_R2_SECRET_ACCESS_KEY }}
       RCLONE_CONFIG_R2_ENDPOINT: ${{ secrets.BACKUP_R2_ENDPOINT }}
+      # Bucket-scoped R2 token cannot CreateBucket; bucket pre-exists.
+      RCLONE_CONFIG_R2_NO_CHECK_BUCKET: 'true'
+      RCLONE_CONFIG_R2_REGION: auto
       BACKUP_R2_BUCKET: ${{ secrets.BACKUP_R2_BUCKET }}
       PGPASSWORD: drill-only-throwaway
     steps:
@@ -822,6 +831,9 @@ jobs:
       RCLONE_CONFIG_R2_ACCESS_KEY_ID: ${{ secrets.BACKUP_R2_ACCESS_KEY_ID }}
       RCLONE_CONFIG_R2_SECRET_ACCESS_KEY: ${{ secrets.BACKUP_R2_SECRET_ACCESS_KEY }}
       RCLONE_CONFIG_R2_ENDPOINT: ${{ secrets.BACKUP_R2_ENDPOINT }}
+      # Bucket-scoped R2 token cannot CreateBucket; bucket pre-exists.
+      RCLONE_CONFIG_R2_NO_CHECK_BUCKET: 'true'
+      RCLONE_CONFIG_R2_REGION: auto
       BACKUP_R2_BUCKET: ${{ secrets.BACKUP_R2_BUCKET }}
       PGPASSWORD: drill-only-throwaway
     steps:
@@ -1051,6 +1063,9 @@ jobs:
       RCLONE_CONFIG_R2_ACCESS_KEY_ID: ${{ secrets.BACKUP_R2_ACCESS_KEY_ID }}
       RCLONE_CONFIG_R2_SECRET_ACCESS_KEY: ${{ secrets.BACKUP_R2_SECRET_ACCESS_KEY }}
       RCLONE_CONFIG_R2_ENDPOINT: ${{ secrets.BACKUP_R2_ENDPOINT }}
+      # Bucket-scoped R2 token cannot CreateBucket; bucket pre-exists.
+      RCLONE_CONFIG_R2_NO_CHECK_BUCKET: 'true'
+      RCLONE_CONFIG_R2_REGION: auto
       BACKUP_R2_BUCKET: ${{ secrets.BACKUP_R2_BUCKET }}
     steps:
       - name: Preflight — R2 secrets present (names only)
