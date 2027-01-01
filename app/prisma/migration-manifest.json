@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "sprint": "S072",
   "generatedFrom": "app/prisma/migrations",
-  "count": 135,
+  "count": 136,
   "migrations": [
     "20260623143000_init_schema",
     "20260623180000_enable_org_rls",
@@ -138,6 +138,7 @@
     "20261229210000_dark_gate_messaging_portal_scope",
     "20261230140000_add_field_sync_records",
     "20261231120000_lane_d_s088_s089_s092_s093",
-    "20261231233000_add_athena_search_suggestions_html"
+    "20261231233000_add_athena_search_suggestions_html",
+    "20261231235900_add_proposal_estimator_override"
   ]
 }

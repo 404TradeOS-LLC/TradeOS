@@ -1456,6 +1456,12 @@ model Proposal {
   priceHigh          Decimal?  @map("price_high") @db.Decimal(14, 2)
   finalPrice         Decimal?  @map("final_price") @db.Decimal(14, 2)
   paymentScheduleJson Json?    @map("payment_schedule_json")
+  // D10 per-document estimator override (Dec 31, 2026): null = inherit
+  // the Settings default; {"suppressed":true} = no Estimator block on
+  // this proposal; {name,mobile,email} = this proposal's estimator.
+  // Frozen into the send snapshot at send; a post-send edit is
+  // invisible until a re-gated resend, like the other proposal text.
+  estimatorOverrideJson Json?  @map("estimator_override_json")
   pdfUrl             String?   @map("pdf_url")
   termsAndConditions String?   @map("terms_and_conditions")
   sentAt             DateTime? @map("sent_at")

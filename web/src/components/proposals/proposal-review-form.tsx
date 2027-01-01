@@ -80,6 +80,47 @@ export function ProposalReviewForm({ projectId, proposal }: { projectId: string;
         Show line-item detail on the proposal
       </label>
 
+      {/* D10 per-document estimator override, edited where the document
+          is reviewed: inherit the Settings default, hide the block on
+          this proposal, or name a different estimator for it. Frozen
+          at send; a post-send edit shows only after a resend. */}
+      <fieldset className="grid gap-3">
+        <legend className="text-sm font-medium">Estimator on this proposal</legend>
+        <div className="flex flex-col gap-2">
+          <Label htmlFor="estimatorOverrideMode">Estimator</Label>
+          <select
+            id="estimatorOverrideMode"
+            name="estimatorOverrideMode"
+            className="min-h-11 rounded-md border bg-background px-3 text-sm"
+            defaultValue={
+              proposal.estimatorOverride == null
+                ? "inherit"
+                : "suppressed" in proposal.estimatorOverride
+                  ? "suppress"
+                  : "custom"
+            }
+          >
+            <option value="inherit">Use Settings default</option>
+            <option value="custom">Different estimator for this proposal</option>
+            <option value="suppress">No estimator on this proposal</option>
+          </select>
+        </div>
+        <div className="grid gap-5 md:grid-cols-3">
+          <div className="flex flex-col gap-2">
+            <Label htmlFor="estimatorOverrideName">Estimator name</Label>
+            <Input id="estimatorOverrideName" name="estimatorOverrideName" defaultValue={proposal.estimatorOverride && "name" in proposal.estimatorOverride ? proposal.estimatorOverride.name : ""} />
+          </div>
+          <div className="flex flex-col gap-2">
+            <Label htmlFor="estimatorOverrideMobile">Estimator mobile</Label>
+            <Input id="estimatorOverrideMobile" name="estimatorOverrideMobile" defaultValue={proposal.estimatorOverride && "name" in proposal.estimatorOverride ? proposal.estimatorOverride.mobile ?? "" : ""} />
+          </div>
+          <div className="flex flex-col gap-2">
+            <Label htmlFor="estimatorOverrideEmail">Estimator email</Label>
+            <Input id="estimatorOverrideEmail" name="estimatorOverrideEmail" defaultValue={proposal.estimatorOverride && "name" in proposal.estimatorOverride ? proposal.estimatorOverride.email ?? "" : ""} />
+          </div>
+        </div>
+      </fieldset>
+
       <PaymentScheduleFields
         schedule={Array.isArray(proposal.paymentScheduleJson) ? (proposal.paymentScheduleJson as Array<{ label: string; amountPercent: number; notes?: string }>) : []}
         terms={proposal.paymentTerms ?? null}

@@ -4,7 +4,7 @@ import { prisma } from "../../db/client";
 import { getRequestDatabaseClient, runInDatabaseTransaction } from "../../db/requestSession";
 import { ApiError } from "../../backend/middleware/errorHandler";
 import { getOrganizationEstimatorDefault, resolveOrganizationCompanyName } from "../documents/branding";
-import { freezeDocumentEstimator } from "../documents/estimator";
+import { estimatorOverrideForStorage, estimatorOverrideFromJson, estimatorOverrideToDto, freezeDocumentEstimator } from "../documents/estimator";
 import { ProposalGeneratorService } from "../proposal-generator/service";
 import { ProposalDocument } from "../proposal-generator/types";
 import type { CopperlineCoverImageRef } from "../documents/pdf-copperline";
@@ -808,6 +808,11 @@ export class ProposalsService {
             ? undefined
             : (this.normalizePaymentSchedule(input.paymentScheduleJson, existing.paymentScheduleJson) as object | undefined),
         termsAndConditions: input.termsAndConditions,
+        // D10 override: undefined leaves it; null clears to inherit.
+        estimatorOverrideJson:
+          input.estimatorOverride === undefined
+            ? undefined
+            : (estimatorOverrideForStorage(input.estimatorOverride) ?? Prisma.DbNull),
       },
     });
     if (updated.count !== 1) {
@@ -853,6 +858,7 @@ export class ProposalsService {
         paymentTermsNote: frozenTerms.found ? (frozenTerms.terms?.paymentTermsNote ?? null) : undefined,
         includeCover: coverOptions?.includeCover,
         coverImageRef: coverOptions?.coverImageRef,
+        estimator: estimatorOverrideFromJson(row.estimatorOverrideJson),
       });
     }
     return this.proposalGenerator.generateProposal({
@@ -894,6 +900,7 @@ export class ProposalsService {
         signatureDataUrl: row.signatureDataUrl ?? null,
         signedAt: row.signedAt ?? null,
       },
+      estimator: estimatorOverrideFromJson(row.estimatorOverrideJson),
     });
   }
 
@@ -1101,6 +1108,7 @@ export class ProposalsService {
       exclusions?: string | null;
       timeline?: string | null;
       termsAndConditions?: string | null;
+      estimatorOverrideJson?: unknown;
     },
     orgId?: string,
   ): Promise<SendSnapshot> {
@@ -1157,10 +1165,11 @@ export class ProposalsService {
       // and PDF render the snapshot, so a post-send scope/timeline edit
       // stays invisible until a re-gated resend (pages audit §5.3).
       proposalText: {
-        // D10: freeze the Settings estimator default at send; a later
-        // Settings change must not rewrite the issued proposal. (No
-        // per-proposal override column yet — renderer input only.)
+        // D10: freeze override > Settings default at send; a later
+        // Settings or override edit must not rewrite the issued
+        // proposal (invisible until a re-gated resend).
         estimator: freezeDocumentEstimator({
+          override: estimatorOverrideFromJson(row.estimatorOverrideJson),
           settingsDefault: await getOrganizationEstimatorDefault(orgId ?? estimate?.orgId ?? undefined),
         }),
         companyName: row.companyName ?? null,
@@ -1755,6 +1764,9 @@ export class ProposalsService {
         priceHigh: toNullableNumber(row.priceHigh),
         finalPrice: toNullableNumber(row.finalPrice),
         paymentScheduleJson: row.paymentScheduleJson as object | undefined,
+        // D10: the copy keeps this proposal's estimator choice
+        // (inherit / suppressed / named), like the other text.
+        estimatorOverrideJson: row.estimatorOverrideJson ?? undefined,
         termsAndConditions: row.termsAndConditions,
       },
     });
@@ -1974,6 +1986,7 @@ export class ProposalsService {
         priceHigh: input.priceHigh,
         finalPrice: input.finalPrice ?? (hasExplicitRange ? null : finalizedEstimatePrice),
         paymentScheduleJson: this.normalizePaymentSchedule(input.paymentScheduleJson) as object | undefined,
+        estimatorOverrideJson: estimatorOverrideForStorage(input.estimatorOverride) ?? undefined,
         termsAndConditions: input.termsAndConditions,
         idempotencyKey: idempotency?.idempotencyKey,
         idempotencyHash: idempotency?.requestHash,
@@ -2031,6 +2044,7 @@ export class ProposalsService {
         priceHigh: input.priceHigh ?? draft.priceHigh,
         finalPrice: input.finalPrice ?? null,
         paymentScheduleJson: this.normalizePaymentSchedule(input.paymentScheduleJson, draft.paymentSchedule) as object | undefined,
+        estimatorOverrideJson: estimatorOverrideForStorage(input.estimatorOverride) ?? undefined,
         termsAndConditions: input.termsAndConditions,
         idempotencyKey: idempotency?.idempotencyKey,
         idempotencyHash: idempotency?.requestHash,
@@ -2177,6 +2191,7 @@ function toDTO(row: {
   priceHigh: unknown;
   finalPrice: unknown;
   paymentScheduleJson: unknown;
+  estimatorOverrideJson?: unknown;
   pdfUrl: string | null;
   termsAndConditions: string | null;
   sentAt: Date | null;
@@ -2241,6 +2256,7 @@ function toDTO(row: {
     priceHigh: toNullableNumber(row.priceHigh),
     finalPrice: toNullableNumber(row.finalPrice),
     paymentScheduleJson: row.paymentScheduleJson,
+    estimatorOverride: estimatorOverrideToDto(row.estimatorOverrideJson),
     pdfUrl: row.pdfUrl,
     termsAndConditions: row.termsAndConditions,
     sentAt: row.sentAt,
