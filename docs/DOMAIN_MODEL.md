@@ -1117,7 +1117,7 @@ JobExpense gains nullable quantity/unitRateCents/unit and optional changeOrder a
 Dec 31, 2026 (D10 override persistence): `Proposal.estimatorOverrideJson` stores the per-proposal estimator override tri-state (null = inherit Settings default; `{"suppressed":true}` = no Estimator block; `{name,mobile,email}` = named override), edited in the proposal review form and frozen into the send snapshot at send.
 
 Jan 1, 2027 (audit hardening SEC-4): no entity change. Migration
-`20270101040000_revoke_public_execute_secdef_helpers` (manifest 137)
+`20270101050000_revoke_public_execute_secdef_helpers` (manifest 138)
 revokes PUBLIC/`anon`/`authenticated` EXECUTE on the eight public
 SECURITY DEFINER helpers (job probes + Athena spend functions),
 granting only `tradeos_app`; grant-only and reversible.
