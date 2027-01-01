@@ -322,7 +322,7 @@ export function normalizeSnapshot(raw) {
         submittedAt: r?.submittedAt ?? r?.submitted_at ?? null,
         commitId: r?.commit?.oid ?? r?.commitId ?? r?.commit_id ?? null,
       }))
-    : [];
+    : null; // preserve unknown review evidence — verdict fails closed on it
   const labels = Array.isArray(raw.labels)
     ? raw.labels.map((label) => (typeof label === "string" ? label : label?.name))
       .filter((label) => typeof label === "string")
