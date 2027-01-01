@@ -191,6 +191,27 @@ describe("classifyAthenaIntent", () => {
     expect(classifyAthenaIntent("Create a stated-total draft estimate with a stated total of $700").intent).toBe("mutate_business_record");
   });
 
+  it("treats read-only material extraction as a draft response, not a mutation (2026-12-31 staging proof)", () => {
+    // Ask Athena extraction returned the denied state ("Not permitted",
+    // HTTP 403) because "create a draft material list" matched the bare
+    // "create" mutation keyword; extraction writes no business record.
+    for (const message of [
+      "Extract the materials and quantities from this note and create a draft material list: 40 corner CMU, 6 ton #53 limestone",
+      "Please extract a material list from this photo",
+      "Draft a material list from these materials",
+    ]) {
+      const result = classifyAthenaIntent(message);
+      expect(result.intent).toBe("draft_response");
+      expect(result.riskHint).toBe("low");
+      expect(result.reasonCode).toBe("athena_router_material_extraction_matched");
+    }
+    // Extraction paired with a genuine mutation stays a mutation.
+    expect(classifyAthenaIntent("Extract the materials and send the list to the customer").intent).toBe("mutate_business_record");
+    expect(classifyAthenaIntent("Extract the materials and create an estimate from them").intent).toBe("mutate_business_record");
+    expect(classifyAthenaIntent("Extract the materials and update the job").intent).toBe("mutate_business_record");
+    expect(classifyAthenaIntent("Create an estimate from these materials").intent).toBe("mutate_business_record");
+  });
+
   it("still treats scheduling new work as a mutation request", () => {
     expect(classifyAthenaIntent("Schedule a job for Friday").intent).toBe("mutate_business_record");
     expect(classifyAthenaIntent("Schedule a technician for tomorrow").intent).toBe("mutate_business_record");

@@ -1,6 +1,7 @@
 import { getRolePermissions, normalizeRole } from "../../domain";
 import { isInterrogativeDispatchQuestion } from "../athena-router/dispatchQuestion";
 import { isEstimateLineRemovalRequest } from "../athena-router/estimateRemoval";
+import { isMaterialExtractionRequest } from "../athena-router/materialExtraction";
 import { isPermitFilingRequest } from "../athena-router/permitFiling";
 import { AthenaCapability, AthenaPermissionDecision } from "./types";
 
@@ -85,6 +86,11 @@ const readOnlySchedulePhrases: RegExp[] = [/\bmy schedule\b/i, /\bactive jobs\b/
 export function classifyAthenaCapability(message: string): AthenaCapability {
   if (isPermitFilingRequest(message)) return "mutate_business_record";
   if (isEstimateLineRemovalRequest(message)) return "mutate_business_record";
+  // Material extraction (2026-12-31 staging proof): read-only draft
+  // extraction, same carve-out as athena-router/classifier.ts — the
+  // bare "create" in "create a draft material list" must not deny it,
+  // while genuine mutation verbs in the message still deny.
+  if (isMaterialExtractionRequest(message)) return "draft_response";
   if (readOnlySchedulePhrases.some((pattern) => pattern.test(message)) || isInterrogativeDispatchQuestion(message)) return "draft_response";
   return mutationKeywordPattern.test(message) ? "mutate_business_record" : "draft_response";
 }
