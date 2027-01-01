@@ -2407,6 +2407,10 @@ https://apidocs.abcsupply.com/third-party-aggregator-integration-track/ and
 https://apidocs.abcsupply.com/getting-started/.
 
 
+## Audit hardening bundle — 2027-01-01 (SEC-3/SEC-4/OPS-3/FLOW-2)
+
+ChatGPT-audit P2 fixes (PR #1832): the 48 MB supplier-evidence import parser runs only after authentication + `costbook.manage` (global parser skips the import path); migration `20270101040000_revoke_public_execute_secdef_helpers` (manifest 137) revokes PUBLIC/`anon`/`authenticated` EXECUTE on the eight public SECURITY DEFINER helpers, granting only `tradeos_app` (staging application post-merge under standing governance; production remains Billy's gate); material extraction reserves Athena spend atomically before the Gemini call and settles after (same ledger path as chat); transient field-note flush failures retry instead of parking, and a failed assignment read no longer overwrites the cached field day. Signed-in staging proof owed in the proof sitting.
+
 ## Authenticated supplier-workflow IDs — 2026-10-09
 
 TradeOS Settings → Costbook exposes the existing protected 47802 supplier-evidence
