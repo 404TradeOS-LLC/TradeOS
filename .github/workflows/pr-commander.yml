@@ -467,11 +467,14 @@ jobs:
           set -euo pipefail
           # aggregate.mjs lives in $RUNNER_TEMP, so its relative import
           # "./scripts/pr-commander-lib.mjs" resolves under $RUNNER_TEMP.
-          # Copy the library next to it. (Bootstrap: until #964 merges,
-          # scripts/ does not exist on main and this copy fails with a
-          # clear message instead of a confusing module error.)
+          # Copy the library next to it, plus every sibling module it
+          # imports (review-verdict.mjs since #1835 — copying the library
+          # alone fails with ERR_MODULE_NOT_FOUND). (Bootstrap: until
+          # #964 merges, scripts/ does not exist on main and this copy
+          # fails with a clear message instead of a confusing module
+          # error.)
           mkdir -p "$RUNNER_TEMP/scripts"
-          cp scripts/pr-commander-lib.mjs "$RUNNER_TEMP/scripts/pr-commander-lib.mjs" \
+          cp scripts/pr-commander-lib.mjs scripts/review-verdict.mjs "$RUNNER_TEMP/scripts/" \
             || { echo "::error::scripts/pr-commander-lib.mjs is not on main yet — the Commander bootstrap requires #964 to be merged before evaluate/aggregate can run."; exit 1; }
           cat > "$RUNNER_TEMP/aggregate.mjs" <<'EOF'
             import fs from "node:fs";
