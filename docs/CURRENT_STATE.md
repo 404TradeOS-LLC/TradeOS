@@ -100,6 +100,16 @@ related_code:
   - .github/workflows/verify-repository.yml
 ---
 
+## Estimate builder materials panel placement (2026-12-31)
+
+The duplicate "Customer materials checklist" panel that the estimate
+builder page rendered above the builder is removed; the checklist
+renders only inside the builder Items and Review stages, below the
+stage navigation. This fixes the Dec 31 stage-check defect (stage
+track pushed y192 to y511 at 1440, stage hidden on load at 390).
+Presentation only; shell layout unchanged, feature/data preserved.
+Fresh signed-in capture owed in the pixel sitting.
+
 ## Founder decisions S090/S091/S100 recorded (2026-12-31)
 
 Billy adopted Forge's recommendations: S091 cohort is
