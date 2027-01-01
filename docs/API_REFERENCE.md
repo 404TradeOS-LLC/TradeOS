@@ -2133,3 +2133,5 @@ behavior change — only the client import/construction path. Merged 2027-01-01 
 displacement proof; staging serves Prisma 7, production runtime
 proof waits for Vercel serving return (Jan 23, 2027). This
 document's shipped-behavior claims are otherwise unchanged.
+
+> Jan 1, 2027: invoice `paidAmount`/`balanceDue` and portal `balanceDueCents` share one cent-based owner (`app/modules/invoices/balance.ts`); overpayment clamps balance to 0 and refund-excess never inflates it past the invoice amount, identically on office and portal surfaces.
