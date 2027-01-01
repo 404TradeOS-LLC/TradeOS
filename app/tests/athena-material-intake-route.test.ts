@@ -415,7 +415,7 @@ describe("dark-flag + mount-order contract", () => {
     const authAt = controller.indexOf("requireAuthContext(req)");
     expect(flagAt).toBeGreaterThan(-1);
     expect(authAt).toBeGreaterThan(flagAt);
-    expect(controller).toContain("getDailySpendStatus");
+    expect(controller).toContain("reserveDailySpend");
     expect(controller).toContain("getMonthlySpendStatus");
     expect(controller).toContain("monthlySpend");
     expect(controller).toContain("getAthenaOrganizationPolicy");
