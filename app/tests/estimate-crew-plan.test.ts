@@ -116,3 +116,35 @@ describe("internal Crew Plan recommendation", () => {
     }
   });
 });
+
+describe("crew plan review regressions (PR #1841)", () => {
+  it("elapsed days respect helper capacity", () => {
+    const rec = buildCrewPlanRecommendation([
+      { description: "Paint fence", section: "Exterior", costType: "labor", quantity: 40, unitOfMeasure: "HR" },
+    ]);
+    // 12 lead / 28 helper, 1 helper -> helper needs 4 days.
+    expect(rec.elapsedDaysWithHelp).toBeGreaterThanOrEqual(4);
+  });
+  it("splits long allocations across 8h days", () => {
+    const rec = buildCrewPlanRecommendation([
+      { description: "Install tile", section: "Bath", costType: "labor", quantity: 24, unitOfMeasure: "HR" },
+    ]);
+    expect(rec.days).toHaveLength(3);
+    for (const day of rec.days) expect(day.leadHours).toBeLessThanOrEqual(8);
+  });
+  it("plumbing stays with the lead even combined with demo", () => {
+    const rec = buildCrewPlanRecommendation([
+      { description: "Plumbing and demolition", section: "Bath", costType: "labor", quantity: 16, unitOfMeasure: "HR" },
+    ]);
+    expect(rec.allocations[0].helperHours).toBe(0);
+  });
+  it("zero-helper recommendation folds helper hours back to lead", () => {
+    const rec = buildCrewPlanRecommendation([
+      { description: "Pressure wash siding", section: "Exterior", costType: "labor", quantity: 4, unitOfMeasure: "HR" },
+    ]);
+    expect(rec.recommendedHelpers).toBe(0);
+    expect(rec.helperHours).toBe(0);
+    expect(rec.leadHours).toBe(4);
+    expect(rec.days[0].leadHours).toBe(4);
+  });
+});

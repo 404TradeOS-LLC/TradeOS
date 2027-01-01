@@ -112,7 +112,7 @@ export function isHourlyCrewUnit(unitOfMeasure: string): boolean {
 const LEAD_PATTERNS: Array<{ pattern: RegExp; reason: string }> = [
   { pattern: /\btile\b|\bgrout\b/, reason: "Tile work stays with the lead" },
   { pattern: /drywall|mud|tape|skim|popcorn/, reason: "Drywall finish stays with the lead" },
-  { pattern: /fixture|faucet|vanity|toilet|water heater|shutoff|supply line/, reason: "Fixtures and plumbing stay with the lead" },
+  { pattern: /plumbing|fixture|faucet|vanity|toilet|water heater|shutoff|supply line/, reason: "Fixtures and plumbing stay with the lead" },
   { pattern: /spray/, reason: "Spray work stays with the lead" },
   { pattern: /electrical|gfci|outlet|light fixture|exhaust fan|wiring/, reason: "Electrical stays with the lead" },
   { pattern: /concrete|channel|threshold patch|spall/, reason: "Concrete work stays with the lead" },
@@ -166,11 +166,20 @@ export function buildCrewPlanRecommendation(lines: CrewPlanLineInput[]): CrewPla
   }
 
   const totalLaborHours = round1(allocations.reduce((sum, a) => sum + a.hours, 0));
-  const helperHours = round1(allocations.reduce((sum, a) => sum + a.helperHours, 0));
+  let helperHours = round1(allocations.reduce((sum, a) => sum + a.helperHours, 0));
+  // Under half a day of helper work is not worth bringing help in:
+  // fold those hours back to the lead so allocations, day plan, and
+  // guardrail all describe the solo plan actually recommended.
+  if (helperHours < 4) {
+    for (const allocation of allocations) {
+      allocation.leadHours = allocation.hours;
+      allocation.helperHours = 0;
+    }
+    helperHours = 0;
+  }
   const leadHours = round1(totalLaborHours - helperHours);
   const helperSharePct = totalLaborHours > 0 ? round1((helperHours / totalLaborHours) * 100) : 0;
 
-  // Under half a day of helper work is not worth bringing help in.
   const recommendedHelpers = helperHours < 4 ? 0 : Math.min(3, Math.max(1, Math.ceil(helperHours / 40)));
   const helperDays = recommendedHelpers === 0 ? 0 : Math.ceil(helperHours / HOURS_PER_DAY);
   const elapsedDaysSolo = totalLaborHours > 0 ? Math.ceil(totalLaborHours / HOURS_PER_DAY) : 0;
@@ -181,25 +190,45 @@ export function buildCrewPlanRecommendation(lines: CrewPlanLineInput[]): CrewPla
         ? elapsedDaysSolo
         : Math.max(
             Math.ceil(leadHours / HOURS_PER_DAY),
+            Math.ceil(helperHours / (HOURS_PER_DAY * recommendedHelpers)),
             Math.ceil(totalLaborHours / (HOURS_PER_DAY * (1 + recommendedHelpers)))
           );
 
-  // Day plan: walk allocations in estimate order, packing each day
-  // to the lead's 8h; helper tasks ride along on the same day.
+  // Day plan: walk allocations in estimate order, splitting each
+  // across days at the remaining lead/helper daily capacity so no
+  // day exceeds 8h for the lead or 8h per helper.
   const days: CrewPlanDay[] = [];
+  const helperDailyCap = HOURS_PER_DAY * Math.max(recommendedHelpers, 1);
   let current: CrewPlanDay | null = null;
+  const openDay = (): CrewPlanDay => {
+    current = { day: days.length + 1, leadTasks: [], helperTasks: [], leadHours: 0, helperHours: 0 };
+    days.push(current);
+    return current;
+  };
   for (const allocation of allocations) {
-    if (!current || (current.leadHours >= HOURS_PER_DAY && allocation.leadHours > 0)) {
-      current = { day: days.length + 1, leadTasks: [], helperTasks: [], leadHours: 0, helperHours: 0 };
-      days.push(current);
-    }
-    if (allocation.leadHours > 0) {
-      current.leadTasks.push(allocation.description);
-      current.leadHours = round1(current.leadHours + allocation.leadHours);
-    }
-    if (allocation.helperHours > 0 && recommendedHelpers > 0) {
-      current.helperTasks.push(allocation.description);
-      current.helperHours = round1(current.helperHours + allocation.helperHours);
+    let leadLeft = allocation.leadHours;
+    let helperLeft = recommendedHelpers > 0 ? allocation.helperHours : 0;
+    while (leadLeft > 0 || helperLeft > 0) {
+      const day: CrewPlanDay = current ?? openDay();
+      const leadRoom = round1(HOURS_PER_DAY - day.leadHours);
+      const helperRoom = round1(helperDailyCap - day.helperHours);
+      if ((leadLeft > 0 && leadRoom <= 0) || (helperLeft > 0 && helperRoom <= 0 && leadLeft <= 0)) {
+        openDay();
+        continue;
+      }
+      const leadTake = Math.min(leadLeft, Math.max(leadRoom, 0));
+      const helperTake = Math.min(helperLeft, Math.max(helperRoom, 0));
+      if (leadTake > 0) {
+        if (!day.leadTasks.includes(allocation.description)) day.leadTasks.push(allocation.description);
+        day.leadHours = round1(day.leadHours + leadTake);
+        leadLeft = round1(leadLeft - leadTake);
+      }
+      if (helperTake > 0) {
+        if (!day.helperTasks.includes(allocation.description)) day.helperTasks.push(allocation.description);
+        day.helperHours = round1(day.helperHours + helperTake);
+        helperLeft = round1(helperLeft - helperTake);
+      }
+      if (leadTake === 0 && helperTake === 0) openDay();
     }
   }
 
@@ -244,7 +273,7 @@ export function normalizeSavedCrewPlan(value: unknown, now: Date = new Date()): 
   const helperDays = Number(raw.helperDays);
   if (!Number.isInteger(helperCount) || helperCount < 0 || helperCount > 10) return null;
   if (!Number.isFinite(helperDays) || helperDays < 0 || helperDays > 365) return null;
-  if (!Array.isArray(raw.allocations) || raw.allocations.length > 200) return null;
+  if (!Array.isArray(raw.allocations) || raw.allocations.length > 1000) return null;
   const allocations: SavedCrewPlan["allocations"] = [];
   for (const entry of raw.allocations) {
     if (!entry || typeof entry !== "object" || Array.isArray(entry)) return null;

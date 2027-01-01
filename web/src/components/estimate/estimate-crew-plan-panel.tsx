@@ -54,7 +54,8 @@ export function EstimateCrewPlanPanel({ estimateId }: { estimateId: string }) {
   const { data, isPending, isError } = useQuery({
     queryKey: ["estimate-crew-plan", estimateId],
     queryFn: () => clientFetch<CrewPlanResponse>(`/estimates/${estimateId}/crew-plan`),
-    staleTime: 15_000,
+    staleTime: 0,
+    refetchOnMount: "always",
   });
   const [draft, setDraft] = useState<CrewAllocation[] | null>(null);
   const [helperCount, setHelperCount] = useState<string | null>(null);
@@ -88,6 +89,27 @@ export function EstimateCrewPlanPanel({ estimateId }: { estimateId: string }) {
 
   const rec = data.recommendation;
   const allocations = draft ?? data.saved?.allocations ?? rec.allocations;
+  // Guardrail describes the displayed (draft/saved) allocation, not
+  // just the original recommendation.
+  const displayedHelper = allocations.reduce((sum, row) => sum + row.helperHours, 0);
+  const displayedTotal = allocations.reduce((sum, row) => sum + row.leadHours + row.helperHours, 0);
+  const displayedShare = displayedTotal > 0 ? Math.round((displayedHelper / displayedTotal) * 1000) / 10 : 0;
+  const displayedGuardrail = {
+    status: displayedShare > 50 ? "over" : displayedShare > rec.guardrail.maxHelperSharePct ? "watch" : "ok",
+    message:
+      displayedShare > 50
+        ? `Helper hours are ${displayedShare}% of labor — over half the job. Trim helper days or move volume back to the lead before committing.`
+        : displayedShare > rec.guardrail.maxHelperSharePct
+          ? `Helper hours are ${displayedShare}% of labor, above the ${rec.guardrail.maxHelperSharePct}% guardrail. Worth it only if the elapsed-day savings matter.`
+          : `Helper hours are ${displayedShare}% of labor, inside the ${rec.guardrail.maxHelperSharePct}% guardrail.`,
+  } as const;
+  const savedStale =
+    data.saved !== null &&
+    (data.saved.allocations.length !== rec.allocations.length ||
+      data.saved.allocations.some((row, i) => {
+        const current = rec.allocations[i];
+        return !current || current.description !== row.description || Math.abs(current.leadHours + current.helperHours - (row.leadHours + row.helperHours)) > 0.05;
+      }));
   const shownHelperCount = helperCount ?? String(data.saved?.helperCount ?? rec.recommendedHelpers);
   const shownHelperDays = helperDays ?? String(data.saved?.helperDays ?? rec.helperDays);
   const edited = draft !== null || helperCount !== null || helperDays !== null;
@@ -103,9 +125,14 @@ export function EstimateCrewPlanPanel({ estimateId }: { estimateId: string }) {
     <section aria-label="Internal crew plan" className="rounded-xl border border-border bg-card p-4 sm:p-5">
       <h2 className="font-semibold text-foreground">Crew plan <span className="text-xs font-normal text-muted-foreground">(internal — never on the customer copy)</span></h2>
       <p className="mt-1 text-sm text-muted-foreground">{rec.summary}</p>
-      <p className={`mt-2 text-sm ${rec.guardrail.status === "ok" ? "text-muted-foreground" : "text-warning"}`} role={rec.guardrail.status === "ok" ? undefined : "alert"}>
-        {rec.guardrail.message}
+      <p className={`mt-2 text-sm ${displayedGuardrail.status === "ok" ? "text-muted-foreground" : "text-warning"}`} role={displayedGuardrail.status === "ok" ? undefined : "alert"}>
+        {displayedGuardrail.message}
       </p>
+      {savedStale ? (
+        <p className="mt-2 text-sm text-warning" role="alert">
+          Labor lines changed since this plan was saved — review the allocation against the current lines before relying on it.
+        </p>
+      ) : null}
       {rec.unmeasuredLaborLines.length > 0 ? (
         <p className="mt-2 text-xs text-warning" role="status">
           Not counted (no hourly quantity): {rec.unmeasuredLaborLines.join("; ")}
@@ -116,12 +143,12 @@ export function EstimateCrewPlanPanel({ estimateId }: { estimateId: string }) {
         <div>
           <Label htmlFor="crew-helper-count">Helpers</Label>
           <Input id="crew-helper-count" type="number" min="0" max="10" step="1" inputMode="numeric"
-            value={shownHelperCount} onChange={(e) => setHelperCount(e.target.value)} />
+            value={shownHelperCount} disabled={save.isPending} onChange={(e) => setHelperCount(e.target.value)} />
         </div>
         <div>
           <Label htmlFor="crew-helper-days">Helper-days</Label>
           <Input id="crew-helper-days" type="number" min="0" step="0.5" inputMode="decimal"
-            value={shownHelperDays} onChange={(e) => setHelperDays(e.target.value)} />
+            value={shownHelperDays} disabled={save.isPending} onChange={(e) => setHelperDays(e.target.value)} />
         </div>
       </div>
 
@@ -138,12 +165,12 @@ export function EstimateCrewPlanPanel({ estimateId }: { estimateId: string }) {
                 <div>
                   <Label htmlFor={`crew-lead-${index}`}>Lead hrs</Label>
                   <Input id={`crew-lead-${index}`} type="number" min="0" step="0.5" inputMode="decimal"
-                    value={row.leadHours} onChange={(e) => updateAllocation(index, "leadHours", e.target.value)} />
+                    value={row.leadHours} disabled={save.isPending} onChange={(e) => updateAllocation(index, "leadHours", e.target.value)} />
                 </div>
                 <div>
                   <Label htmlFor={`crew-helper-${index}`}>Helper hrs</Label>
                   <Input id={`crew-helper-${index}`} type="number" min="0" step="0.5" inputMode="decimal"
-                    value={row.helperHours} onChange={(e) => updateAllocation(index, "helperHours", e.target.value)} />
+                    value={row.helperHours} disabled={save.isPending} onChange={(e) => updateAllocation(index, "helperHours", e.target.value)} />
                 </div>
               </div>
             </li>
@@ -172,7 +199,7 @@ export function EstimateCrewPlanPanel({ estimateId }: { estimateId: string }) {
       ) : null}
 
       <div className="mt-4 flex flex-wrap gap-2">
-        <Button type="button" disabled={!edited || save.isPending}
+        <Button type="button" disabled={(!edited && data.saved !== null) || save.isPending || allocations.length === 0}
           onClick={() => save.mutate({
             helperCount: Number(shownHelperCount) || 0,
             helperDays: Number(shownHelperDays) || 0,

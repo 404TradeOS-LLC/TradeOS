@@ -109,7 +109,7 @@ export const estimateCrewPlanSchema = z.object({
       section: z.string().trim().min(1).max(120).optional(),
       leadHours: z.number().finite().min(0).max(10_000),
       helperHours: z.number().finite().min(0).max(10_000),
-    }).strict()).max(200),
+    }).strict()).max(1000),
   }).strict().nullable(),
 }).strict();
 
