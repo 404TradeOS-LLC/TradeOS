@@ -1,6 +1,7 @@
 import type { ProposalStatus } from "../../domain";
 import type { SendSnapshot } from "./sendClaims";
 import type { PaymentTermsDTO, PaymentTermsInput } from "../payment-terms/types";
+import type { StoredEstimatorOverride } from "../documents/estimator";
 
 export type { PaymentTermsDTO, PaymentTermsInput };
 
@@ -134,6 +135,10 @@ export interface CreateProposalInput {
   priceHigh?: number | null;
   finalPrice?: number | null;
   paymentScheduleJson?: unknown;
+  /** D10 per-proposal estimator override: null clears to inherit the
+   * Settings default; {suppressed:true} hides the block on this
+   * proposal; a named estimator overrides for this proposal only. */
+  estimatorOverride?: StoredEstimatorOverride;
   /** S102 terms package; null clears terms on update. */
   paymentTerms?: PaymentTermsInput | null;
   termsAndConditions?: string;
@@ -179,6 +184,8 @@ export interface ProposalDTO {
   priceHigh: number | null;
   finalPrice: number | null;
   paymentScheduleJson: unknown;
+  /** D10 stored override; null = inherit Settings default. */
+  estimatorOverride: StoredEstimatorOverride;
   /** S102 cent-exact terms; null when no schedule. Set by getById. */
   paymentTerms?: PaymentTermsDTO | null;
   pdfUrl: string | null;

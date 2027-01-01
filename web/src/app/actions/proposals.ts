@@ -184,6 +184,21 @@ export async function updateProposalAction(_prev: ProposalActionState, formData:
   const finalPriceRaw = String(formData.get("finalPrice") ?? "").trim();
   const expectedUpdatedAt = String(formData.get("expectedUpdatedAt") ?? "").trim() || undefined;
   const showLineItemDetail = formData.get("showLineItemDetail") === "on";
+  const estimatorMode = String(formData.get("estimatorOverrideMode") ?? "inherit");
+  const estimatorName = String(formData.get("estimatorOverrideName") ?? "").trim();
+  if (estimatorMode === "custom" && !estimatorName) {
+    return { error: "Enter the estimator name, or choose the Settings default." };
+  }
+  const estimatorOverride =
+    estimatorMode === "suppress"
+      ? { suppressed: true as const }
+      : estimatorMode === "custom"
+        ? {
+            name: estimatorName,
+            mobile: String(formData.get("estimatorOverrideMobile") ?? "").trim() || null,
+            email: String(formData.get("estimatorOverrideEmail") ?? "").trim() || null,
+          }
+        : null;
   const paymentSchedule = readPaymentTerms(formData);
 
   if ("error" in paymentSchedule) {
@@ -206,6 +221,7 @@ export async function updateProposalAction(_prev: ProposalActionState, formData:
         priceHigh: priceHighRaw ? Number(priceHighRaw) : null,
         finalPrice: finalPriceRaw ? Number(finalPriceRaw) : null,
         showLineItemDetail,
+        estimatorOverride,
         expectedUpdatedAt,
         paymentTerms: paymentSchedule.value,
       }),

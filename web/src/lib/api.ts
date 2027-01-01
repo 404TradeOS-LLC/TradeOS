@@ -1567,6 +1567,9 @@ export interface Proposal {
   priceHigh: number | null;
   finalPrice: number | null;
   paymentScheduleJson: unknown;
+  /** D10 per-proposal estimator override; null/absent = inherit the
+   * Settings default, {suppressed:true} = no Estimator block here. */
+  estimatorOverride?: { suppressed: true } | { name: string; mobile: string | null; email: string | null } | null;
   /** S102 cent-exact payment terms; null when no schedule. */
   paymentTerms?: PaymentTerms | null;
   pdfUrl: string | null;

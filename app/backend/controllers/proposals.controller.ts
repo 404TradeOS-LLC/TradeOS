@@ -36,6 +36,15 @@ function refinePriceRange(
   }
 }
 
+const estimatorOverrideSchema = z.union([
+  z.object({ suppressed: z.literal(true) }).strict(),
+  z.object({
+    name: z.string().trim().min(1).max(200),
+    mobile: z.string().trim().max(50).nullable().optional(),
+    email: z.string().trim().max(320).nullable().optional(),
+  }).strict(),
+]).nullable().optional();
+
 export const proposalCreateSchema = z.object({
   estimateId: z.guid().optional(),
   projectId: z.guid().optional(),
@@ -49,6 +58,7 @@ export const proposalCreateSchema = z.object({
   priceHigh: proposalPrice,
   finalPrice: proposalPrice,
   paymentScheduleJson: z.unknown().optional(),
+  estimatorOverride: estimatorOverrideSchema,
   paymentTerms: paymentTermsSchema.nullable().optional(),
   termsAndConditions: z.string().optional(),
   // DES-10 Status Check: the contractor explicitly confirmed on the Status
@@ -74,6 +84,7 @@ export const proposalUpdateSchema = z.object({
   priceHigh: proposalPrice,
   finalPrice: proposalPrice,
   paymentScheduleJson: z.unknown().optional(),
+  estimatorOverride: estimatorOverrideSchema,
   paymentTerms: paymentTermsSchema.nullable().optional(),
   termsAndConditions: z.string().optional(),
   // Optimistic concurrency: the revision the editor rendered. The
