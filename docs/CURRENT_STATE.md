@@ -4264,3 +4264,5 @@ Note (2026-12-31, S088/S089/S092/S093 Lane D, dark): financial actuals from reco
 - 2026-12-31 (follow-up): talk-through dump also parses placeholder order / labelled fields / "customer is", rate forms `30/hr`/`$30/hour`/bucks, no-suffix address with comma-city, exclusions stated inside the dump (not charged), verb-gated "and" splitting with "including" kept whole, time colons ignored; review card hides money while blockers are open ($0.00 is a price claim).
 
 > Jan 1, 2027 (lane H): billing balance arithmetic unified in `app/modules/invoices/balance.ts` with shared office=portal fixtures; nightly browser job renamed to static a11y + Playwright listing (no signed-in journeys — TEST-1 remains the gap).
+
+> Jan 1, 2027 (lane J): Athena retrieval excerpts long public-regulation passages (4,045/9,227 over the 500-char fact bound), city-form permit parsing, corpus-table broad grants revoked by migration (staging first), freshness report splits clock vs runtime labels. No corpus republishing; production untouched.

@@ -1121,3 +1121,5 @@ Jan 1, 2027 (audit hardening SEC-4): no entity change. Migration
 revokes PUBLIC/`anon`/`authenticated` EXECUTE on the eight public
 SECURITY DEFINER helpers (job probes + Athena spend functions),
 granting only `tradeos_app`; grant-only and reversible.
+
+Jan 1, 2027 (lane J): migration 20270101150000 revokes PUBLIC/anon/authenticated privileges on knowledge_document_passage (Supabase default-privilege residue incl. TRUNCATE), SELECT only to tradeos_app; grant-only, reversible, staging first.

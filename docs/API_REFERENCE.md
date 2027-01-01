@@ -2135,3 +2135,5 @@ proof waits for Vercel serving return (Jan 23, 2027). This
 document's shipped-behavior claims are otherwise unchanged.
 
 > Jan 1, 2027: invoice `paidAmount`/`balanceDue` and portal `balanceDueCents` share one cent-based owner (`app/modules/invoices/balance.ts`); overpayment clamps balance to 0 and refund-excess never inflates it past the invoice amount, identically on office and portal surfaces.
+
+> Jan 1, 2027 (lane J): knowledge document search API unchanged; Athena provider excerpts long public-regulation passages to quotable subsections and parses city-form locations ("Terre Haute, IN").

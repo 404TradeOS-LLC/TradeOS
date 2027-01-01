@@ -42,7 +42,10 @@ for (const b of report.batches) {
   console.log(`  ${b.batch}: ${b.manifests} manifests, ${b.documents} docs, ${b.passages} passages (${b.collections.join(", ")})`);
 }
 console.log(
-  `[knowledge-freshness] fresh=${report.byState.fresh} due-soon=${report.byState["due-soon"]} stale=${report.byState.stale} undated=${report.byState.undated} earliest-deadline=${report.earliestRecheckDeadline ?? "none"}`,
+  `[knowledge-freshness] clock: fresh=${report.byState.fresh} due-soon=${report.byState["due-soon"]} stale=${report.byState.stale} undated=${report.byState.undated} earliest-deadline=${report.earliestRecheckDeadline ?? "none"}`,
+);
+console.log(
+  `[knowledge-freshness] runtime labels: current=${report.byRuntimeState.current} stale=${report.byRuntimeState.stale} unverified=${report.byRuntimeState.unverified} clock/runtime divergences=${report.clockRuntimeDivergenceTotal}`,
 );
 for (const problem of report.problems) console.error(`::error::[knowledge-freshness] ${problem}`);
 if (outPath) {
