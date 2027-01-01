@@ -48,6 +48,7 @@ jest.mock("../modules/assemblies-database/service", () => ({
 }));
 
 import { EstimateEngineService } from "../modules/estimate-engine/service";
+import { priceReviewRevision } from "../modules/estimate-engine/priceReviewRevision";
 
 describe("EstimateEngineService", () => {
   beforeEach(() => {
@@ -614,6 +615,7 @@ describe("EstimateEngineService", () => {
       totalPrice: 33,
       exclusionsReviewedAt: new Date("2026-11-23T12:00:00.000Z"),
       priceSourcesReviewedAt: new Date("2026-11-23T12:00:00.000Z"),
+      priceSourcesReviewedRevision: priceReviewRevision([{ quantity: 0, unitOfMeasure: "", unitCost: 0, lineCost: 25 }]),
       lineItems: [{ lineCost: 25 }],
     });
     mockPrisma.estimate.update
@@ -672,6 +674,7 @@ describe("EstimateEngineService", () => {
       totalPrice: 33,
       exclusionsReviewedAt: null,
       priceSourcesReviewedAt: new Date("2026-11-23T12:00:00.000Z"),
+      priceSourcesReviewedRevision: priceReviewRevision([{ quantity: 0, unitOfMeasure: "", unitCost: 0, lineCost: 25 }]),
       lineItems: [{ lineCost: 25 }],
     });
     mockPrisma.estimate.update.mockResolvedValue({
@@ -745,6 +748,7 @@ describe("EstimateEngineService", () => {
       totalPrice: 0,
       exclusionsReviewedAt: new Date("2026-11-23T12:00:00.000Z"),
       priceSourcesReviewedAt: new Date("2026-11-23T12:00:00.000Z"),
+      priceSourcesReviewedRevision: priceReviewRevision([]),
       lineItems: [],
     });
     mockPrisma.estimate.update
@@ -1171,6 +1175,7 @@ describe("EstimateEngineService.createStatedTotal", () => {
       totalPrice: 700,
       exclusionsReviewedAt: new Date("2026-12-03T12:00:00.000Z"),
       priceSourcesReviewedAt: new Date("2026-12-03T12:00:00.000Z"),
+      priceSourcesReviewedRevision: priceReviewRevision([{ quantity: 0, unitOfMeasure: "", unitCost: 0, lineCost: 700 }]),
       pricingBasis: "stated-total",
       statedTotal: 700,
       lineItems: [{ lineCost: 700 }],
@@ -1265,6 +1270,7 @@ describe("EstimateEngineService.createStatedTotal", () => {
       taxAmount: 0,
       exclusionsReviewedAt: new Date("2026-12-03T12:00:00.000Z"),
       priceSourcesReviewedAt: new Date("2026-12-03T12:00:00.000Z"),
+      priceSourcesReviewedRevision: priceReviewRevision([{ quantity: 0, unitOfMeasure: "", unitCost: 0, lineCost: 700 }]),
       pricingBasis: "stated-total",
       statedTotal: 700,
       lineItems: [{ lineCost: 700 }],
