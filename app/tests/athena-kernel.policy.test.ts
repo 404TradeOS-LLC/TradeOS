@@ -99,6 +99,7 @@ describe("athena kernel policy adapter", () => {
       expect(classifyAthenaCapability("Extract the materials and create an estimate from them")).toBe("mutate_business_record");
       expect(classifyAthenaCapability("Extract the materials and update the job")).toBe("mutate_business_record");
       expect(classifyAthenaCapability("Create an estimate from these materials")).toBe("mutate_business_record");
+      expect(classifyAthenaCapability("Extract the materials and create a draft invoice in this project")).toBe("mutate_business_record");
     });
 
     it("still treats scheduling new work as a mutation request", () => {

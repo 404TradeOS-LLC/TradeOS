@@ -32,9 +32,12 @@ const MATERIAL_CUE = /\bmaterials?\b/i;
 // Draft-creation phrasing stripped before the mutation scan so the bare
 // "create" inside it cannot deny a read-only extraction. Any other
 // "create" (create an estimate/invoice/job/…) remains a mutation verb.
+// Only the draft-material-list form is stripped: a bare "create a
+// draft" strip would also swallow "create a draft invoice/estimate"
+// (Codex review, PR #1820), silently drafting over an explicit
+// record-creation request that must stay a denied mutation.
 const DRAFT_CREATION_PHRASES: readonly RegExp[] = [
   /\bcreate\s+(?:a\s+|an\s+|the\s+)?(?:draft\s+)?material list\b/gi,
-  /\bcreate\s+(?:a\s+|an\s+|the\s+)?draft\b/gi,
 ];
 
 // Same mutation verbs as both classifiers, checked after stripping the

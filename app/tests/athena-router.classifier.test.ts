@@ -210,6 +210,13 @@ describe("classifyAthenaIntent", () => {
     expect(classifyAthenaIntent("Extract the materials and create an estimate from them").intent).toBe("mutate_business_record");
     expect(classifyAthenaIntent("Extract the materials and update the job").intent).toBe("mutate_business_record");
     expect(classifyAthenaIntent("Create an estimate from these materials").intent).toBe("mutate_business_record");
+    // Draft-record creation is not stripped (Codex review, PR #1820).
+    expect(classifyAthenaIntent("Extract the materials and create a draft invoice in this project").intent).toBe("mutate_business_record");
+    expect(classifyAthenaIntent("Extract the materials and create a draft estimate").intent).toBe("mutate_business_record");
+    // Lookup context survives the carve-out (Codex review, PR #1820).
+    const priced = classifyAthenaIntent("Draft a material list from this note and include the price of CMU from my Costbook");
+    expect(priced.intent).toBe("draft_response");
+    expect(priced.requestedContextIntents).toEqual(["knowledge_lookup", "costbook_lookup"]);
   });
 
   it("still treats scheduling new work as a mutation request", () => {
