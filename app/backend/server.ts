@@ -104,7 +104,7 @@ export function createServer() {
   // large request body. Every other route keeps the normal limit.
   const jsonBodyParser = express.json({ limit: process.env.API_JSON_BODY_LIMIT ?? "2mb" });
   app.use((req, res, next) => {
-    if (req.path === "/api/v1/costbook/supplier-evidence/import") {
+    if (req.path.replace(/\/+$/, "") === "/api/v1/costbook/supplier-evidence/import") {
       next();
       return;
     }
