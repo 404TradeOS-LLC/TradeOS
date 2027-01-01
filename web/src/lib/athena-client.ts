@@ -75,6 +75,18 @@ export interface AthenaKernelResult {
     unverified: number;
     stale: number;
   };
+  // Automatic web-research finding attached to this turn (dark unless
+  // enabled + opted in). searchSuggestionsHtml is Google's Search
+  // Suggestions markup unmodified, rendered in a sandboxed iframe
+  // alongside the grounded summary; null when Google sent none.
+  webResearch?: {
+    status: "finding";
+    findingId: string | null;
+    label: string;
+    expiresAt: string;
+    confirmationRequired: true;
+    searchSuggestionsHtml: string | null;
+  };
   telemetry: {
     traceId: string;
     executionId: string;
@@ -153,6 +165,21 @@ function isAthenaKernelResult(value: unknown): value is AthenaKernelResult {
   if (typeof value.summary !== "string") return false;
   if (value.message !== null && typeof value.message !== "string") return false;
   if (!Array.isArray(value.warnings) || !Array.isArray(value.followUps)) return false;
+  if (value.webResearch !== undefined) {
+    // A grounded turn whose suggestions payload is malformed/oversized
+    // must not render the claim without them — reject the result.
+    if (!isRecord(value.webResearch)) return false;
+    const suggestions = value.webResearch.searchSuggestionsHtml;
+    if (
+      suggestions !== null &&
+      suggestions !== undefined &&
+      (typeof suggestions !== "string" ||
+        suggestions.length === 0 ||
+        suggestions.length > 65_536)
+    ) {
+      return false;
+    }
+  }
   if (!isRecord(value.telemetry)) return false;
   if (typeof value.telemetry.traceId !== "string" || typeof value.telemetry.executionId !== "string") return false;
   return true;

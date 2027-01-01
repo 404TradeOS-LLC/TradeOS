@@ -44,6 +44,9 @@ export interface WebResearchFindingRecord {
   label: typeof WEB_RESEARCH_UNVERIFIED_LABEL;
   claim: string;
   citations: WebResearchCitation[];
+  /** Google Search Suggestions HTML unmodified; null on legacy rows /
+   * when Google sent none. Display-only, sandboxed-iframe rendered. */
+  searchSuggestionsHtml: string | null;
   query: string;
   questionClass: string;
   createdById: string;
@@ -103,6 +106,7 @@ function serializeFinding(
     label: string;
     claimText: string;
     citationsJson: unknown;
+    searchSuggestionsHtml: string | null;
     queryText: string;
     questionClass: string;
     createdById: string;
@@ -122,6 +126,7 @@ function serializeFinding(
     label: WEB_RESEARCH_UNVERIFIED_LABEL,
     claim: row.claimText,
     citations,
+    searchSuggestionsHtml: row.searchSuggestionsHtml,
     query: row.queryText,
     questionClass: row.questionClass,
     createdById: row.createdById,
@@ -140,6 +145,7 @@ const FINDING_SELECT = {
   label: true,
   claimText: true,
   citationsJson: true,
+  searchSuggestionsHtml: true,
   queryText: true,
   questionClass: true,
   createdById: true,

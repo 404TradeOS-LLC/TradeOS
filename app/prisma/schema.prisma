@@ -3681,6 +3681,10 @@ model AthenaWebResearchFinding {
   claimText     String   @map("claim_text")
   label         String
   citationsJson Json     @map("citations_json")
+  // Google Search Suggestions HTML (searchEntryPoint.renderedContent),
+  // stored unmodified for display with the finding; null when Google
+  // sent none or on rows predating the column.
+  searchSuggestionsHtml String? @map("search_suggestions_html")
   retrievedAt   DateTime @map("retrieved_at") @db.Timestamptz(6)
   expiresAt     DateTime @map("expires_at") @db.Timestamptz(6)
   createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz(6)

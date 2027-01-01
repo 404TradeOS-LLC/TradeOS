@@ -103,6 +103,7 @@ export function createProductionWebResearchDependencies(
             claimText: finding.claim,
             label: finding.label,
             citationsJson: finding.citations as unknown as Prisma.InputJsonValue,
+            searchSuggestionsHtml: finding.searchSuggestionsHtml,
             retrievedAt: new Date(finding.retrievedAt),
             expiresAt: new Date(finding.expiresAt),
           },

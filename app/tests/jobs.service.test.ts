@@ -209,7 +209,9 @@ describe("JobsService", () => {
     expect(mockDb.job.create).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({
-          jobNumber: "JOB-2026-000001",
+          // generateJobNumber prefixes the current UTC year; a hard-coded
+          // year broke at the 2026->2027 boundary (CI, Jan 1 2027 UTC).
+          jobNumber: `JOB-${new Date().getUTCFullYear()}-000001`,
           status: "scheduled",
           priority: "high",
         }),

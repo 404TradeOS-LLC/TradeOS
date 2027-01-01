@@ -162,6 +162,8 @@ function groundingFromSpec(spec: EvalGroundingSpec): WebResearchGroundingResult 
     text: spec.text ?? spec.segments.map((segment) => segment.text).join(" "),
     model: "gemini-3.5-flash-lite",
     webSearchQueries: ["eval fixture query"],
+    searchSuggestionsHtml: null,
+    searchSuggestionsUnusable: false,
     chunks,
     supports: spec.orphanSupportTexts
       ? spec.orphanSupportTexts.map((text) => ({ segmentText: text, groundingChunkIndices: [99] }))
