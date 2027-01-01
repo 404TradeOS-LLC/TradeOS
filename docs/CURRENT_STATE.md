@@ -100,6 +100,27 @@ related_code:
   - .github/workflows/verify-repository.yml
 ---
 
+## Unpriced Costbook items cannot save at $0 — DATA-1 (2027-01-01)
+
+Audit DATA-1 confirmed and fixed: a Cost Item with no priced component
+(including subcontractor-only — a subcontractor link carries no rate)
+previously resolved to $0 and could be saved as a $0 estimate/change-order
+line, with no price date carried into the line. `getUnitCost` /
+`getAssemblyUnitCost` now report `priced` (an explicitly recorded $0
+material/labor/equipment component is priced; nothing contributing is
+unpriced) plus D1/D2 `priceFreshness`/`priceAsOf`. Estimate and
+change-order catalog adds refuse unpriced sources server-side with a
+clear error (all estimate add paths funnel through
+`EstimateEngineService.addLineItem`); the builder preview shows the
+unpriced warning and stale/unverified label with price date, and Add is
+gated on priced. Catalog-backed estimate lines persist
+`pricing_snapshot_json` (additive migration
+`20270101040000_add_estimate_line_pricing_snapshot`, manifest 137) so the
+freshness label survives later Costbook refreshes. Staging migration
+first under standing governance; production only with Billy's
+production-environment approval. Signed-in staging proof owed after
+promotion.
+
 ## Desktop shell decision — 2027-01-01 (Billy)
 
 Billy decided **Shell A — top bar + Athena rail** (1440 canonical, frames `378:440–443`) over Shell B, the left workspace rail shown in the 1360 frame `432:25161`. Shell B is **not canonical** (that frame is superseded/reference-only) and must not be built toward. **No layout rebuild is required:** live code already matches Shell A — `web/src/app/(app)/layout.tsx` renders `AppNav` above `<main>` in a column flex, `web/src/components/shared/app-nav.tsx` is the sticky top-bar header (`sticky top-0`), there is no left workspace rail, and the Athena rail renders as the builder's decision-support aside (`builder.tsx`, `aria-label="Estimate decision support"`, with `ContextualAthenaPanel`). This records the decision only; no Figma edit/publish and no code change accompany it. Signed-in pixel acceptance remains owed separately.

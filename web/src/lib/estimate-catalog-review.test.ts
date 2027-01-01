@@ -31,3 +31,9 @@ test("blank, invalid, or nonpositive quantities cannot produce priced estimate l
   }
   assert.equal(canAddReviewedEstimateCatalogItem({ ...valid, quantity: "0.5" }), true);
 });
+
+test("unpriced catalog sources never authorize Add, priced $0 does (DATA-1)", () => {
+  assert.equal(canAddReviewedEstimateCatalogItem({ ...valid, unitCost: 0, priced: false }), false);
+  assert.equal(canAddReviewedEstimateCatalogItem({ ...valid, unitCost: 0, priced: true }), true);
+  assert.equal(canAddReviewedEstimateCatalogItem({ ...valid, kind: "assembly", priced: false }), false);
+});

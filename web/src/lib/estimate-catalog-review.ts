@@ -9,6 +9,8 @@ export function canAddReviewedEstimateCatalogItem(input: {
   kind: EstimateCatalogKind;
   quantity: string;
   unitCost: number | undefined;
+  /** False = unpriced catalog source (DATA-1): never addable, even at $0. */
+  priced?: boolean;
   previewPending: boolean;
   adding: boolean;
 }): boolean {
@@ -21,6 +23,7 @@ export function canAddReviewedEstimateCatalogItem(input: {
     input.unitCost !== undefined &&
     Number.isFinite(input.unitCost) &&
     input.unitCost >= 0 &&
+    input.priced !== false &&
     !input.previewPending &&
     !input.adding
   );

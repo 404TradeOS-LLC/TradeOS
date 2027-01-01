@@ -162,7 +162,7 @@ describe("Estimate Costbook historical pricing contract", () => {
         lineItems: [{ lineCost: 40 }],
       });
     mockPrisma.costItem.findFirst.mockResolvedValue({ id: "cost-item-1", orgId: "org-1", name: "Material", unitOfMeasure: "EA" });
-    mockCostDatabase.getUnitCost.mockResolvedValue({ totalUnitCost: 20 });
+    mockCostDatabase.getUnitCost.mockResolvedValue({ priced: true, totalUnitCost: 20 });
     mockPrisma.estimateLineItem.aggregate.mockResolvedValue({ _max: { sortOrder: 0 } });
     mockPrisma.estimateLineItem.create.mockResolvedValue({
       id: "line-new",
@@ -233,7 +233,7 @@ describe("Estimate Costbook historical pricing contract", () => {
     });
     mockAssembliesDatabase.getAssemblyUnitCost.mockImplementation(async () => {
       order.push("price");
-      return { unitCost: 45, componentCount: 3 };
+      return { unitCost: 45, componentCount: 3, priced: true, unpricedComponentCount: 0, priceAsOf: "2026-12-20", priceFreshness: { state: "current", label: "Price current", supplierPriceAgeDays: 5, laborRateAgeDays: null } };
     });
     mockPrisma.assemblyItem.findMany.mockResolvedValue([
       {

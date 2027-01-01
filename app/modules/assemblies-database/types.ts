@@ -1,4 +1,5 @@
 import type { CostDataProvenanceStatus } from "../costbook/provenance";
+import type { CatalogPriceFreshness } from "../costbook/catalogPriceFreshness";
 
 export interface CreateAssemblyInput {
   orgId: string;
@@ -76,6 +77,19 @@ export interface AssemblyItemDTO {
 export interface AssemblyUnitCostResult {
   unitCost: number;
   componentCount: number;
+  /**
+   * True only when the assembly has at least one component and every leaf
+   * cost item is priced. False = UNPRICED (empty assembly, or a leaf with
+   * no priced component — e.g. subcontractor-only); unitCost then omits
+   * the unpriced leaves and must not be saved as a complete price.
+   */
+  priced: boolean;
+  /** Leaf cost items with no priced component (0 when priced). */
+  unpricedComponentCount: number;
+  /** Worst D1/D2 freshness across priced leaves; null when no dated leg. */
+  priceFreshness?: CatalogPriceFreshness | null;
+  /** Oldest dated price leg across leaves; null = undated (label unverified). */
+  priceAsOf?: string | null;
 }
 
 export interface InstallCatalogAssemblyInput {

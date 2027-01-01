@@ -34,6 +34,7 @@ import {
   EstimateDTO,
   EstimateLeadContextDTO,
   EstimateLineItemDTO,
+  EstimateLinePricingSnapshot,
   EstimateQueueFilters,
   EstimateQueueItemDTO,
   EstimateCostType,
@@ -495,6 +496,7 @@ export class EstimateEngineService {
             // #518: the recipe snapshot is historical provenance for the
             // copied unitCost — it copies verbatim, never re-derived.
             recipeSnapshotJson: (lineItem.recipeSnapshotJson ?? undefined) as Prisma.InputJsonValue | undefined,
+            pricingSnapshotJson: (lineItem.pricingSnapshotJson ?? undefined) as Prisma.InputJsonValue | undefined,
           })),
         },
       },
@@ -525,11 +527,26 @@ export class EstimateEngineService {
     let description = input.description ?? "";
     let costType: EstimateCostType = input.costType ?? "other";
     let recipeSnapshot: EstimateLineRecipeSnapshot | null = null;
+    let pricingSnapshot: EstimateLinePricingSnapshot | null = null;
 
     if (input.costItemId) {
       const item = await prisma.costItem.findFirst({ where: { id: input.costItemId, orgId: input.orgId } });
       if (!item) throw new ApiError(404, `CostItem ${input.costItemId} not found`);
       const breakdown = await this.costDatabase.getUnitCost(input.costItemId, input.quantity, undefined, input.orgId);
+      // DATA-1: unpriced is not $0. An item with no priced component
+      // (including subcontractor-only — a subcontractor link carries no
+      // rate) must never save as a $0 line; price it in the Costbook or
+      // add a custom line with an explicit cost.
+      if (!breakdown.priced) {
+        throw new ApiError(400, `Cost item "${item.name}" is unpriced — it has no priced labor, material, or equipment component, so it cannot be added at $0. Add a priced component in the Costbook, or add a custom line with an explicit unit cost.`);
+      }
+      pricingSnapshot = {
+        source: "costItem",
+        priced: true,
+        priceAsOf: breakdown.priceAsOf ?? null,
+        priceFreshness: breakdown.priceFreshness ?? null,
+        capturedAt: new Date().toISOString(),
+      };
       unitOfMeasure = item.unitOfMeasure;
       unitCost = breakdown.totalUnitCost;
       description = description || item.name;
@@ -547,6 +564,18 @@ export class EstimateEngineService {
         const assembly = await prisma.assembly.findFirst({ where: { id: input.assemblyId, orgId: input.orgId } });
         if (!assembly) throw new ApiError(404, `Assembly ${input.assemblyId} not found`);
         const result = await this.assembliesDatabase.getAssemblyUnitCost(input.assemblyId, undefined, new Set(), input.orgId);
+        // DATA-1: an assembly with an unpriced leaf (or no components)
+        // would save a partial price as if complete — refuse it.
+        if (!result.priced) {
+          throw new ApiError(400, `Assembly "${assembly.name}" is unpriced — ${result.componentCount === 0 ? "it has no components" : `${result.unpricedComponentCount} component(s) have no priced labor, material, or equipment`}, so it cannot be added at an incomplete price. Price the components in the Costbook, or add a custom line with an explicit unit cost.`);
+        }
+        pricingSnapshot = {
+          source: "assembly",
+          priced: true,
+          priceAsOf: result.priceAsOf ?? null,
+          priceFreshness: result.priceFreshness ?? null,
+          capturedAt: new Date().toISOString(),
+        };
         unitOfMeasure = assembly.unitOfMeasure;
         unitCost = result.unitCost;
         description = description || assembly.name;
@@ -620,6 +649,7 @@ export class EstimateEngineService {
       taxable: input.taxable ?? false,
       sourceKey: input.sourceKey,
       recipeSnapshotJson: (recipeSnapshot ?? undefined) as Prisma.InputJsonValue | undefined,
+      pricingSnapshotJson: (pricingSnapshot ?? undefined) as Prisma.InputJsonValue | undefined,
     };
 
     if (input.sourceKey) {
@@ -1231,6 +1261,7 @@ function toLineItemDTO(row: {
   costType?: string | null;
   taxable?: boolean | null;
   recipeSnapshotJson?: unknown;
+  pricingSnapshotJson?: unknown;
 }): EstimateLineItemDTO {
   return {
     id: row.id,
@@ -1248,6 +1279,25 @@ function toLineItemDTO(row: {
     costType: (row.costType ?? "other") as EstimateCostType,
     taxable: row.taxable ?? false,
     recipeSnapshot: parseRecipeSnapshot(row.recipeSnapshotJson),
+    pricingSnapshot: parsePricingSnapshot(row.pricingSnapshotJson),
+  };
+}
+
+/** Defensive read of the persisted pricing snapshot (DATA-1). */
+function parsePricingSnapshot(value: unknown): EstimateLinePricingSnapshot | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const row = value as Record<string, unknown>;
+  if (row.source !== "costItem" && row.source !== "assembly") return null;
+  const freshness =
+    row.priceFreshness && typeof row.priceFreshness === "object" && !Array.isArray(row.priceFreshness)
+      ? (row.priceFreshness as EstimateLinePricingSnapshot["priceFreshness"])
+      : null;
+  return {
+    source: row.source,
+    priced: true,
+    priceAsOf: typeof row.priceAsOf === "string" ? row.priceAsOf : null,
+    priceFreshness: freshness,
+    capturedAt: typeof row.capturedAt === "string" ? row.capturedAt : "",
   };
 }
 

@@ -81,7 +81,7 @@ Current enforced rule:
 
 ## Costbook provenance and pricing snapshots
 
-Estimate line items preserve the Costbook source and price that existed when the line was created. `costItemId` or `assemblyId` identifies the source, while persisted `unitCost` and `lineCost` are historical pricing snapshots rather than live pointers to current Costbook pricing.
+Estimate line items preserve the Costbook source and price that existed when the line was created. `costItemId` or `assemblyId` identifies the source, while persisted `unitCost` and `lineCost` are historical pricing snapshots rather than live pointers to current Costbook pricing. Catalog-backed lines also persist `pricing_snapshot_json` (price date + D1/D2 freshness at capture). Unpriced catalog sources (no priced labor/material/equipment component, including subcontractor-only) are refused server-side with a clear 400 — unpriced is never $0; an explicitly recorded $0 component is priced (DATA-1, 2027-01-01).
 
 - recalculation of an existing Estimate uses persisted line costs and does not re-fetch current CostItem or Assembly unit cost
 - changing later Costbook pricing does not silently mutate an already-created Estimate line

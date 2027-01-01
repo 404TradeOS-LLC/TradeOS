@@ -161,3 +161,5 @@ gated on CI, Render-staging proof, and Billy's batch decision; production
 runtime proof is impossible until Vercel serving returns (Jan 23, 2027).
 Until it merges, `main` remains on Prisma 6.19.3 and this document's
 shipped-behavior claims are unchanged.
+
+DATA-1 (2027-01-01): Athena/AI estimate pricing carries the Costbook `priced` flag; an unpriced source (no priced component, incl. subcontractor-only) warns in the draft and is refused at apply by the Estimate Engine — never saved as $0.

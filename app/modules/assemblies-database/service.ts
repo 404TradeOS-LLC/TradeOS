@@ -617,19 +617,40 @@ export class AssembliesDatabaseService {
       orderBy: { sortOrder: "asc" },
     });
     let unitCost = 0;
+    let unpricedComponentCount = 0;
+    let worstFreshness: AssemblyUnitCostResult["priceFreshness"] = null;
+    let oldestPriceAsOf: string | null = null;
+    const freshnessRank = { current: 0, unverified: 1, stale: 2 } as const;
+    const noteFreshness = (freshness: AssemblyUnitCostResult["priceFreshness"], priceAsOf?: string | null) => {
+      if (freshness && (!worstFreshness || freshnessRank[freshness.state] > freshnessRank[worstFreshness.state])) {
+        worstFreshness = freshness;
+      }
+      if (priceAsOf && (!oldestPriceAsOf || priceAsOf < oldestPriceAsOf)) oldestPriceAsOf = priceAsOf;
+    };
 
     for (const item of items) {
       const qty = Number(item.quantityPerUnit);
       if (item.costItemId) {
         const breakdown = await this.costDatabase.getUnitCost(item.costItemId, 1, regionId, orgId, overrides);
         unitCost += breakdown.totalUnitCost * qty;
+        if (!breakdown.priced) unpricedComponentCount += 1;
+        noteFreshness(breakdown.priceFreshness, breakdown.priceAsOf);
       } else if (item.childAssemblyId) {
         const child = await this.getAssemblyUnitCost(item.childAssemblyId, regionId, path, orgId);
         unitCost += child.unitCost * qty;
+        unpricedComponentCount += child.unpricedComponentCount;
+        noteFreshness(child.priceFreshness, child.priceAsOf);
       }
     }
 
-    return { unitCost: round2(unitCost), componentCount: items.length };
+    return {
+      unitCost: round2(unitCost),
+      componentCount: items.length,
+      priced: items.length > 0 && unpricedComponentCount === 0,
+      unpricedComponentCount,
+      priceFreshness: worstFreshness,
+      priceAsOf: oldestPriceAsOf,
+    };
   }
 
   private async assertNoCycle(assemblyId: string, proposedChildId: string, orgId: string): Promise<void> {
