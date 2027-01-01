@@ -636,3 +636,5 @@ behavior change — only the client import/construction path. Merged 2027-01-01 
 displacement proof; staging serves Prisma 7, production runtime
 proof waits for Vercel serving return (Jan 23, 2027). This
 document's shipped-behavior claims are otherwise unchanged.
+
+Quote-input protection (Jan 1, 2027): canonical price lookup refuses mixed comparison units from a single supplier when no unit is named; tile-demolition contractor bags corrected to 0.11 EA/SF (recipe history revision 2, no silent repricing).

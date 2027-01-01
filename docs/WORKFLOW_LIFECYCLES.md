@@ -656,3 +656,5 @@ proof waits for Vercel serving return (Jan 23, 2027). This
 document's shipped-behavior claims are otherwise unchanged.
 
 > Jan 1, 2027: invoice payment lifecycle balance/status derivation is shared cent arithmetic (`balance.ts`): net paid = recorded payments − succeeded refunds; derived status paid/partially_paid/sent from the same numbers office and portal display.
+
+> Jan 1, 2027 (lane I): price-review lifecycle — attestation binds priced-line revision, line edits clear it on recalculate, send gate refuses stale/unbound review until re-reviewed; supplier approval lifecycle stamps evidence observation date, never approval time.

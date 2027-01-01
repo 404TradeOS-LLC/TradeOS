@@ -1123,3 +1123,5 @@ SECURITY DEFINER helpers (job probes + Athena spend functions),
 granting only `tradeos_app`; grant-only and reversible.
 
 Jan 1, 2027 (lane J): migration 20270101150000 revokes PUBLIC/anon/authenticated privileges on knowledge_document_passage (Supabase default-privilege residue incl. TRUNCATE), SELECT only to tradeos_app; grant-only, reversible, staging first.
+
+Quote-input protection (Jan 1, 2027): `supplier_price_updates` carries evidence binding columns (`observed_at`, `evidence_id`, `unit`, `expected_material_updated_at`) and `estimates.price_sources_reviewed_revision` binds the review attestation to the exact priced lines; both additive/nullable (migration 140).
