@@ -63,7 +63,10 @@ test("real registry: 38 manifests, four batches in order, DOE acceptance first",
     registry.batches.map((b) => b.dir),
     ["doe", "indiana", "archive", "manufacturer"],
   );
-  assert.deepEqual(registry.excluded, []);
+  assert.deepEqual(
+    registry.excluded.map((e) => e.dir),
+    ["indiana-governing"],
+  );
 
   const plan = batchPlan(root);
   assert.deepEqual(plan.totals, {
