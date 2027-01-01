@@ -1,4 +1,4 @@
-import { NextFunction, Request, Response, Router } from "express";
+import express, { NextFunction, Request, Response, Router } from "express";
 import { z } from "zod";
 import rateLimit from "express-rate-limit";
 import { SharedSupplierCronRateLimitStore } from "./supplierCronRateLimitStore";
@@ -13,6 +13,7 @@ import { assembliesDatabaseController as assemblyCtrl } from "../controllers/ass
 import { costbookCandidatesController as candidateCtrl } from "../controllers/costbookCandidates.controller";
 import { costbookCompositeBenchmarksController as compositeBenchmarkCtrl } from "../controllers/costbookCompositeBenchmarks.controller";
 import { asyncHandler } from "../middleware/asyncHandler";
+import { requirePermissions } from "../requestContext";
 import { davisBaconController as davisBaconCtrl } from "../controllers/davisBacon.controller";
 import { costbookCodesJurisdictionController as codesJurisdictionCtrl } from "../controllers/costbookCodesJurisdiction.controller";
 import { costbookCodesIngestionController as codesIngestionCtrl } from "../controllers/costbookCodesIngestion.controller";
@@ -83,6 +84,29 @@ costbookStoredCatalogRouter.get("/abc/stored-catalog/hierarchy", asyncHandler(ct
 export const costbookCostItemSearchRouter = Router();
 costbookCostItemSearchRouter.get("/cost-items/search", asyncHandler(costItemCtrl.search));
 
+/**
+ * Regional-supplier evidence import (audit SEC-3): the only route with
+ * a 48 MB JSON allowance. Mounted in server.ts after requireAuth but
+ * BEFORE databaseSession so the large body is buffered/parsed only for
+ * an authenticated costbook.manage caller and without holding a pooled
+ * connection across the upload. The controller establishes the
+ * validated session actor; ingest opens its own RLS transaction.
+ */
+export const costbookSupplierEvidenceImportRouter = Router();
+costbookSupplierEvidenceImportRouter.post(
+  "/supplier-evidence/import",
+  (_req: Request, _res: Response, next: NextFunction) => {
+    try {
+      requirePermissions(_req, ["costbook.manage"]);
+      next();
+    } catch (error) {
+      next(error);
+    }
+  },
+  express.json({ limit: process.env.API_JSON_BODY_LIMIT ?? "48mb" }),
+  asyncHandler(ctrl.importRegionalSupplierEvidence),
+);
+
 costbookRouter.get("/workspace", asyncHandler(ctrl.workspace));
 // Advisory official references only: no pricing, permit approval or parcel determination.
 costbookRouter.get("/codes", asyncHandler(costbookCodesController.list));
@@ -123,7 +147,13 @@ costbookRouter.get("/abc/hierarchy", abcCatalogLimiter, asyncHandler(ctrl.abcCat
 // shared rate limiter here. Do not move them back here.
 costbookRouter.get("/supplier-evidence/summary", asyncHandler(ctrl.regionalSupplierEvidenceSummary));
 costbookRouter.get("/supplier-evidence", asyncHandler(ctrl.listRegionalSupplierEvidence));
-costbookRouter.post("/supplier-evidence/import", asyncHandler(ctrl.importRegionalSupplierEvidence));
+// POST /supplier-evidence/import lives in
+// costbookSupplierEvidenceImportRouter (mounted in server.ts after
+// requireAuth but BEFORE databaseSession): the 48 MB JSON parser must
+// run only after authentication AND the costbook.manage permission
+// check, never on unauthenticated traffic (audit SEC-3). Do not move
+// it back here — the global parser skips this path and the dedicated
+// router carries the large limit.
 costbookRouter.get("/supplier-evidence/products/:id/canonical-match", asyncHandler(ctrl.previewRegionalSupplierCanonicalMatch));
 costbookRouter.post("/supplier-evidence/products/:id/canonical-match", asyncHandler(ctrl.reviewRegionalSupplierCanonicalMatch));
 costbookRouter.post("/pricing/preview", asyncHandler(pricingCtrl.preview));

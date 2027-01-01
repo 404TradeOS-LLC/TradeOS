@@ -422,7 +422,12 @@ export const costbookController = {
   async importRegionalSupplierEvidence(req: Request, res: Response) {
     const auth = requirePermissions(req, ["costbook.manage"]);
     const input = regionalSupplierEvidenceImportSchema.parse(req.body);
-    const result = await regionalSupplierEvidenceService.ingest({ ...input, orgId: auth.orgId });
+    // Mounted before databaseSession (audit SEC-3): establish the
+    // validated actor so ingest's own RLS transaction carries the
+    // session variables.
+    const result = await runWithSessionActor(auth, () =>
+      regionalSupplierEvidenceService.ingest({ ...input, orgId: auth.orgId }),
+    );
     res.status(201).json(result);
   },
 

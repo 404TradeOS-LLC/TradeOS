@@ -206,10 +206,19 @@ export type FieldOutboxFlushOutcome =
  */
 export function classifyFieldOutboxFlush(
   entry: FieldOutboxEntry,
-  result: { serverError?: string | null; transportFailed?: boolean },
+  result: {
+    serverError?: string | null;
+    transportFailed?: boolean;
+    /** Server answered with a transient failure (5xx/429/transport
+     * behind the action): no definitive verdict, retry later instead
+     * of parking (audit FLOW-2). */
+    serverRetryable?: boolean;
+  },
 ): FieldOutboxFlushOutcome {
-  if (result.serverError) return { type: "park", reason: result.serverError };
-  if (result.transportFailed) {
+  if (result.serverError && !result.serverRetryable) {
+    return { type: "park", reason: result.serverError };
+  }
+  if (result.transportFailed || result.serverRetryable) {
     if (entry.attempts + 1 >= FIELD_OUTBOX_MAX_ATTEMPTS) {
       return {
         type: "park",

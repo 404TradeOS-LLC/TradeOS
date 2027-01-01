@@ -6,10 +6,12 @@ import { createAthenaGenerationRecord } from "../../modules/athena-generation/st
 import { resolveAthenaConfiguration } from "../../modules/athena-kernel/configuration";
 import { getAthenaOrganizationPolicy } from "../../modules/athena-kernel/organizationPolicy";
 import {
-  getDailySpendStatus,
   getMonthlySpendStatus,
   parseDailySpendCapUsd,
+  reserveDailySpend,
+  settleSpendReservation,
 } from "../../modules/athena-kernel/spendCap";
+import { GEMINI_DEFAULT_MODEL } from "../../modules/athena-kernel/configuration";
 import { MaterialIntakeExtractionError } from "../../modules/athena-material-intake/extraction";
 import { runMaterialIntake } from "../../modules/athena-material-intake/intake";
 import {
@@ -110,14 +112,12 @@ export const athenaMaterialIntakeController = {
           body,
           {
             checkOrganizationPolicy: () => getAthenaOrganizationPolicy(auth),
-            checkSpendCap: async () => {
-              const daily = await getDailySpendStatus({
-                orgId,
-                capUsd: parseDailySpendCapUsd(process.env),
-              });
-              if (daily.reached) return daily;
-              // Same monthly deployment-budget guard as the kernel path:
-              // invalid or zero monthly cap blocks, exhausted blocks.
+            // Audit OPS-3: atomic reserve-before-call (same ledger
+            // path as Athena chat) instead of check-then-record, so
+            // parallel extractions cannot overshoot the daily cap.
+            // The monthly deployment-budget guard stays a read check
+            // ahead of the reservation: invalid/zero/exhausted blocks.
+            reserveSpend: async () => {
               const monthly = resolveAthenaConfiguration(process.env).monthlySpend;
               if (monthly.state === "invalid") return { reached: true };
               if (monthly.state === "configured") {
@@ -137,13 +137,45 @@ export const athenaMaterialIntakeController = {
                 }
                 if (status.reached) return { reached: true };
               }
-              return daily;
+              const requestId =
+                typeof res.locals.requestId === "string" ? res.locals.requestId : randomUUID();
+              const reservationId = await reserveDailySpend({
+                orgId,
+                requestId,
+                traceId: randomUUID(),
+                provider: "google",
+                model: GEMINI_DEFAULT_MODEL,
+                capUsd: parseDailySpendCapUsd(process.env),
+                retentionExpiresAt: new Date(
+                  Date.now() + generationRetentionDays() * 24 * 60 * 60 * 1000,
+                ),
+              });
+              return reservationId
+                ? { reached: false, reservationId }
+                : { reached: true };
             },
             resolvePhoto: (input) =>
               resolveProjectPhotoForIntake({ orgId, userId: auth.userId }, input, {
                 readObject: createSupabaseStoredObjectReader(),
               }),
-            recordUsage: async (record) => {
+            settleUsage: async (record) => {
+              if (record.reservationId) {
+                await settleSpendReservation({
+                  reservationId: record.reservationId,
+                  status: record.status,
+                  model: record.model,
+                  inputTokens: record.inputTokens,
+                  outputTokens: record.outputTokens,
+                  estimatedUsd: record.estimatedUsd,
+                  latencyMs: record.latencyMs,
+                  provenance: { surface: "material-intake", source: record.source },
+                  completedAt: new Date(),
+                });
+                return;
+              }
+              // No reservation (defensive): ledger the chargeable
+              // call directly so it still counts against the cap.
+              if (record.status === "cancelled") return;
               const requestId =
                 typeof res.locals.requestId === "string" ? res.locals.requestId : randomUUID();
               await createAthenaGenerationRecord({

@@ -2,13 +2,13 @@
 
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { apiFetch } from "@/lib/api";
+import { apiFetch, ApiClientError } from "@/lib/api";
 import { actionErrorMessage } from "@/lib/action-errors";
 import { getSessionToken } from "@/lib/session";
 
 import { withJobRevision } from "@/lib/job-revision";
 
-export type FieldActionState = { error?: string } | undefined;
+export type FieldActionState = { error?: string; retryable?: boolean } | undefined;
 
 const TRANSITIONS = {
   startTravel: "start-travel",
@@ -68,7 +68,16 @@ async function saveFieldJobNote(jobId: string, body: string, clientMutationId?: 
       body: JSON.stringify(clientMutationId ? { body, clientMutationId } : { body }),
     });
   } catch (error) {
-    return { error: actionErrorMessage(error, { action: "addFieldJobNoteAction", jobId }, { fallbackMessage: "Unable to save this note." }) };
+    // Audit FLOW-2: a transient backend failure (5xx, 429, or a
+    // transport error reaching the API) is not a definitive refusal —
+    // mark it retryable so the offline outbox keeps the note queued
+    // instead of parking it for review.
+    const retryable =
+      !(error instanceof ApiClientError) || error.status >= 500 || error.status === 429;
+    return {
+      error: actionErrorMessage(error, { action: "addFieldJobNoteAction", jobId }, { fallbackMessage: "Unable to save this note." }),
+      retryable,
+    };
   }
 
   revalidatePath("/field");
@@ -90,8 +99,9 @@ export async function addFieldJobNoteAction(_previous: FieldActionState, formDat
  * FIELD_OFFLINE_QUEUE_ENABLED outside production). Same session, tenant,
  * and validation gates as the note form; the only difference is no
  * redirect, so a background flush never hijacks the page the contractor
- * is looking at. A returned error is a definitive refusal the outbox
- * parks for review; a thrown transport failure never reaches here.
+ * is looking at. A returned non-retryable error is a definitive
+ * refusal the outbox parks for review; a retryable error (transient
+ * backend/transport failure, audit FLOW-2) keeps the note queued.
  */
 export async function flushFieldJobNoteAction(jobId: string, body: string, clientMutationId?: string): Promise<FieldActionState> {
   return saveFieldJobNote(jobId.trim(), body.trim(), clientMutationId?.trim() || undefined);
