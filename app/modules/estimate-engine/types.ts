@@ -278,6 +278,7 @@ export interface EstimateDTO {
  * custom lines.
  */
 import type { EstimateLineRecipeSnapshot } from "./recipeSnapshot";
+import type { CatalogPriceFreshness } from "../costbook/catalogPriceFreshness";
 
 export type { EstimateLineRecipeSnapshot };
 
@@ -290,6 +291,23 @@ export type LinePriceReadiness =
   | "unverified"
   | "owner-stated"
   | null;
+
+/**
+ * Pricing provenance captured when a catalog-backed line was created
+ * (DATA-1): the price date and D1/D2 freshness label that stood behind
+ * the saved unitCost, so a stale price stays labelled on the line even
+ * after the Costbook record is refreshed. Null for custom lines and
+ * lines written before snapshots existed.
+ */
+export interface EstimateLinePricingSnapshot {
+  source: "costItem" | "assembly";
+  /** Always true on a saved line: unpriced catalog adds are refused. */
+  priced: true;
+  /** Oldest dated price leg behind the unit cost; null = undated. */
+  priceAsOf: string | null;
+  priceFreshness: CatalogPriceFreshness | null;
+  capturedAt: string;
+}
 
 export interface EstimateLineItemDTO {
   id: string;
@@ -321,6 +339,8 @@ export interface EstimateLineItemDTO {
    * lines and for assembly lines written before snapshots existed.
    */
   recipeSnapshot?: EstimateLineRecipeSnapshot | null;
+  /** Historical pricing provenance (DATA-1); null when none captured. */
+  pricingSnapshot?: EstimateLinePricingSnapshot | null;
 }
 
 export interface EstimateComparisonSideDTO {

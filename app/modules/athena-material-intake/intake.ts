@@ -1,7 +1,7 @@
 import {
   resolveMaterialIntakeExtractor,
   type FetchLike,
-  type SpendCapCheck,
+  type SpendReservation,
 } from "./extraction";
 import { buildDraftMaterialList } from "./service";
 import type {
@@ -17,14 +17,14 @@ import type {
  * of operations and the spend-ledger write so both are testable without
  * Express or a database.
  *
- * Spend posture: the caller wires checkSpendCap to getDailySpendStatus
- * (fail-closed in resolveMaterialIntakeExtractor — no seam, no live
- * call). After a live call, usage is persisted through recordUsage to
- * the same generation-run ledger the cap reads, so extraction spend
- * counts against the $1/org/day cap instead of burning invisibly. A
- * ledger write failure after the model already ran must not turn into
- * a retry that spends again: the draft is returned with an explicit
- * warning that the usage could not be recorded.
+ * Spend posture (audit OPS-3): the caller wires reserveSpend to the
+ * atomic reserve-before-call ledger path (fail-closed in
+ * resolveMaterialIntakeExtractor — no seam, no live call), so parallel
+ * extractions cannot each pass a stale pre-spend check. After the
+ * call, settleUsage settles the reservation with actuals (or releases
+ * it when nothing chargeable happened). A settle failure after the
+ * model already ran must not turn into a retry that spends again: the
+ * draft is returned with an explicit warning.
  */
 
 export interface MaterialIntakeRequest {
@@ -45,15 +45,17 @@ export interface MaterialIntakeUsageRecord {
   outputTokens?: number;
   estimatedUsd?: number;
   latencyMs: number;
-  /** "failed" when a chargeable live call fell back to the fixture. */
-  status: "succeeded" | "failed";
+  /** "failed" when a chargeable live call fell back to the fixture;
+   * "cancelled" releases a reservation nothing chargeable used. */
+  status: "succeeded" | "failed" | "cancelled";
+  reservationId?: string;
 }
 
 export interface RunMaterialIntakeDeps {
   env?: NodeJS.ProcessEnv;
   fetchImpl?: FetchLike;
   /** Required for any live call; omission fails closed to the fixture. */
-  checkSpendCap?: SpendCapCheck;
+  reserveSpend?: SpendReservation;
   checkOrganizationPolicy?: () => Promise<{ allowModelDrafts: boolean }>;
   /** Resolve {projectId, fileId} to extraction input (storedPhoto.ts). */
   resolvePhoto: (input: {
@@ -61,8 +63,8 @@ export interface RunMaterialIntakeDeps {
     fileId: string;
     source: MaterialIntakeSource;
   }) => Promise<MaterialIntakeInput>;
-  /** Persist live usage to the generation-run ledger. */
-  recordUsage: (record: MaterialIntakeUsageRecord) => Promise<void>;
+  /** Settle/release the spend reservation in the generation-run ledger. */
+  settleUsage: (record: MaterialIntakeUsageRecord) => Promise<void>;
   now?: () => Date;
 }
 
@@ -86,24 +88,45 @@ export async function runMaterialIntake(
         })
       : { source: request.source, noteText: request.noteText };
 
-  const { extractor } = await resolveMaterialIntakeExtractor({
+  const { extractor, reservationId } = await resolveMaterialIntakeExtractor({
     env: deps.env,
     fetchImpl: deps.fetchImpl,
-    checkSpendCap: deps.checkSpendCap,
+    reserveSpend: deps.reserveSpend,
     checkOrganizationPolicy: deps.checkOrganizationPolicy,
   });
 
   const startedAt = Date.now();
-  const extraction: MaterialIntakeExtraction = await extractor.extract(input);
+  let extraction: MaterialIntakeExtraction;
+  try {
+    extraction = await extractor.extract(input);
+  } catch (error) {
+    // Input-validation refusal: nothing chargeable happened, so
+    // release the reservation instead of letting it wedge the cap
+    // until it expires.
+    if (reservationId) {
+      await deps
+        .settleUsage({
+          orgId: actor.orgId,
+          userId: actor.userId,
+          source: request.source,
+          latencyMs: Date.now() - startedAt,
+          status: "cancelled",
+          reservationId,
+        })
+        .catch(() => undefined);
+    }
+    throw error;
+  }
   const latencyMs = Date.now() - startedAt;
 
   const draft = buildDraftMaterialList(extraction, { now: deps.now?.() });
 
-  // Ledger every chargeable call: a live success, and a chargeable
-  // failure that fell back to the fixture (usage carried through).
-  if (extraction.provenance === "gemini" || extraction.usage) {
+  // Settle every reservation: actuals for a chargeable call (live
+  // success, or chargeable failure that fell back to the fixture),
+  // release when nothing chargeable happened.
+  if (extraction.provenance === "gemini" || extraction.usage || reservationId) {
     try {
-      await deps.recordUsage({
+      await deps.settleUsage({
         orgId: actor.orgId,
         userId: actor.userId,
         source: request.source,
@@ -112,7 +135,13 @@ export async function runMaterialIntake(
         outputTokens: extraction.usage?.outputTokens,
         estimatedUsd: extraction.usage?.estimatedUsd,
         latencyMs,
-        status: extraction.provenance === "gemini" ? "succeeded" : "failed",
+        status:
+          extraction.provenance === "gemini"
+            ? "succeeded"
+            : extraction.usage
+              ? "failed"
+              : "cancelled",
+        reservationId,
       });
     } catch {
       // The model call already happened and was charged; failing the

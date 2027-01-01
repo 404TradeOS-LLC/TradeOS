@@ -26,7 +26,7 @@ describe("AssembliesDatabaseService tenant query contract", () => {
       }
       return Promise.resolve([]);
     });
-    mockCostDatabase.getUnitCost.mockResolvedValue({ totalUnitCost: 10 });
+    mockCostDatabase.getUnitCost.mockResolvedValue({ priced: true, totalUnitCost: 10 });
 
     await new AssembliesDatabaseService().getAssemblyUnitCost("assembly-parent", undefined, new Set(), "org-1");
 

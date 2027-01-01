@@ -899,6 +899,9 @@ export class StructuredAIEstimatorService {
     if (pricing.warning) {
       reviewWarnings.push(pricing.warning);
     }
+    if (costBreakdown && "priced" in costBreakdown && costBreakdown.priced === false) {
+      reviewWarnings.push("This Costbook source is unpriced (no priced component); it cannot be applied until it is priced in the Costbook or replaced with a custom line.");
+    }
     const unitCost = costBreakdown?.totalUnitCost ?? 0;
 
     return {
@@ -941,6 +944,7 @@ export class StructuredAIEstimatorService {
         equipmentCostPerUnit: 0,
         totalUnitCost: assemblyCost.unitCost,
         componentCount: assemblyCost.componentCount,
+        priced: assemblyCost.priced,
       };
     }
 

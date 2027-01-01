@@ -100,6 +100,27 @@ related_code:
   - .github/workflows/verify-repository.yml
 ---
 
+## Unpriced Costbook items cannot save at $0 — DATA-1 (2027-01-01)
+
+Audit DATA-1 confirmed and fixed: a Cost Item with no priced component
+(including subcontractor-only — a subcontractor link carries no rate)
+previously resolved to $0 and could be saved as a $0 estimate/change-order
+line, with no price date carried into the line. `getUnitCost` /
+`getAssemblyUnitCost` now report `priced` (an explicitly recorded $0
+material/labor/equipment component is priced; nothing contributing is
+unpriced) plus D1/D2 `priceFreshness`/`priceAsOf`. Estimate and
+change-order catalog adds refuse unpriced sources server-side with a
+clear error (all estimate add paths funnel through
+`EstimateEngineService.addLineItem`); the builder preview shows the
+unpriced warning and stale/unverified label with price date, and Add is
+gated on priced. Catalog-backed estimate lines persist
+`pricing_snapshot_json` (additive migration
+`20270101040000_add_estimate_line_pricing_snapshot`, manifest 137) so the
+freshness label survives later Costbook refreshes. Staging migration
+first under standing governance; production only with Billy's
+production-environment approval. Signed-in staging proof owed after
+promotion.
+
 ## Desktop shell decision — 2027-01-01 (Billy)
 
 Billy decided **Shell A — top bar + Athena rail** (1440 canonical, frames `378:440–443`) over Shell B, the left workspace rail shown in the 1360 frame `432:25161`. Shell B is **not canonical** (that frame is superseded/reference-only) and must not be built toward. **No layout rebuild is required:** live code already matches Shell A — `web/src/app/(app)/layout.tsx` renders `AppNav` above `<main>` in a column flex, `web/src/components/shared/app-nav.tsx` is the sticky top-bar header (`sticky top-0`), there is no left workspace rail, and the Athena rail renders as the builder's decision-support aside (`builder.tsx`, `aria-label="Estimate decision support"`, with `ContextualAthenaPanel`). This records the decision only; no Figma edit/publish and no code change accompany it. Signed-in pixel acceptance remains owed separately.
@@ -162,6 +183,10 @@ this reconciliation.
 Billy accepted Forge pixel recommendations D1–D12 Dec 30. This lane implements D5 (Selections estimator email orphan: estimator block keep-together + measured paragraph reserve; doc 06 re-capture is now 2 pages, email on page 2), D7 (small document-type label on cover pages), and D9 (contract stage line "Created → Pending signature → Signed" dropped). Merged via the Dec 30 integration batch (#1779 + #1777) after Billy accepted D1–D12; nothing enabled or sent. Canonizing the Copperline family (D4) and Figma publish remain Billy's calls.
 
 D10 estimator hybrid remainder (2026-12-31): Settings → Brand & Documents now edits the estimator default (name/mobile/email) via the existing admin-gated partial PATCH; blank name = no Estimator block. Verified already on main: Settings backend fields, brand-default resolution, proposal send freeze, contract snapshot freeze, and renderer override/frozen inputs. Per-proposal override persistence landed Dec 31, 2026 (tri-state `estimator_override_json`, review-form edit surface, freeze at send; migration apply + signed-in staging proof owed). Still owed: invoice freeze-at-issue (invoice has no snapshot column — gated migration) and portal estimator display. Nothing enabled or sent by this slice.
+
+## Invoice integrity fixes — DATA-2/DATA-3/FLOW-1 (2027-01-01)
+
+Manual invoice lines normalize to cents once (progress-residual totals preserved) and the header is the exact persisted line sum; draft edit/send/mark-paid run under the project billing lock + invoice row lock with conditional status writes and the send email built from locked data; all invoice writes commit before the HTTP response. Verified claims from the Jan 1 audit; synthetic tests only, no schema/flag/production change. Detail: `docs/modules/invoices-and-payments.md`.
 
 ## Prisma 7 migration — held draft, not merged/enabled (2026-12-30)
 
@@ -2398,6 +2423,10 @@ certification of terms compliance. See
 https://apidocs.abcsupply.com/third-party-aggregator-integration-track/ and
 https://apidocs.abcsupply.com/getting-started/.
 
+
+## Audit hardening bundle — 2027-01-01 (SEC-3/SEC-4/OPS-3/FLOW-2)
+
+ChatGPT-audit P2 fixes (PR #1832): the 48 MB supplier-evidence import parser runs only after authentication + `costbook.manage` (global parser skips the import path); migration `20270101050000_revoke_public_execute_secdef_helpers` (manifest 138) revokes PUBLIC/`anon`/`authenticated` EXECUTE on the eight public SECURITY DEFINER helpers, granting only `tradeos_app` (staging application post-merge under standing governance; production remains Billy's gate); material extraction reserves Athena spend atomically before the Gemini call and settles after (same ledger path as chat); transient field-note flush failures retry instead of parking, and a failed assignment read no longer overwrites the cached field day. Signed-in staging proof owed in the proof sitting.
 
 ## Authenticated supplier-workflow IDs — 2026-10-09
 

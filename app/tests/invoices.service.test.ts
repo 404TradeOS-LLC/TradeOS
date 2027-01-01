@@ -1124,6 +1124,7 @@ describe("InvoicesService", () => {
         lineItems: [],
         deliveries: [{ id: "delivery-1", eventType: "invoice.paid", deliveryChannel: "app", recipientEmail: "billing@example.com", actorUserId: "user-1", metadataJson: null, occurredAt: new Date(), createdAt: new Date() }],
       });
+    mockPrisma.invoice.updateMany.mockResolvedValue({ count: 1 });
     mockPrisma.invoice.update.mockResolvedValue({
       id: "invoice-1",
       projectId: "project-1",
@@ -1176,6 +1177,7 @@ describe("InvoicesService", () => {
         lineItems: [],
         deliveries: [{ id: "delivery-1", eventType: "invoice.paid", deliveryChannel: "app", recipientEmail: "billing@example.com", actorUserId: "user-1", metadataJson: null, occurredAt: new Date(), createdAt: new Date() }],
       });
+    mockPrisma.invoice.updateMany.mockResolvedValue({ count: 1 });
     mockPrisma.invoice.update.mockResolvedValue({
       id: "invoice-1",
       projectId: "project-1",
@@ -1228,6 +1230,7 @@ describe("InvoicesService", () => {
         lineItems: [],
         deliveries: [],
       });
+    mockPrisma.invoice.updateMany.mockResolvedValue({ count: 1 });
     mockPrisma.invoice.update.mockResolvedValue({
       id: "invoice-1",
       projectId: "project-1",
@@ -1238,8 +1241,11 @@ describe("InvoicesService", () => {
 
     const invoice = await new InvoicesService().markPaid("invoice-1", "org-1", "user-1", "admin");
     expect(invoice.status).toBe("paid");
-    expect(mockPrisma.invoice.update).toHaveBeenCalledWith(
-      expect.objectContaining({ data: expect.objectContaining({ status: "paid" }) })
+    expect(mockPrisma.invoice.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ status: { in: ["sent", "viewed", "overdue", "partially_paid"] } }),
+        data: expect.objectContaining({ status: "paid" }),
+      })
     );
   });
 
@@ -1711,7 +1717,7 @@ describe("InvoicesService", () => {
             lineItems: [{ id: "li-2", description: "Revised scope", quantity: 1, unitOfMeasure: "each", unitPrice: 200, lineTotal: 200, sortOrder: 0 }],
           })
         );
-      mockPrisma.invoice.update.mockResolvedValue({});
+      mockPrisma.invoice.updateMany.mockResolvedValue({ count: 1 });
 
       const invoice = await new InvoicesService().update({
         id: "invoice-1",
@@ -1728,8 +1734,11 @@ describe("InvoicesService", () => {
           expect.objectContaining({ description: "Revised scope", quantity: 1, unitPrice: 200, lineTotal: 200, sortOrder: 0 }),
         ],
       });
-      expect(mockPrisma.invoice.update).toHaveBeenCalledWith(
-        expect.objectContaining({ where: { id: "invoice-1" }, data: expect.objectContaining({ amount: 200, subtotal: 200, taxPct: 0, taxAmount: 0 }) })
+      expect(mockPrisma.invoice.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({ id: "invoice-1", status: "draft" }),
+          data: expect.objectContaining({ amount: 200, subtotal: 200, taxPct: 0, taxAmount: 0 }),
+        })
       );
       expect(mockPrisma.invoiceDelivery.create).toHaveBeenCalledWith(
         expect.objectContaining({ data: expect.objectContaining({ eventType: "invoice.updated", actorUserId: "user-1" }) })
@@ -1776,13 +1785,13 @@ describe("InvoicesService", () => {
       mockPrisma.invoice.findFirst
         .mockResolvedValueOnce(draftRow())
         .mockResolvedValueOnce(updatedRow({ dueDate: new Date("2026-12-15") }));
-      mockPrisma.invoice.update.mockResolvedValue({});
+      mockPrisma.invoice.updateMany.mockResolvedValue({ count: 1 });
 
       const invoice = await new InvoicesService().update({ id: "invoice-1", orgId: "org-1", actorRole: "admin", dueDate: "2026-12-15" });
 
       expect(mockPrisma.invoiceLineItem.deleteMany).not.toHaveBeenCalled();
       expect(mockPrisma.invoiceLineItem.createMany).not.toHaveBeenCalled();
-      expect(mockPrisma.invoice.update).toHaveBeenCalledWith(
+      expect(mockPrisma.invoice.updateMany).toHaveBeenCalledWith(
         expect.objectContaining({ data: expect.not.objectContaining({ amount: expect.anything() }) })
       );
       expect(invoice.amount).toBe(150);
@@ -1792,11 +1801,11 @@ describe("InvoicesService", () => {
       mockPrisma.invoice.findFirst
         .mockResolvedValueOnce(draftRow({ dueDate: new Date("2026-12-01") }))
         .mockResolvedValueOnce(updatedRow({ dueDate: null }));
-      mockPrisma.invoice.update.mockResolvedValue({});
+      mockPrisma.invoice.updateMany.mockResolvedValue({ count: 1 });
 
       await new InvoicesService().update({ id: "invoice-1", orgId: "org-1", actorRole: "admin", dueDate: null });
 
-      expect(mockPrisma.invoice.update).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ dueDate: null }) }));
+      expect(mockPrisma.invoice.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ dueDate: null }) }));
     });
 
     it("rejects an update that changes nothing", async () => {
@@ -1805,7 +1814,7 @@ describe("InvoicesService", () => {
       await expect(new InvoicesService().update({ id: "invoice-1", orgId: "org-1", actorRole: "admin" })).rejects.toThrow(
         "Nothing to update"
       );
-      expect(mockPrisma.invoice.update).not.toHaveBeenCalled();
+      expect(mockPrisma.invoice.updateMany).not.toHaveBeenCalled();
       expect(mockPrisma.invoiceDelivery.create).not.toHaveBeenCalled();
     });
 
@@ -1826,13 +1835,13 @@ describe("InvoicesService", () => {
         })
       ).rejects.toMatchObject({ statusCode: 409 });
       expect(mockPrisma.invoiceLineItem.deleteMany).not.toHaveBeenCalled();
-      expect(mockPrisma.invoice.update).not.toHaveBeenCalled();
+      expect(mockPrisma.invoice.updateMany).not.toHaveBeenCalled();
 
       // Same frozen total with a corrected description is allowed.
       mockPrisma.invoice.findFirst
         .mockResolvedValueOnce(draftRow({ billingMilestoneId: "milestone-1" }))
         .mockResolvedValueOnce(updatedRow({ billingMilestoneId: "milestone-1" }));
-      mockPrisma.invoice.update.mockResolvedValue({});
+      mockPrisma.invoice.updateMany.mockResolvedValue({ count: 1 });
       const invoice = await new InvoicesService().update({
         id: "invoice-1",
         orgId: "org-1",
@@ -1846,6 +1855,152 @@ describe("InvoicesService", () => {
       await expect(
         new InvoicesService().update({ id: "invoice-1", orgId: "org-1", actorRole: "technician", dueDate: "2026-12-01" })
       ).rejects.toThrow("manage invoices");
+    });
+  });
+
+  describe("invoice integrity (Jan 1 audit DATA-2/DATA-3)", () => {
+    const thirdLines = [1, 2, 3].map((n) => ({
+      description: `Third ${n}`, quantity: 0.3333, unitOfMeasure: "job", unitPrice: 10,
+    }));
+
+    it("DATA-2: manual create header equals the sum of cent-rounded lines (3 x 0.3333 x $10 = $9.99, not $10.00)", async () => {
+      mockPrisma.project.findFirst.mockResolvedValue({ id: "project-1", orgId: "org-1" });
+      mockPrisma.invoice.aggregate.mockResolvedValue({ _max: { invoiceNumber: 0 } });
+      mockPrisma.invoice.create.mockResolvedValue({
+        id: "invoice-1", projectId: "project-1", estimateId: null, proposalId: null,
+        invoiceNumber: 1, type: "full", status: "draft", percentComplete: null,
+        amount: 9.99, dueDate: null, sentAt: null, paidAt: null, createdAt: new Date(),
+      });
+      mockPrisma.invoice.findFirst.mockResolvedValue({
+        id: "invoice-1", projectId: "project-1", estimateId: null, proposalId: null,
+        invoiceNumber: 1, type: "full", status: "draft", percentComplete: null,
+        amount: 9.99, dueDate: null, sentAt: null, paidAt: null, createdAt: new Date(),
+        lineItems: [], deliveries: [],
+      });
+
+      await new InvoicesService().create({
+        orgId: "org-1", actorUserId: "user-1", actorRole: "admin",
+        projectId: "project-1", lineItems: thirdLines,
+      });
+
+      const data = mockPrisma.invoice.create.mock.calls[0][0].data;
+      expect(data.amount).toBe(9.99);
+      expect(data.subtotal).toBe(9.99);
+      expect(data.lineItems.create.map((li: { lineTotal: number }) => li.lineTotal)).toEqual([3.33, 3.33, 3.33]);
+    });
+
+    it("DATA-2: supplied progress-residual line totals are preserved and foot exactly", async () => {
+      mockPrisma.project.findFirst.mockResolvedValue({ id: "project-1", orgId: "org-1" });
+      mockPrisma.invoice.aggregate.mockResolvedValue({ _max: { invoiceNumber: 0 } });
+      mockPrisma.invoice.create.mockResolvedValue({
+        id: "invoice-1", projectId: "project-1", estimateId: null, proposalId: null,
+        invoiceNumber: 1, type: "full", status: "draft", percentComplete: null,
+        amount: 10, dueDate: null, sentAt: null, paidAt: null, createdAt: new Date(),
+      });
+      mockPrisma.invoice.findFirst.mockResolvedValue({
+        id: "invoice-1", projectId: "project-1", estimateId: null, proposalId: null,
+        invoiceNumber: 1, type: "full", status: "draft", percentComplete: null,
+        amount: 10, dueDate: null, sentAt: null, paidAt: null, createdAt: new Date(),
+        lineItems: [], deliveries: [],
+      });
+
+      await new InvoicesService().create({
+        orgId: "org-1", actorUserId: "user-1", actorRole: "admin", projectId: "project-1",
+        lineItems: thirdLines.map((li, i) => ({ ...li, lineTotal: i === 0 ? 3.34 : 3.33 })),
+      });
+
+      const data = mockPrisma.invoice.create.mock.calls[0][0].data;
+      expect(data.amount).toBe(10);
+      expect(data.lineItems.create.map((li: { lineTotal: number }) => li.lineTotal)).toEqual([3.34, 3.33, 3.33]);
+    });
+
+    it("DATA-2/DATA-3: edit normalizes once, locks before reading, and writes the header conditionally on draft", async () => {
+      const draft = {
+        id: "invoice-1", projectId: "project-1", estimateId: null, proposalId: null,
+        invoiceNumber: 1, type: "full", status: "draft", percentComplete: null,
+        amount: 150, subtotal: 150, taxPct: 0, taxAmount: 0, dueDate: null,
+        sentAt: null, paidAt: null, createdAt: new Date(),
+        project: { orgId: "org-1", customer: { email: "billing@example.com" } }, deliveries: [],
+      };
+      mockPrisma.invoice.findFirst
+        .mockResolvedValueOnce(draft)
+        .mockResolvedValueOnce({ ...draft, amount: 9.99, subtotal: 9.99, lineItems: [], payments: [] });
+      mockPrisma.invoice.updateMany.mockResolvedValue({ count: 1 });
+
+      const invoice = await new InvoicesService().update({
+        id: "invoice-1", orgId: "org-1", actorUserId: "user-1", actorRole: "admin",
+        lineItems: thirdLines,
+      });
+
+      expect(invoice.amount).toBe(9.99);
+      // Project + invoice locks are taken before the status/amount read.
+      expect(mockPrisma.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(
+        mockPrisma.invoice.findFirst.mock.invocationCallOrder[0],
+      );
+      expect(mockPrisma.invoice.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+        where: expect.objectContaining({ id: "invoice-1", status: "draft" }),
+        data: expect.objectContaining({ amount: 9.99, subtotal: 9.99 }),
+      }));
+      expect(mockPrisma.invoiceLineItem.createMany).toHaveBeenCalledWith({
+        data: expect.arrayContaining([
+          expect.objectContaining({ lineTotal: 3.33 }),
+        ]),
+      });
+    });
+
+    it("DATA-3: an edit whose conditional header write matches zero rows replaces no lines", async () => {
+      const draft = {
+        id: "invoice-1", projectId: "project-1", estimateId: null, proposalId: null,
+        invoiceNumber: 1, type: "full", status: "draft", percentComplete: null,
+        amount: 150, subtotal: 150, taxPct: 0, taxAmount: 0, dueDate: null,
+        sentAt: null, paidAt: null, createdAt: new Date(),
+        project: { orgId: "org-1", customer: { email: "billing@example.com" } }, deliveries: [],
+      };
+      mockPrisma.invoice.findFirst.mockResolvedValue(draft);
+      mockPrisma.invoice.updateMany.mockResolvedValue({ count: 0 });
+
+      await expect(new InvoicesService().update({
+        id: "invoice-1", orgId: "org-1", actorRole: "admin",
+        lineItems: [{ description: "Changed", quantity: 1, unitOfMeasure: "each", unitPrice: 200 }],
+      })).rejects.toMatchObject({ statusCode: 409 });
+      expect(mockPrisma.invoiceLineItem.deleteMany).not.toHaveBeenCalled();
+      expect(mockPrisma.invoiceLineItem.createMany).not.toHaveBeenCalled();
+    });
+
+    it("DATA-3: send locks before reading and builds the email from the locked lines", async () => {
+      const draft = {
+        id: "invoice-1", projectId: "project-1", status: "draft", invoiceNumber: 3,
+        amount: 9.99, dueDate: null,
+        project: { name: "Kitchen remodel", orgId: "org-1", customer: { email: "billing@example.com" } },
+        deliveries: [],
+      };
+      mockPrisma.invoice.findFirst
+        .mockResolvedValueOnce(draft)
+        .mockResolvedValueOnce({
+          ...draft, estimateId: null, proposalId: null, type: "full", status: "sent",
+          percentComplete: null, sentAt: new Date(), viewedAt: null, paidAt: null,
+          createdAt: new Date(), payments: [], lineItems: [],
+        });
+      mockPrisma.invoiceLineItem.findMany.mockResolvedValue([
+        { description: "Third 1", lineTotal: 3.33 },
+        { description: "Third 2", lineTotal: 3.33 },
+        { description: "Third 3", lineTotal: 3.33 },
+      ]);
+      mockPrisma.invoice.updateMany.mockResolvedValue({ count: 1 });
+      mockPrisma.invoiceDelivery.create.mockResolvedValue({});
+
+      await new InvoicesService().send("invoice-1", "org-1", "owner-1", "owner");
+
+      expect(mockPrisma.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(
+        mockPrisma.invoice.findFirst.mock.invocationCallOrder[0],
+      );
+      // Lines are read before the status transition, under the locks.
+      expect(mockPrisma.invoiceLineItem.findMany.mock.invocationCallOrder[0]).toBeLessThan(
+        mockPrisma.invoice.updateMany.mock.invocationCallOrder[0],
+      );
+      expect(mockEnqueueDocumentEmail).toHaveBeenCalledWith(expect.objectContaining({
+        document: expect.objectContaining({ amountLabel: "$9.99" }),
+      }));
     });
   });
 

@@ -20,12 +20,13 @@ jest.mock("../backend/controllers/proposals.controller", () => ({
 }));
 
 import { errorHandler } from "../backend/middleware/errorHandler";
-import { invoicesRouter } from "../backend/routes/invoices.routes";
+import { invoicesRouter, recoverableInvoiceCreateRouter } from "../backend/routes/invoices.routes";
 import { proposalsRouter } from "../backend/routes/proposals.routes";
 
 function createApp() {
   const app = express();
   app.use(express.json());
+  app.use("/api/v1/invoices", recoverableInvoiceCreateRouter);
   app.use("/api/v1/invoices", invoicesRouter);
   app.use("/api/v1/proposals", proposalsRouter);
   app.use(errorHandler);

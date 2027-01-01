@@ -11,6 +11,21 @@ import { invoiceStatuses } from "../../domain";
 
 const service = new InvoicesService();
 
+/**
+ * FLOW-1 (Jan 1 audit): invoice writes must commit BEFORE the HTTP
+ * response, never inside the generic response-bound database session
+ * (which commits on response finish and drops commit errors once
+ * headers are sent — a send could ack success, then roll back).
+ * Same pattern as recoverable create: these routes mount before
+ * databaseSession (see invoices.routes.ts) and each write runs in its
+ * own tenant-scoped session whose commit precedes res.json. A commit
+ * failure now surfaces as an error response the caller can retry.
+ */
+function commitBeforeResponse<T>(req: Request, operation: () => Promise<T>): Promise<T> {
+  const auth = requireAuthContext(req);
+  return runWithDatabaseSession(basePrisma, auth, operation);
+}
+
 export const invoiceListQueueQuerySchema = z.object({
   status: commaSeparatedEnum(z.enum(invoiceStatuses)),
   sent: strictOptionalBoolean,
@@ -129,7 +144,7 @@ export const invoicesController = {
   async create(req: Request, res: Response) {
     const auth = requireAuthContext(req);
     const input = { ...invoiceCreateSchema.parse(req.body), orgId: requireOrgId(req), actorUserId: auth.userId, actorRole: auth.role };
-    res.status(201).json(await service.create(input));
+    res.status(201).json(await commitBeforeResponse(req, () => service.create(input)));
   },
   async createRecoverable(req: Request, res: Response) {
     const auth = requireAuthContext(req);
@@ -150,7 +165,9 @@ export const invoicesController = {
     const auth = requireAuthContext(req);
     const body = invoiceUpdateSchema.parse(req.body);
     res.json(
-      await service.update({ id: req.params.id, orgId: requireOrgId(req), actorUserId: auth.userId, actorRole: auth.role, ...body })
+      await commitBeforeResponse(req, () =>
+        service.update({ id: req.params.id, orgId: requireOrgId(req), actorUserId: auth.userId, actorRole: auth.role, ...body })
+      )
     );
   },
   async getPdf(req: Request, res: Response) {
@@ -162,20 +179,22 @@ export const invoicesController = {
   },
   async send(req: Request, res: Response) {
     const auth = requireAuthContext(req);
-    res.json(await service.send(req.params.id, requireOrgId(req), auth.userId, auth.role));
+    res.json(await commitBeforeResponse(req, () => service.send(req.params.id, requireOrgId(req), auth.userId, auth.role)));
   },
   async markPaid(req: Request, res: Response) {
     const auth = requireAuthContext(req);
-    res.json(await service.markPaid(req.params.id, requireOrgId(req), auth.userId, auth.role));
+    res.json(await commitBeforeResponse(req, () => service.markPaid(req.params.id, requireOrgId(req), auth.userId, auth.role)));
   },
   async recordPaymentFailure(req: Request, res: Response) {
     const auth = requirePermissions(req, ["billing.write"]);
     const body = z.object({ reason: z.string().min(1).max(500) }).strict().parse(req.body);
-    await service.recordPaymentFailure(req.params.id, requireOrgId(req), body.reason, auth.userId, auth.role);
+    await commitBeforeResponse(req, () =>
+      service.recordPaymentFailure(req.params.id, requireOrgId(req), body.reason, auth.userId, auth.role)
+    );
     res.status(204).send();
   },
   async void(req: Request, res: Response) {
     const auth = requireAuthContext(req);
-    res.json(await service.void(req.params.id, requireOrgId(req), auth.userId, auth.role));
+    res.json(await commitBeforeResponse(req, () => service.void(req.params.id, requireOrgId(req), auth.userId, auth.role)));
   },
 };

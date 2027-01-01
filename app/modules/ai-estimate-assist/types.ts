@@ -230,6 +230,8 @@ export interface AIEstimatorCostBreakdown {
   equipmentCostPerUnit: number;
   totalUnitCost: number;
   componentCount?: number;
+  /** false = unpriced source; totalUnitCost 0 is not a price (DATA-1). */
+  priced?: boolean;
 }
 
 export interface StructuredEstimateDraftLineItem {

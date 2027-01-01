@@ -98,7 +98,7 @@ describe("EstimateEngineService", () => {
       unitOfMeasure: "CY",
       name: "Excavation",
     });
-    mockCostDatabase.getUnitCost.mockResolvedValue({ totalUnitCost: 12.5 });
+    mockCostDatabase.getUnitCost.mockResolvedValue({ priced: true, totalUnitCost: 12.5 });
     mockPrisma.estimateLineItem.aggregate.mockResolvedValue({ _max: { sortOrder: 0 } });
     mockPrisma.estimateLineItem.create.mockResolvedValue({
       id: "line-1",
@@ -163,7 +163,7 @@ describe("EstimateEngineService", () => {
       unitOfMeasure: "EA",
       name: "Panel replacement",
     });
-    mockCostDatabase.getUnitCost.mockResolvedValue({ totalUnitCost: 250 });
+    mockCostDatabase.getUnitCost.mockResolvedValue({ priced: true, totalUnitCost: 250 });
     mockPrisma.estimateLineItem.aggregate.mockResolvedValue({ _max: { sortOrder: 3 } });
     mockPrisma.estimateLineItem.createMany.mockResolvedValue({ count: 0 });
     mockPrisma.estimateLineItem.findFirst.mockResolvedValue({
@@ -218,7 +218,7 @@ describe("EstimateEngineService", () => {
       unitOfMeasure: "EA",
       name: "Panel replacement",
     });
-    mockCostDatabase.getUnitCost.mockResolvedValue({ totalUnitCost: 250 });
+    mockCostDatabase.getUnitCost.mockResolvedValue({ priced: true, totalUnitCost: 250 });
     mockPrisma.estimateLineItem.aggregate.mockResolvedValue({ _max: { sortOrder: 3 } });
     mockPrisma.estimateLineItem.createMany.mockResolvedValue({ count: 1 });
     mockPrisma.estimateLineItem.findFirst.mockResolvedValue({
@@ -1392,5 +1392,64 @@ describe("EstimateEngineService.createStatedTotal", () => {
       expect.objectContaining({ data: { status: "ready" } }),
     );
     expect(mockPrisma.proposal.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("refuses unpriced catalog adds and snapshots stale pricing provenance (DATA-1)", async () => {
+    const service = new EstimateEngineService();
+    mockPrisma.estimate.findFirst.mockResolvedValue({ id: "estimate-1", orgId: "org-1", status: "draft" });
+    mockPrisma.costItem.findFirst.mockResolvedValue({
+      id: "cost-item-sub", orgId: "org-1", unitOfMeasure: "EA", name: "Subcontracted work", subcontractorId: "sub-1",
+    });
+    mockCostDatabase.getUnitCost.mockResolvedValue({ priced: false, totalUnitCost: 0, priceAsOf: null, priceFreshness: null });
+    await expect(service.addLineItem({
+      estimateId: "estimate-1", orgId: "org-1", costItemId: "cost-item-sub", quantity: 1,
+    })).rejects.toMatchObject({ statusCode: 400 });
+    expect(mockPrisma.estimateLineItem.create).not.toHaveBeenCalled();
+
+    // Stale-but-priced adds succeed and persist the freshness snapshot.
+    mockPrisma.costItem.findFirst.mockResolvedValue({
+      id: "cost-item-stale", orgId: "org-1", unitOfMeasure: "EA", name: "Lumber", materialId: "mat-1",
+    });
+    const freshness = { state: "stale", label: "Stale price — unverified, reference data, confirm before quoting", supplierPriceAgeDays: 200, laborRateAgeDays: null };
+    mockCostDatabase.getUnitCost.mockResolvedValue({ priced: true, totalUnitCost: 10, priceAsOf: "2026-06-15", priceFreshness: freshness });
+    mockPrisma.estimateLineItem.aggregate.mockResolvedValue({ _max: { sortOrder: 0 } });
+    mockPrisma.estimateLineItem.create.mockImplementation(async ({ data }: any) => ({
+      id: "line-stale", sourceKey: null, ...data,
+    }));
+    mockPrisma.estimate.findFirst.mockResolvedValue({
+      id: "estimate-1", orgId: "org-1", projectId: "project-1", version: 1, status: "draft",
+      overheadPct: 0, profitPct: 0, targetMarginPct: null, subtotalCost: 0, totalPrice: 0,
+      lineItems: [{ lineCost: 20 }],
+    });
+    mockPrisma.estimate.update.mockResolvedValue({ id: "estimate-1" });
+    const line = await service.addLineItem({
+      estimateId: "estimate-1", orgId: "org-1", costItemId: "cost-item-stale", quantity: 2,
+    });
+    expect(mockPrisma.estimateLineItem.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        unitCost: 10,
+        pricingSnapshotJson: expect.objectContaining({
+          source: "costItem", priced: true, priceAsOf: "2026-06-15",
+          priceFreshness: expect.objectContaining({ state: "stale" }),
+        }),
+      }),
+    });
+    expect(line.pricingSnapshot?.priceFreshness?.state).toBe("stale");
+  });
+
+  it("refuses unpriced assembly adds (DATA-1)", async () => {
+    const service = new EstimateEngineService();
+    mockPrisma.estimate.findFirst.mockResolvedValue({ id: "estimate-1", orgId: "org-1", status: "draft" });
+    mockPrisma.assembly.findFirst.mockResolvedValue({
+      id: "assembly-1", orgId: "org-1", unitOfMeasure: "EA", name: "Wall", code: "W-1",
+      installedRecipeId: null, installedRecipeVersion: null, wasteOverridePct: null, productionRateFactor: null,
+    });
+    mockAssembliesDatabase.getAssemblyUnitCost.mockResolvedValue({
+      unitCost: 0, componentCount: 2, priced: false, unpricedComponentCount: 1, priceAsOf: null, priceFreshness: null,
+    });
+    await expect(service.addLineItem({
+      estimateId: "estimate-1", orgId: "org-1", assemblyId: "assembly-1", quantity: 1,
+    })).rejects.toMatchObject({ statusCode: 400 });
+    expect(mockPrisma.estimateLineItem.create).not.toHaveBeenCalled();
   });
 });

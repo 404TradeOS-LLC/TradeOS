@@ -85,6 +85,10 @@ interface PickerResult {
 interface AssemblyPreviewData {
   unitCost: number;
   componentCount: number;
+  priced?: boolean;
+  unpricedComponentCount?: number;
+  priceAsOf?: string | null;
+  priceFreshness?: { state: string; label: string } | null;
   items: Array<{
     id: string;
     componentName: string;
@@ -1917,7 +1921,7 @@ function LineItemPicker({ estimateId, onAdded, currentTotalMinor, active }: { es
     queryKey: ["cost-item-preview", selectedCostItemId],
     queryFn: () => {
       if (!selectedCostItemId) throw new Error("Select a Costbook item first.");
-      return clientFetch<{ totalUnitCost: number }>(`/costbook/cost-items/${selectedCostItemId}/unit-cost`);
+      return clientFetch<{ totalUnitCost: number; priced?: boolean; priceAsOf?: string | null; priceFreshness?: { state: string; label: string } | null }>(`/costbook/cost-items/${selectedCostItemId}/unit-cost`);
     },
     enabled: Boolean(selectedCostItemId), staleTime: 60_000,
   });
@@ -1933,7 +1937,7 @@ function LineItemPicker({ estimateId, onAdded, currentTotalMinor, active }: { es
     queryFn: async (): Promise<AssemblyPreviewData> => {
       if (!selectedAssemblyId) throw new Error("Select an installed assembly first.");
       const [cost, components] = await Promise.all([
-        clientFetch<{ unitCost: number; componentCount: number }>(`/assemblies/${selectedAssemblyId}/unit-cost`),
+        clientFetch<{ unitCost: number; componentCount: number; priced?: boolean; unpricedComponentCount?: number; priceAsOf?: string | null; priceFreshness?: { state: string; label: string } | null }>(`/assemblies/${selectedAssemblyId}/unit-cost`),
         clientFetch<{
           items: AssemblyPreviewData["items"];
           total: number;
@@ -1943,6 +1947,10 @@ function LineItemPicker({ estimateId, onAdded, currentTotalMinor, active }: { es
       return {
         unitCost: cost.unitCost,
         componentCount: cost.componentCount,
+        priced: cost.priced,
+        unpricedComponentCount: cost.unpricedComponentCount,
+        priceAsOf: cost.priceAsOf,
+        priceFreshness: cost.priceFreshness,
         items: components.items,
         total: components.total,
       };
@@ -2012,7 +2020,7 @@ function LineItemPicker({ estimateId, onAdded, currentTotalMinor, active }: { es
       return;
     }
     if (!canAddReviewedLine) {
-      setError("Review the selected item's current Costbook cost before adding.");
+      setError("Review the selected item's stored Costbook cost before adding.");
       return;
     }
     const intent = resolveLineIntent(
@@ -2071,8 +2079,11 @@ function LineItemPicker({ estimateId, onAdded, currentTotalMinor, active }: { es
   const previewPending = selected?.kind === "costItem"
     ? costItemPreviewLoading || costItemPreviewFetching
     : selected?.kind === "assembly" ? assemblyPreviewLoading || assemblyPreviewFetching : true;
+  const previewPriced = selected?.kind === "costItem"
+    ? costItemPreview?.priced
+    : selected?.kind === "assembly" ? assemblyPreview?.priced : undefined;
   const canAddReviewedLine = canAddReviewedEstimateCatalogItem({
-    kind: selected?.kind ?? null, quantity, unitCost: previewUnitCost, previewPending, adding: addLineItem.isPending,
+    kind: selected?.kind ?? null, quantity, unitCost: previewUnitCost, priced: previewPriced, previewPending, adding: addLineItem.isPending,
   });
 
   const customAdd = useMutation({
@@ -2359,16 +2370,28 @@ function LineItemPicker({ estimateId, onAdded, currentTotalMinor, active }: { es
 
             {selected.kind === "costItem" ? (
               <div className="space-y-2 rounded-lg border border-primary/20 bg-primary/5 p-3" aria-live="polite">
-                <p className="text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">Current Costbook cost preview</p>
+                <p className="text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">Costbook cost preview</p>
                 {costItemPreviewLoading || costItemPreviewFetching ? (
                   <p className="text-sm text-muted-foreground">Resolving stored unit cost…</p>
                 ) : costItemPreviewFailed ? (
                   <p className="text-sm text-warning" role="alert">
                     Cost preview unavailable. {costItemPreviewError instanceof Error ? costItemPreviewError.message : "Try again or choose a custom item."}
                   </p>
+                ) : costItemPreview && costItemPreview.priced === false ? (
+                  <p className="text-sm text-warning" role="alert">
+                    Unpriced — this Costbook item has no priced labor, material, or equipment component, so it cannot be added at $0. Add a priced component in the Costbook, or use a custom line with an explicit unit cost.
+                  </p>
                 ) : costItemPreview && Number.isFinite(costItemPreview.totalUnitCost) && costItemPreview.totalUnitCost >= 0 ? (
                   <div className="text-sm">
                     <strong className="font-medium">{formatCurrency(costItemPreview.totalUnitCost)}</strong> / {selected.unitOfMeasure} stored cost
+                    {costItemPreview.priceFreshness && costItemPreview.priceFreshness.state !== "current" ? (
+                      <p className="mt-1 text-warning" role="alert">
+                        {costItemPreview.priceFreshness.label}
+                        {costItemPreview.priceAsOf ? ` · price as of ${costItemPreview.priceAsOf}` : ""}
+                      </p>
+                    ) : costItemPreview.priceAsOf ? (
+                      <p className="mt-1 text-muted-foreground">Price as of {costItemPreview.priceAsOf}</p>
+                    ) : null}
                     <p className="mt-1 text-muted-foreground">
                       {formatCurrency(costItemPreview.totalUnitCost * (Number(quantity) > 0 ? Number(quantity) : 0))} estimated direct job cost for {quantity || "0"} {selected.unitOfMeasure}.
                     </p>
@@ -2383,7 +2406,7 @@ function LineItemPicker({ estimateId, onAdded, currentTotalMinor, active }: { es
                   <div>
                     <p className="text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">Assembly preview</p>
                     <p className="mt-1 text-sm text-muted-foreground">
-                      Current Costbook recipe. Estimate Engine captures the pricing snapshot and assembly source when you explicitly add it.
+                      Costbook recipe. Estimate Engine captures the pricing snapshot (with price date and freshness label) and assembly source when you explicitly add it.
                     </p>
                   </div>
                   {assemblyPreviewLoading ? <p className="text-sm text-muted-foreground">Resolving current assembly cost…</p> : null}
@@ -2395,9 +2418,21 @@ function LineItemPicker({ estimateId, onAdded, currentTotalMinor, active }: { es
                   {assemblyPreview ? (
                     <div className="space-y-2">
                       <div className="flex flex-wrap gap-x-4 gap-y-1 text-sm">
-                        <span><strong className="font-medium">{formatCurrency(assemblyPreview.unitCost)}</strong> / {selected.unitOfMeasure} current cost</span>
+                        <span><strong className="font-medium">{formatCurrency(assemblyPreview.unitCost)}</strong> / {selected.unitOfMeasure} stored cost</span>
                         <span className="text-muted-foreground">{assemblyPreview.componentCount} resolved component{assemblyPreview.componentCount === 1 ? "" : "s"}</span>
                       </div>
+                      {assemblyPreview.priced === false ? (
+                        <p className="text-sm text-warning" role="alert">
+                          Unpriced — {assemblyPreview.componentCount === 0 ? "this assembly has no components" : `${assemblyPreview.unpricedComponentCount ?? 0} component(s) have no priced labor, material, or equipment`}, so it cannot be added at an incomplete price. Price the components in the Costbook, or use a custom line.
+                        </p>
+                      ) : assemblyPreview.priceFreshness && assemblyPreview.priceFreshness.state !== "current" ? (
+                        <p className="text-sm text-warning" role="alert">
+                          {assemblyPreview.priceFreshness.label}
+                          {assemblyPreview.priceAsOf ? ` · oldest price as of ${assemblyPreview.priceAsOf}` : ""}
+                        </p>
+                      ) : assemblyPreview.priceAsOf ? (
+                        <p className="text-sm text-muted-foreground">Oldest price as of {assemblyPreview.priceAsOf}</p>
+                      ) : null}
                       <div className="text-sm">
                         Estimated job cost for {Number(quantity) > 0 ? Number(quantity) : 0} {selected.unitOfMeasure}:{" "}
                         <strong className="font-medium">
@@ -2420,7 +2455,7 @@ function LineItemPicker({ estimateId, onAdded, currentTotalMinor, active }: { es
                     </div>
                   ) : null}
                   <p className="text-xs text-muted-foreground">
-                    Source: organization Costbook assembly with current resolved component costs, not a live supplier quote. Estimate Engine captures a new snapshot on Add.
+                    Source: organization Costbook assembly with stored resolved component costs, not a live supplier quote. Estimate Engine captures a new snapshot on Add.
                   </p>
                 </div>
                 <div className="text-right">
@@ -2705,7 +2740,7 @@ function StarterAssemblySetup({
           <p className="text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">Pre-install cost preview</p>
           {!mappingComplete ? (
             <p className="mt-1 text-sm text-muted-foreground">
-              Map {template.components.length - mappedIds.filter(Boolean).length} more component{template.components.length - mappedIds.filter(Boolean).length === 1 ? "" : "s"} to resolve current Costbook cost.
+              Map {template.components.length - mappedIds.filter(Boolean).length} more component{template.components.length - mappedIds.filter(Boolean).length === 1 ? "" : "s"} to resolve stored Costbook cost.
             </p>
           ) : duplicateMapping ? (
             <p className="mt-1 text-sm text-warning">Each recipe slot must use a different Costbook item.</p>

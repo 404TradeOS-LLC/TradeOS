@@ -20,7 +20,7 @@ import { davisBaconSyncCronRouter } from "./routes/davisBaconSyncCron.routes";
 import { athenaObservabilityAlertsCronRouter } from "./routes/athenaObservabilityAlertsCron.routes";
 import { emailOutboxCronRouter } from "./routes/emailOutboxCron.routes";
 import { paymentTermsCronRouter } from "./routes/paymentTermsCron.routes";
-import { costbookCodesIngestionRouter, costbookCostItemSearchRouter, costbookRouter, costbookStoredCatalogRouter } from "./routes/costbook.routes";
+import { costbookCodesIngestionRouter, costbookCostItemSearchRouter, costbookRouter, costbookStoredCatalogRouter, costbookSupplierEvidenceImportRouter } from "./routes/costbook.routes";
 import { costDatabaseSearchRouter } from "./routes/costDatabase.routes";
 import { assembliesDatabaseRouter } from "./routes/assembliesDatabase.routes";
 import { estimateEngineRouter } from "./routes/estimateEngine.routes";
@@ -97,14 +97,19 @@ export function createServer() {
   // The route verifies first, commits its durable journal transaction, then acknowledges.
   app.use("/api/v1/webhooks/resend", express.raw({ type: "application/json", limit: "64kb" }), resendWebhookRouter);
 
-  // Only the bounded regional-supplier import needs the larger JSON allowance.
-  // Other routes retain the normal parser limit so unauthenticated traffic
-  // cannot make every endpoint buffer a large request body.
-  app.use(
-    "/api/v1/costbook/supplier-evidence/import",
-    express.json({ limit: process.env.API_JSON_BODY_LIMIT ?? "48mb" })
-  );
-  app.use(express.json({ limit: process.env.API_JSON_BODY_LIMIT ?? "2mb" }));
+  // The bounded regional-supplier import carries its own 48 MB parser
+  // behind requireAuth + costbook.manage (audit SEC-3, see
+  // costbookSupplierEvidenceImportRouter); the global parser skips that
+  // path so unauthenticated traffic can never make the server buffer a
+  // large request body. Every other route keeps the normal limit.
+  const jsonBodyParser = express.json({ limit: process.env.API_JSON_BODY_LIMIT ?? "2mb" });
+  app.use((req, res, next) => {
+    if (req.path.replace(/\/+$/, "") === "/api/v1/costbook/supplier-evidence/import") {
+      next();
+      return;
+    }
+    jsonBodyParser(req, res, next);
+  });
   app.use(express.urlencoded({ extended: false }));
 
   app.get("/health", (_req: Request, res: Response) => {
@@ -142,6 +147,9 @@ export function createServer() {
   // but before databaseSession. The store opens its own transaction for the
   // persist phase; the request-scoped session is not needed here.
   app.use("/api/v1/costbook", costbookCodesIngestionRouter);
+  // Supplier-evidence import: 48 MB parser behind requireAuth +
+  // costbook.manage, before databaseSession (audit SEC-3).
+  app.use("/api/v1/costbook", costbookSupplierEvidenceImportRouter);
   // Fluid PR-4 (Lever 3, transaction split): the Athena chat route awaits the
   // Gemini provider, so it must not hold the request-scoped RLS transaction
   // (and its pool connection) across that wait. Mounted after requireAuth but

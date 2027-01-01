@@ -92,6 +92,17 @@ export interface CostItemDTO {
 }
 
 export interface UnitCostBreakdown {
+  /**
+   * True when at least one component actually prices this item (a material
+   * record — even an explicitly recorded $0 — an active labor rate with a
+   * production rate, or equipment with a production rate). False means
+   * UNPRICED: totalUnitCost is 0 only because nothing contributed, and it
+   * must never be saved as a $0 price. A subcontractor link alone carries
+   * no rate, so subcontractor-only items are unpriced.
+   */
+  priced: boolean;
+  /** D1/D2 freshness of the dated price legs; null when no dated leg backs the item. */
+  priceFreshness?: CatalogPriceFreshness | null;
   /** Price date from the same snapshot as the breakdown; null = undated (label unverified). */
   priceAsOf?: string | null;
   laborCostPerUnit: number;

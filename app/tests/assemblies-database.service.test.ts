@@ -71,6 +71,23 @@ describe("AssembliesDatabaseService", () => {
     expect(result.componentCount).toBe(1);
   });
 
+  it("propagates unpriced from an empty child assembly (DATA-1)", async () => {
+    mockPrisma.assembly.findFirst.mockImplementation(({ where }) => Promise.resolve({ id: where.id, orgId: where.orgId }));
+    mockPrisma.assemblyItem.findMany.mockImplementation(({ where }) => {
+      if (where.assemblyId === "assembly-parent") {
+        return Promise.resolve([
+          { costItemId: null, childAssemblyId: "assembly-empty", quantityPerUnit: 1, sortOrder: 0 },
+        ]);
+      }
+      return Promise.resolve([]);
+    });
+
+    const result = await new AssembliesDatabaseService().getAssemblyUnitCost("assembly-parent", undefined, new Set(), "org-1");
+
+    expect(result.priced).toBe(false);
+    expect(result.unpricedComponentCount).toBe(1);
+  });
+
   it("rejects circular assembly references", async () => {
     mockPrisma.assembly.findFirst.mockImplementation(({ where }) => Promise.resolve({ id: where.id, orgId: where.orgId }));
     mockPrisma.assemblyItem.findMany.mockImplementation(({ where }) => {

@@ -457,18 +457,21 @@ export function createGeminiExtractor(options: GeminiExtractorOptions = {}): Mat
 }
 
 /**
- * Spend-cap seam. The HTTP caller wires this to the org's daily status:
- *   () => getDailySpendStatus({ orgId, capUsd: parseDailySpendCapUsd(env) })
- * (athena-kernel/spendCap.ts; default cap $1/org/day). Checked before
- * every live call; a reached cap or a thrown check fails closed to the
- * labelled fixture — extraction never spends uncapped.
+ * Spend-reservation seam (audit OPS-3). The HTTP caller wires this to
+ * the atomic reserve-before-call path (athena-kernel/spendCap.ts
+ * reserveDailySpend; default cap $1/org/day): the cap check and the
+ * reservation insert are one locked step, so parallel extractions see
+ * each other's reservations instead of all reading the pre-spend
+ * total. A reached cap (reservationId null) or a thrown reservation
+ * fails closed to the labelled fixture — extraction never spends
+ * uncapped. The caller settles/releases reservationId after the call.
  */
-export type SpendCapCheck = () => Promise<{ reached: boolean }>;
+export type SpendReservation = () => Promise<{ reached: boolean; reservationId?: string }>;
 
 export interface ResolveExtractorOptions {
   env?: NodeJS.ProcessEnv;
   fetchImpl?: FetchLike;
-  checkSpendCap?: SpendCapCheck;
+  reserveSpend?: SpendReservation;
   /** Org model-draft policy; omission or failure fails closed. */
   checkOrganizationPolicy?: () => Promise<{ allowModelDrafts: boolean }>;
   /**
@@ -483,6 +486,8 @@ export interface ResolvedExtractor {
   extractor: MaterialIntakeExtractor;
   mode: "gemini" | "fixture";
   fallbackReason?: ExtractionFallbackReason;
+  /** Atomic spend reservation to settle/release after the call. */
+  reservationId?: string;
 }
 
 /**
@@ -526,12 +531,14 @@ export async function resolveMaterialIntakeExtractor(
     return fixture("organization-policy-unavailable");
   }
 
-  // Fail closed: without a wired spend-cap check there is no live call.
-  // An omitted seam must never silently become uncapped spend.
-  if (!options.checkSpendCap) return fixture("spend-check-failed");
+  // Fail closed: without a wired spend reservation there is no live
+  // call. An omitted seam must never silently become uncapped spend.
+  if (!options.reserveSpend) return fixture("spend-check-failed");
+  let reservationId: string | undefined;
   try {
-    const status = await options.checkSpendCap();
+    const status = await options.reserveSpend();
     if (status.reached) return fixture("spend-cap-reached");
+    reservationId = status.reservationId;
   } catch {
     return fixture("spend-check-failed");
   }
@@ -540,6 +547,7 @@ export async function resolveMaterialIntakeExtractor(
   const fallbackOnProviderError = options.fallbackOnProviderError ?? true;
   return {
     mode: "gemini",
+    reservationId,
     extractor: {
       async extract(input) {
         try {

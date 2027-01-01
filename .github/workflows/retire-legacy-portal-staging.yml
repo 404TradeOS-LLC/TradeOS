@@ -1,0 +1,141 @@
+name: Retire legacy customer-portal Edge Function (staging)
+
+# SEC-1 (external audit, Jan 1 2027): a legacy customer-portal Edge
+# Function is deployed on Supabase STAGING only. It has no source in this
+# repo and no caller: the canonical portal is the Express
+# /api/v1/customer-portal router. This workflow inspects the deployed
+# function metadata/source patterns and, in retire mode, deletes it from
+# staging via the Management API. It cannot select production: the
+# project ref is pinned to staging and the token comes from the staging
+# GitHub Environment.
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "inspect (read-only) or retire (delete staging function)"
+        required: true
+        type: choice
+        options:
+          - inspect
+          - retire
+        default: inspect
+
+permissions:
+  contents: read
+
+concurrency:
+  group: retire-legacy-portal-staging
+  cancel-in-progress: false
+
+jobs:
+  retire:
+    name: Inspect/retire legacy portal on TradeOS Staging
+    runs-on: ubuntu-latest
+    environment: staging
+    env:
+      SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+      STAGING_PROJECT_REF: qfbgdkbamfaasmtjfyru
+      FUNCTION_SLUG: customer-portal
+      MODE: ${{ inputs.mode }}
+    steps:
+      - name: Verify main ref and staging pin
+        run: |
+          test "$GITHUB_REF" = "refs/heads/main" || {
+            echo "::error::Dispatch this workflow from main only."
+            exit 1
+          }
+          test "$STAGING_PROJECT_REF" = "qfbgdkbamfaasmtjfyru" || {
+            echo "::error::Project ref is not the pinned staging ref."
+            exit 1
+          }
+          test -n "$SUPABASE_ACCESS_TOKEN" || {
+            echo "::error::SUPABASE_ACCESS_TOKEN missing in staging environment."
+            exit 1
+          }
+      - name: Inspect deployed function (metadata + source patterns)
+        run: |
+          python3 - <<'PY'
+          import json, os, re, urllib.request
+
+          ref = os.environ["STAGING_PROJECT_REF"]
+          slug = os.environ["FUNCTION_SLUG"]
+          token = os.environ["SUPABASE_ACCESS_TOKEN"]
+          base = f"https://api.supabase.com/v1/projects/{ref}/functions"
+
+          def call(method, url):
+              req = urllib.request.Request(url, method=method, headers={
+                  "Authorization": f"Bearer {token}",
+                  "Accept": "application/json",
+              })
+              try:
+                  with urllib.request.urlopen(req, timeout=30) as r:
+                      return r.status, r.read().decode("utf-8", "replace")
+              except urllib.error.HTTPError as e:
+                  return e.code, e.read().decode("utf-8", "replace")
+
+          status, body = call("GET", base)
+          print(f"list functions: HTTP {status}")
+          if status != 200:
+              print(body[:500]); raise SystemExit(1)
+          fns = json.loads(body)
+          for f in fns:
+              print("function:", f.get("slug"), "version:", f.get("version"),
+                    "status:", f.get("status"), "verify_jwt:", f.get("verify_jwt"))
+          target = [f for f in fns if f.get("slug") == slug]
+          if not target:
+              print(f"{slug}: NOT DEPLOYED on staging")
+              raise SystemExit(0)
+          print(f"{slug}: deployed, version {target[0].get('version')}")
+
+          status, body = call("GET", f"{base}/{slug}/body")
+          print(f"get body: HTTP {status}, {len(body)} bytes")
+          if status != 200:
+              print("::error::could not retrieve deployed source; inspection incomplete")
+              raise SystemExit(1)
+          if True:
+              # Pattern evidence only: keyword line numbers, no data values.
+              for pat in ["SERVICE_ROLE", "service_role", "change_order",
+                          "changeOrder", "organization_id", "org_id",
+                          "draft", "signature", "finalized"]:
+                  hits = [i + 1 for i, line in enumerate(body.splitlines())
+                          if pat in line]
+                  print(f"pattern {pat!r}: lines {hits[:20]}")
+          PY
+      - name: Retire function (retire mode only)
+        if: inputs.mode == 'retire'
+        run: |
+          python3 - <<'PY'
+          import json, os, urllib.request, urllib.error
+
+          ref = os.environ["STAGING_PROJECT_REF"]
+          slug = os.environ["FUNCTION_SLUG"]
+          token = os.environ["SUPABASE_ACCESS_TOKEN"]
+          base = f"https://api.supabase.com/v1/projects/{ref}/functions"
+
+          def call(method, url):
+              req = urllib.request.Request(url, method=method, headers={
+                  "Authorization": f"Bearer {token}",
+                  "Accept": "application/json",
+              })
+              try:
+                  with urllib.request.urlopen(req, timeout=30) as r:
+                      return r.status, r.read().decode("utf-8", "replace")
+              except urllib.error.HTTPError as e:
+                  return e.code, e.read().decode("utf-8", "replace")
+
+          status, body = call("DELETE", f"{base}/{slug}")
+          print(f"delete {slug}: HTTP {status} {body[:300]}")
+          if status not in (200, 204):
+              raise SystemExit(1)
+          status, body = call("GET", base)
+          print(f"list after delete: HTTP {status}")
+          if status != 200:
+              print("::error::post-deletion verification request failed")
+              raise SystemExit(1)
+          slugs = [f.get("slug") for f in json.loads(body)]
+          print("remaining functions:", slugs)
+          if slug in slugs:
+              print("::error::function still listed after delete")
+              raise SystemExit(1)
+          print(f"{slug}: retired from staging")
+          PY

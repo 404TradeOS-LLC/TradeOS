@@ -103,7 +103,7 @@ describe("live extraction flag + fallback resolution", () => {
     const capped = await resolveMaterialIntakeExtractor({
       env: LIVE_ENV,
       fetchImpl: fetchImpl as never,
-      checkSpendCap: async () => ({ reached: true }),
+      reserveSpend: async () => ({ reached: true }),
       checkOrganizationPolicy: async () => ({ allowModelDrafts: true }),
     });
     expect(capped.fallbackReason).toBe("spend-cap-reached");
@@ -111,7 +111,7 @@ describe("live extraction flag + fallback resolution", () => {
     const failed = await resolveMaterialIntakeExtractor({
       env: LIVE_ENV,
       fetchImpl: fetchImpl as never,
-      checkSpendCap: async () => {
+      reserveSpend: async () => {
         throw new Error("db down");
       },
       checkOrganizationPolicy: async () => ({ allowModelDrafts: true }),
@@ -176,7 +176,7 @@ describe("Gemini vision extractor", () => {
     const resolved = await resolveMaterialIntakeExtractor({
       env: LIVE_ENV,
       fetchImpl: fetchImpl as never,
-      checkSpendCap: async () => ({ reached: false }),
+      reserveSpend: async () => ({ reached: false }),
       checkOrganizationPolicy: async () => ({ allowModelDrafts: true }),
     });
     expect(resolved.mode).toBe("gemini");
@@ -188,7 +188,7 @@ describe("Gemini vision extractor", () => {
     const strict = await resolveMaterialIntakeExtractor({
       env: LIVE_ENV,
       fetchImpl: fetchImpl as never,
-      checkSpendCap: async () => ({ reached: false }),
+      reserveSpend: async () => ({ reached: false }),
       checkOrganizationPolicy: async () => ({ allowModelDrafts: true }),
       fallbackOnProviderError: false,
     });
@@ -202,7 +202,7 @@ describe("Gemini vision extractor", () => {
     const resolved = await resolveMaterialIntakeExtractor({
       env: LIVE_ENV,
       fetchImpl: fetchImpl as never,
-      checkSpendCap: async () => ({ reached: false }),
+      reserveSpend: async () => ({ reached: false }),
       checkOrganizationPolicy: async () => ({ allowModelDrafts: true }),
     });
     await expect(
@@ -216,7 +216,7 @@ describe("Gemini vision extractor", () => {
     const resolved = await resolveMaterialIntakeExtractor({
       env: LIVE_ENV,
       fetchImpl: fetchImpl as never,
-      checkSpendCap: async () => ({ reached: false }),
+      reserveSpend: async () => ({ reached: false }),
       checkOrganizationPolicy: async () => ({ allowModelDrafts: true }),
     });
     const extraction = await resolved.extractor.extract(PHOTO_INPUT);
@@ -233,21 +233,21 @@ describe("Gemini vision extractor", () => {
     const paused = await resolveMaterialIntakeExtractor({
       env: LIVE_ENV,
       fetchImpl: fetchImpl as never,
-      checkSpendCap: async () => ({ reached: false }),
+      reserveSpend: async () => ({ reached: false }),
       checkOrganizationPolicy: async () => ({ allowModelDrafts: false }),
     });
     expect(paused.fallbackReason).toBe("organization-drafts-paused");
     const unreadable = await resolveMaterialIntakeExtractor({
       env: LIVE_ENV,
       fetchImpl: fetchImpl as never,
-      checkSpendCap: async () => ({ reached: false }),
+      reserveSpend: async () => ({ reached: false }),
       checkOrganizationPolicy: async () => { throw new Error("policy unreadable"); },
     });
     expect(unreadable.fallbackReason).toBe("organization-policy-unavailable");
     const omitted = await resolveMaterialIntakeExtractor({
       env: LIVE_ENV,
       fetchImpl: fetchImpl as never,
-      checkSpendCap: async () => ({ reached: false }),
+      reserveSpend: async () => ({ reached: false }),
     });
     expect(omitted.fallbackReason).toBe("organization-policy-unavailable");
     expect(fetchImpl).not.toHaveBeenCalled();

@@ -144,6 +144,11 @@ test("flush classification: sent, retry, park on refusal, park at attempt cap", 
     type: "park",
     reason: "Job not found.",
   });
+  // Audit FLOW-2: transient server failure retries, never parks.
+  assert.deepEqual(
+    classifyFieldOutboxFlush(note(), { serverError: "Unable to save this note.", serverRetryable: true }),
+    { type: "retry" },
+  );
   const lastAttempt = note({ attempts: FIELD_OUTBOX_MAX_ATTEMPTS - 1 });
   const outcome = classifyFieldOutboxFlush(lastAttempt, { transportFailed: true });
   assert.equal(outcome.type, "park");

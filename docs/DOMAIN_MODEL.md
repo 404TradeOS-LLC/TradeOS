@@ -656,7 +656,7 @@ C005 exposes the existing `Division`, `Category`, and `Subcategory` models throu
 
 ## Costbook assemblies and historical pricing
 
-PR #216 does not add replacement catalog entities. It promotes the existing `Assembly` and `AssemblyItem` models under the canonical Costbook workflow and strengthens database checks so parent Assembly, referenced CostItem, and referenced child Assembly remain in the authenticated organization. Estimate lines continue to persist `costItemId` or `assemblyId` provenance together with `unitCost` and `lineCost`; those persisted values are historical pricing snapshots and are not rewritten when current Costbook prices later change. `MaterialPriceAudit` remains the catalog price-change record; Estimate snapshots are a separate read-model input rather than price-change events.
+PR #216 does not add replacement catalog entities. It promotes the existing `Assembly` and `AssemblyItem` models under the canonical Costbook workflow and strengthens database checks so parent Assembly, referenced CostItem, and referenced child Assembly remain in the authenticated organization. Estimate lines continue to persist `costItemId` or `assemblyId` provenance together with `unitCost` and `lineCost`; those persisted values are historical pricing snapshots and are not rewritten when current Costbook prices later change. Catalog-backed lines also persist `pricing_snapshot_json` (price date + D1/D2 freshness label at capture, DATA-1 2027-01-01); an unpriced Cost Item/assembly (no priced labor/material/equipment component, including subcontractor-only) can never be saved as a $0/incomplete line — an explicitly recorded $0 component is priced. `MaterialPriceAudit` remains the catalog price-change record; Estimate snapshots are a separate read-model input rather than price-change events.
 
 Cost Item and Assembly lookup semantics remain unchanged: both services support case-insensitive substring search across `name` and `code`. PostgreSQL `pg_trgm` GIN indexes cover both searched fields, including additive `code` indexes, so code substring matching has an index path without changing organization scope, RLS, catalog ownership, or DTO behavior.
 
@@ -1115,3 +1115,9 @@ serving from any host must set `TRADEOS_ENVIRONMENT=production`
 JobExpense gains nullable quantity/unitRateCents/unit and optional changeOrder attribution (approved change orders on the job's project only, exact quantity×rate total when supplied). Beta lifecycle steps and support feedback records are org-scoped, forced-RLS, additive tables behind OFF-by-default production-fenced flags; lifecycle export is a counts-only manifest and feedback diagnostics are consent-only allowlisted keys. Nothing enabled in production.
 
 Dec 31, 2026 (D10 override persistence): `Proposal.estimatorOverrideJson` stores the per-proposal estimator override tri-state (null = inherit Settings default; `{"suppressed":true}` = no Estimator block; `{name,mobile,email}` = named override), edited in the proposal review form and frozen into the send snapshot at send.
+
+Jan 1, 2027 (audit hardening SEC-4): no entity change. Migration
+`20270101050000_revoke_public_execute_secdef_helpers` (manifest 138)
+revokes PUBLIC/`anon`/`authenticated` EXECUTE on the eight public
+SECURITY DEFINER helpers (job probes + Athena spend functions),
+granting only `tradeos_app`; grant-only and reversible.

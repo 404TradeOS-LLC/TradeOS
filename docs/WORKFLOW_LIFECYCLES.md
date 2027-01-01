@@ -56,6 +56,7 @@ Important scope note:
 - estimates, proposals, and contracts may feed project and job execution, but the current repository does not enforce one rigid automatic chain where every job must pass through the same commercial sequence before field work begins
 - an accepted proposal can price an invoice when named without an `estimateId`: an estimate-linked proposal derives its estimate for line allocation at the proposal's final price, an estimate-less (project-created) proposal prices from supplied manual line items (or `400` with none), and the estimate-link guard rejects only a present `estimateId` that differs from the proposal's
 - scheduling, technician assignment, dispatcher coordination, and field-status progression are already part of the implemented product surface
+- invoice draft edit/send/mark-paid transitions serialize on the project billing lock and invoice row lock with conditional status writes (Jan 1, 2027 audit DATA-3): a concurrent edit vs send issues exactly one consistent, cent-exact amount whose header equals its persisted line sum, and every invoice write commits before its HTTP response (FLOW-1) so an acknowledged send can never roll back
 
 ## Projects
 
@@ -125,7 +126,8 @@ Pricing snapshot invariant:
 - subsequent Costbook price changes do not transition or silently reprice an existing Estimate line
 - estimate recalculation uses persisted line costs; it does not re-fetch current CostItem/Assembly pricing for existing lines
 - a newly added CostItem or Assembly line captures the current Costbook cost at creation time
-- duplication/versioning preserves the persisted source and pricing snapshot values
+- duplication/versioning preserves the persisted source and pricing snapshot values (including `pricing_snapshot_json` price-date/freshness provenance, DATA-1)
+- adding a catalog line whose source is unpriced (no priced component, incl. subcontractor-only) is refused server-side; stale prices save only with their stale label captured in the pricing snapshot
 - the estimate detail read additionally attaches a display-only per-line `priceReadiness` signal (DES-10-F3) derived from the backing material's last price update; it changes no state, transition, or price
 - a priced-custom line applied from reference data (AI estimator P0) persists its reference identity — corpus id and provenance status — in its `ai-estimator:reference:v1:` sourceKey, and the detail read reports it as `priceReadiness: "unverified"` (needs review) rather than `null`, without repricing the saved snapshot
 - a stated-total estimate (`pricingBasis: "stated-total"`, fix-list item 17 part 2) is created by `EstimateEngineService.createStatedTotal` from a contractor-stated total: scope lines from the project's `simpleScope` or pasted scope text, priced from the contractor's per-line hours/amounts, variance $0 enforced before any write (a refused creation writes nothing). Its lines are owner-stated labor lines with null catalog refs. Draft only; no sending, invoicing, or payments from this path

@@ -248,7 +248,7 @@ describe("ChangeOrdersService", () => {
       orgId: "org-1",
       name: "Additional excavation",
     });
-    mockCostDatabase.getUnitCost.mockResolvedValue({ totalUnitCost: 25 });
+    mockCostDatabase.getUnitCost.mockResolvedValue({ priced: true, totalUnitCost: 25 });
     mockPrisma.changeOrderLineItem.create.mockResolvedValue({
       id: "co-li-1",
       changeOrderId: "co-1",

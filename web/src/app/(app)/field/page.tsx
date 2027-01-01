@@ -198,6 +198,7 @@ export default async function FieldPage({
         <FieldSyncCenter
           userScope={settings.currentUserId ?? ""}
           orgScope={settings.orgId}
+          jobsLoadFailed={Boolean(loadError)}
           selectedJobId={selectedId}
           jobs={jobs.map((job) => ({
             jobId: job.id,
