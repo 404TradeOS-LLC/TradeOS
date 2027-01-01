@@ -89,7 +89,10 @@ jobs:
 
           status, body = call("GET", f"{base}/{slug}/body")
           print(f"get body: HTTP {status}, {len(body)} bytes")
-          if status == 200:
+          if status != 200:
+              print("::error::could not retrieve deployed source; inspection incomplete")
+              raise SystemExit(1)
+          if True:
               # Pattern evidence only: keyword line numbers, no data values.
               for pat in ["SERVICE_ROLE", "service_role", "change_order",
                           "changeOrder", "organization_id", "org_id",
@@ -126,7 +129,10 @@ jobs:
               raise SystemExit(1)
           status, body = call("GET", base)
           print(f"list after delete: HTTP {status}")
-          slugs = [f.get("slug") for f in json.loads(body)] if status == 200 else []
+          if status != 200:
+              print("::error::post-deletion verification request failed")
+              raise SystemExit(1)
+          slugs = [f.get("slug") for f in json.loads(body)]
           print("remaining functions:", slugs)
           if slug in slugs:
               print("::error::function still listed after delete")
