@@ -220,7 +220,11 @@ function selectDiscoveredCandidateTools(
   return toolRegistry
     .discover({ role: actor.role, featureFlags: athenaToolFeatureFlags() })
     .filter((tool) => toolIds.includes(tool.id))
-    .map((tool) => ({ toolId: tool.id, toolVersion: tool.version, summary: tool.description, input: codeQuery ?? mutateRequest?.input ?? (formulaRequest ? { formulaId: formulaRequest.formulaId, inputs: formulaRequest.inputs, inputsConfirmed: formulaRequest.inputsConfirmed } : {}) }));
+    .map((tool) => ({ toolId: tool.id, toolVersion: tool.version, summary: tool.description, input: codeQuery
+          ? // City scopes document retrieval/claims only; the
+            // code-reference tool contract is state/county/topic.
+            { state: codeQuery.state, ...(codeQuery.county ? { county: codeQuery.county } : {}), ...(codeQuery.topic ? { topic: codeQuery.topic } : {}) }
+          : mutateRequest?.input ?? (formulaRequest ? { formulaId: formulaRequest.formulaId, inputs: formulaRequest.inputs, inputsConfirmed: formulaRequest.inputsConfirmed } : {}) }));
 }
 
 export interface AthenaKernelHandleInput {

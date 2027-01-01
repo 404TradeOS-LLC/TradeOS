@@ -84,6 +84,7 @@ export function summarizeCorpus(entries, now = new Date()) {
   const byState = { fresh: 0, "due-soon": 0, stale: 0, undated: 0 };
   const byRuntimeState = { current: 0, stale: 0, unverified: 0 };
   const clockRuntimeDivergences = [];
+  let clockRuntimeDivergenceTotal = 0;
   const byAuthority = {};
   let earliestDeadline = null;
   const staleDocuments = [];
@@ -116,6 +117,7 @@ export function summarizeCorpus(entries, now = new Date()) {
       const runtime = runtimeState(doc, now);
       byRuntimeState[runtime] += 1;
       const clockAsRuntime = state === "stale" ? "stale" : state === "undated" ? "unverified" : "current";
+      if (clockAsRuntime !== runtime) clockRuntimeDivergenceTotal += 1;
       if (clockAsRuntime !== runtime && clockRuntimeDivergences.length < 100) {
         clockRuntimeDivergences.push({
           batch, documentId: doc.documentId, title: doc.title,
@@ -144,6 +146,7 @@ export function summarizeCorpus(entries, now = new Date()) {
     byState,
     byRuntimeState,
     clockRuntimeDivergences,
+    clockRuntimeDivergenceTotal,
     byAuthority,
     earliestRecheckDeadline: earliestDeadline,
     batches: [...batches.values()].map((b) => ({ ...b, collections: [...b.collections].sort() })),

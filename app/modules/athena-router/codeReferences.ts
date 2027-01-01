@@ -142,7 +142,16 @@ function resolveStateCode(rawState: string): string | undefined {
 // stays out too.
 export function parseBareLocation(message: string): ParsedLocation | null {
   const trimmed = message.trim();
-  // City form first: "Terre Haute, IN" is a bare location reply too.
+  // Explicit county form wins over the city fallback ("Vigo County,
+  // indiana" is a county, not a city named Vigo County).
+  if (/\bcounty,/i.test(trimmed)) {
+    const countyForm = LOCATION_SUFFIX.exec(trimmed);
+    if (countyForm?.[1]) {
+      const state = resolveStateCode(countyForm[2].trim());
+      if (state) return { state, county: countyForm[1].trim() };
+    }
+  }
+  // City form: "Terre Haute, IN" is a bare location reply too.
   const cityForm = CITY_LOCATION_SUFFIX.exec(trimmed);
   if (cityForm) {
     const state = resolveStateCode(cityForm[2].trim());
