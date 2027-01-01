@@ -373,7 +373,7 @@ describe("InvoicesService cumulative billing cap", () => {
     mockPrisma.proposal.findFirst.mockResolvedValue({ finalPrice: 1000 });
     mockPrisma.invoiceLineItem.deleteMany.mockResolvedValue({ count: 1 });
     mockPrisma.invoiceLineItem.createMany.mockResolvedValue({ count: 1 });
-    mockPrisma.invoice.update.mockResolvedValue(draft);
+    mockPrisma.invoice.updateMany.mockResolvedValue({ count: 1 });
     const service = new InvoicesService();
     const edit = {
       id: "invoice-2",
@@ -401,7 +401,7 @@ describe("InvoicesService cumulative billing cap", () => {
         billingCapOverride: { reason: "Owner added scope after signing" },
       }),
     ).resolves.toMatchObject({ id: "invoice-2" });
-    expect(mockPrisma.invoice.update).toHaveBeenCalledWith(
+    expect(mockPrisma.invoice.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({
           amount: 1500,
