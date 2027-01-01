@@ -727,3 +727,5 @@ gated on CI, Render-staging proof, and Billy's batch decision; production
 runtime proof is impossible until Vercel serving returns (Jan 23, 2027).
 Until it merges, `main` remains on Prisma 6.19.3 and this document's
 shipped-behavior claims are unchanged.
+
+SEC-1 legacy portal retirement (2027-01-01): `.github/workflows/retire-legacy-portal-staging.yml` is a manual, main-only, staging-pinned workflow that inspects and (in retire mode) deletes the legacy `customer-portal` Supabase Edge Function from staging. That function has no source or caller in this repo; the canonical portal is the Express `/api/v1/customer-portal` router. Production has no Edge Functions and this workflow cannot select it.
