@@ -310,3 +310,18 @@ security boundary pending exact-head CI and nonproduction acceptance.
 Malformed-ID handling (2026-12-14, UUID-gate sweep following #1427): customer-portal `:id` path parameters (access-token revoke, project, proposal, invoice, contract) are UUID-gated at the router, after the existing portal-session middleware for session routes; malformed values return `400 Validation failed` instead of reaching Prisma's UUID columns. Authentication, portal-session, and tenant-scoping behavior for well-formed IDs is unchanged.
 
 S102 tenancy (prep, local only, 2026-12-21): the four new tables use forced RLS with org-scoped staff policies whose write clauses also pin the parent row to the same org (FK checks bypass RLS). Portal reads are restricted to the verified customer's projects; the portal acceptance transaction may insert the billing plan/milestones for exactly the proposal named by `app.portal_proposal_id`, mirroring the portal proposal-response policy shape. No new session type, role, or credential.
+
+## Prisma 7 migration — held draft, no behavior change (2026-12-30)
+
+Draft PR #1773 (`status:do-not-merge`, not merged, deployed, or enabled)
+prepares Prisma 6.19.3 → 7.10.1: the generated client moves to
+`app/generated/prisma`, the datasource URL moves to
+`app/prisma.config.ts`, and every client is built through
+`app/db/createPrismaClient.ts` with a `max: 1` pg-adapter pool (Prisma 7
+ignores `connection_limit`). For the subject of this document there is no
+API, schema-model, migration, RLS-policy, permission, workflow, or
+behavior change — only the client import/construction path. Merge stays
+gated on CI, Render-staging proof, and Billy's batch decision; production
+runtime proof is impossible until Vercel serving returns (Jan 23, 2027).
+Until it merges, `main` remains on Prisma 6.19.3 and this document's
+shipped-behavior claims are unchanged.

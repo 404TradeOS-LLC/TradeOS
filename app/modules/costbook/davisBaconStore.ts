@@ -3,7 +3,7 @@
  * RLS-scoped database session (getRequestDatabaseClient); the tables carry
  * org_id policies, so cross-org reads/writes are impossible here.
  */
-import { Prisma } from "@prisma/client";
+import { Prisma } from "../../generated/prisma/client";
 import { getRequestDatabaseClient } from "../../db/requestSession";
 import type { DavisBaconStore } from "./davisBaconSync";
 

@@ -1,9 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { Prisma, PrismaClient } from "@prisma/client";
+import { Prisma } from "../generated/prisma/client";
 import { prisma } from "../db/client";
 import { runWithDatabaseSession } from "../db/requestSession";
 import type { SupportedRole } from "../domain";
 import { createPrismaOperationsStore } from "../modules/operations/store";
+import { createPrismaClient } from "../db/createPrismaClient";
 
 // S077 live RLS + definer-function coverage on disposable PostgreSQL:
 // forced RLS same-org/cross-org for background_job_runs and the append-only
@@ -14,8 +15,8 @@ function required(name: string): string {
   if (!process.env[name]) throw new Error(`${name} is required for disposable PostgreSQL evidence`);
   return process.env[name]!;
 }
-const appClient = new PrismaClient({ datasources: { db: { url: required("TEST_DATABASE_URL") } } });
-const adminClient = new PrismaClient({ datasources: { db: { url: required("TEST_DATABASE_ADMIN_URL") } } });
+const appClient = createPrismaClient(required("TEST_DATABASE_URL"));
+const adminClient = createPrismaClient(required("TEST_DATABASE_ADMIN_URL"));
 const store = createPrismaOperationsStore();
 
 const orgA = randomUUID();

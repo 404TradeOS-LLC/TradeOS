@@ -1,4 +1,4 @@
-import { PrismaClient } from "@prisma/client";
+
 import { prisma } from "../db/client";
 import { runWithSessionActor } from "../db/requestSession";
 import { resolveAuthContext } from "../backend/auth/session";
@@ -8,6 +8,7 @@ import { AthenaKernelService } from "../modules/athena-kernel/service";
 import type { AthenaProviderAdapter } from "../modules/athena-kernel/provider";
 import type { AthenaActorContext } from "../modules/athena-kernel/types";
 import { getExecutionRecord } from "../modules/athena-kernel/executionStore";
+import { createPrismaClient } from "../db/createPrismaClient";
 
 // Live PostgreSQL coverage for the Fluid PR-4 transaction split
 // (docs/CURRENT_STATE.md: before splitting the Athena transaction, require
@@ -29,8 +30,8 @@ import { getExecutionRecord } from "../modules/athena-kernel/executionStore";
 // dispatch-rls and failed beforeAll with a unique-constraint error).
 const appDatabaseUrl = requiredEnvironment("TEST_DATABASE_URL");
 const adminDatabaseUrl = requiredEnvironment("TEST_DATABASE_ADMIN_URL");
-const appClient = new PrismaClient({ datasources: { db: { url: appDatabaseUrl } } });
-const adminClient = new PrismaClient({ datasources: { db: { url: adminDatabaseUrl } } });
+const appClient = createPrismaClient(appDatabaseUrl);
+const adminClient = createPrismaClient(adminDatabaseUrl);
 
 const orgA = "55000000-0000-0000-0000-000000000001";
 const orgB = "55000000-0000-0000-0000-000000000002";

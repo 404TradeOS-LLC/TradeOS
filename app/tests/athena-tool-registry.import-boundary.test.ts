@@ -12,7 +12,7 @@ import path from "node:path";
 // dispatcher, and fixture modules hold the boundary today.
 const ROOT = path.join(__dirname, "..", "modules", "athena-tool-registry");
 
-const FORBIDDEN_IMPORT_PATTERNS: RegExp[] = [/db\/client/, /db\/requestSession/, /@prisma\/client/, /modules\/[^/'"]+\/service/];
+const FORBIDDEN_IMPORT_PATTERNS: RegExp[] = [/db\/client/, /db\/requestSession/, /@prisma\/client/, /generated\/prisma/, /modules\/[^/'"]+\/service/];
 
 function collectTsFiles(dir: string): string[] {
   return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {

@@ -117,7 +117,6 @@ describe("getDailySpendStatus", () => {
   });
 });
 
-
 describe("spend reservation (audit Dec 27 A3)", () => {
   beforeEach(() => jest.clearAllMocks());
 

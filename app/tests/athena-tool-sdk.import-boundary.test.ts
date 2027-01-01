@@ -20,7 +20,7 @@ import path from "node:path";
 const ROOT = path.join(__dirname, "..", "modules", "athena-tool-sdk");
 const FIXTURES_DIR = path.join(ROOT, "fixtures");
 
-const PRISMA_DB_PATTERNS: RegExp[] = [/db\/client/, /db\/requestSession/, /@prisma\/client/];
+const PRISMA_DB_PATTERNS: RegExp[] = [/db\/client/, /db\/requestSession/, /@prisma\/client/, /generated\/prisma/];
 const SERVICE_PATTERN = /modules\/[^/'"]+\/service/;
 
 function collectTsFiles(dir: string, options: { exclude?: string[] } = {}): string[] {

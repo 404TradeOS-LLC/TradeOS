@@ -1,10 +1,11 @@
 import { randomUUID } from "node:crypto";
-import { PrismaClient } from "@prisma/client";
+
 import type { AuthContext } from "../backend/auth/context";
 import { prisma } from "../db/client";
 import { runWithDatabaseSession } from "../db/requestSession";
 import { EstimateEngineService } from "../modules/estimate-engine/service";
 import { ProposalsService } from "../modules/proposals/service";
+import { createPrismaClient } from "../db/createPrismaClient";
 
 function requiredEnvironment(name: string): string {
   const value = process.env[name];
@@ -14,8 +15,8 @@ function requiredEnvironment(name: string): string {
 
 const appDatabaseUrl = requiredEnvironment("TEST_DATABASE_URL");
 const adminDatabaseUrl = requiredEnvironment("TEST_DATABASE_ADMIN_URL");
-const appClient = new PrismaClient({ datasources: { db: { url: appDatabaseUrl } } });
-const adminClient = new PrismaClient({ datasources: { db: { url: adminDatabaseUrl } } });
+const appClient = createPrismaClient(appDatabaseUrl);
+const adminClient = createPrismaClient(adminDatabaseUrl);
 
 const orgId = randomUUID();
 const userId = randomUUID();

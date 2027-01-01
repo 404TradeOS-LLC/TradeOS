@@ -35,7 +35,7 @@
  * citation becomes "Stale — last verified YYYY-MM-DD". A failed check
  * does not advance the clock.
  */
-import { Prisma } from "@prisma/client";
+import { Prisma } from "../../generated/prisma/client";
 import { prisma } from "../../db/client";
 
 export type DocumentAuthorityKind =

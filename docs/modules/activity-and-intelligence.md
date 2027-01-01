@@ -146,3 +146,18 @@ Note (2026-12-28, Athena honesty lane, held draft): Costbook rows carry additive
 Note (2026-12-30, Billy electrical labelling decision): transition-verify — 2009 Indiana Electrical Code governs until 2027-05-17 (IDHS); Register lists 675 IAC 17-1.9 effective 2026-11-22. New-edition electrical passages are labelled unverified/transition until 2027-05-17, never Current as governing law; source dates untouched, nothing marked fresh or published.
 
 Note (2026-12-31, S088 financial actuals, dark): `financialSummary` aggregates recorded non-voided job expenses into `actualJobCosts` only behind `FINANCIAL_ACTUALS_ENABLED` (exact "true", production-fenced); flag OFF keeps unavailable semantics and never reads expenses. Coverage is partial by design and actuals are never presented as margin.
+
+## Prisma 7 migration — held draft, no behavior change (2026-12-30)
+
+Draft PR #1773 (`status:do-not-merge`, not merged, deployed, or enabled)
+prepares Prisma 6.19.3 → 7.10.1: the generated client moves to
+`app/generated/prisma`, the datasource URL moves to
+`app/prisma.config.ts`, and every client is built through
+`app/db/createPrismaClient.ts` with a `max: 1` pg-adapter pool (Prisma 7
+ignores `connection_limit`). For the subject of this document there is no
+API, schema-model, migration, RLS-policy, permission, workflow, or
+behavior change — only the client import/construction path. Merge stays
+gated on CI, Render-staging proof, and Billy's batch decision; production
+runtime proof is impossible until Vercel serving returns (Jan 23, 2027).
+Until it merges, `main` remains on Prisma 6.19.3 and this document's
+shipped-behavior claims are unchanged.

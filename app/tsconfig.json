@@ -17,6 +17,6 @@
     "declaration": false,
     "sourceMap": true
   },
-  "include": ["backend", "db", "modules", "tests", "prisma", "scripts", "index.ts"],
+  "include": ["backend", "db", "modules", "tests", "prisma", "scripts", "generated", "index.ts", "prisma.config.ts"],
   "exclude": ["node_modules", "dist"]
 }

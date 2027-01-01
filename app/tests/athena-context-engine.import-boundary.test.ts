@@ -11,7 +11,7 @@ import path from "node:path";
 // prove a future business-context provider will.
 const ROOT = path.join(__dirname, "..", "modules", "athena-context-engine");
 
-const FORBIDDEN_IMPORT_PATTERNS: RegExp[] = [/db\/client/, /db\/requestSession/, /@prisma\/client/];
+const FORBIDDEN_IMPORT_PATTERNS: RegExp[] = [/db\/client/, /db\/requestSession/, /@prisma\/client/, /generated\/prisma/];
 
 function collectTsFiles(dir: string): string[] {
   return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {

@@ -1,5 +1,5 @@
 import { NextFunction, Request, Response } from "express";
-import { Prisma } from "@prisma/client";
+import { Prisma } from "../../generated/prisma/client";
 import { ZodError } from "zod";
 import { logError } from "../logging";
 import { EmailOutboxSealingError } from "../../modules/email/outbox";

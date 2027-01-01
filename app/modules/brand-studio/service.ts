@@ -1,4 +1,4 @@
-import { Prisma, type BrandAsset, type BrandDocumentSettings, type BrandProfile } from "@prisma/client";
+import { Prisma, type BrandAsset, type BrandDocumentSettings, type BrandProfile } from "../../generated/prisma/client";
 import { ApiError } from "../../backend/middleware/errorHandler";
 import { prisma } from "../../db/client";
 import { runInDatabaseTransaction } from "../../db/requestSession";

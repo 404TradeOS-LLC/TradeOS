@@ -57,11 +57,6 @@ export const costDatabaseController = {
     res.json(await service.listPage(query, requireOrgId(req)));
   },
 
-
-
-
-
-
   /**
    * S094 short-transaction split (costbook-search-concurrent), following
    * the stored-catalog precedent: both search routes are mounted after

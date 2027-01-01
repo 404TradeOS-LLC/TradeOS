@@ -1,4 +1,4 @@
-import { Prisma } from "@prisma/client";
+import { Prisma } from "../generated/prisma/client";
 import { basePrisma } from "./client";
 import type { DeliveryJournalStore } from "../modules/email/deliveryJournal";
 

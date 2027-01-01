@@ -1,6 +1,6 @@
 import type { AuthContext } from "../../backend/auth/context";
 import { AdminDashboardService } from "../admin-dashboard/service";
-import { Prisma, type BrandProfile } from "@prisma/client";
+import { Prisma, type BrandProfile } from "../../generated/prisma/client";
 import { prisma } from "../../db/client";
 import { runInDatabaseTransaction } from "../../db/requestSession";
 import { ApiError } from "../../backend/middleware/errorHandler";

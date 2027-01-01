@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { PrismaClient } from "@prisma/client";
+
 import { runWithDatabaseSession, runWithPortalDatabaseSession } from "../db/requestSession";
 import { CloseoutService } from "../modules/closeout/service";
+import { createPrismaClient } from "../db/createPrismaClient";
 
 /**
  * S069 — live-PostgreSQL certification evidence for the closeout and
@@ -38,8 +39,8 @@ import { CloseoutService } from "../modules/closeout/service";
 
 jest.setTimeout(30_000);
 
-const app = new PrismaClient({ datasources: { db: { url: requiredEnvironment("TEST_DATABASE_URL") } } });
-const admin = new PrismaClient({ datasources: { db: { url: requiredEnvironment("TEST_DATABASE_ADMIN_URL") } } });
+const app = createPrismaClient(requiredEnvironment("TEST_DATABASE_URL"));
+const admin = createPrismaClient(requiredEnvironment("TEST_DATABASE_ADMIN_URL"));
 const service = new CloseoutService();
 
 const orgA = randomUUID();

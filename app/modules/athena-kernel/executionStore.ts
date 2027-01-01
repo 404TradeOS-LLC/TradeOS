@@ -1,4 +1,4 @@
-import { Prisma } from "@prisma/client";
+import { Prisma } from "../../generated/prisma/client";
 import { prisma, basePrisma } from "../../db/client";
 import { runInDatabaseTransaction } from "../../db/requestSession";
 import { AthenaKernelState, AthenaTelemetryCost } from "./types";

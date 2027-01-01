@@ -309,7 +309,6 @@ describe("ABC Supply provider-backed catalog (#735)", () => {
   });
 });
 
-
 describe("ABC Supply Get Item on-demand detail (#735)", () => {
   const config = { clientId: "client", clientSecret: "secret" };
 

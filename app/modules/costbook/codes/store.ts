@@ -50,7 +50,7 @@
  *   `(authority_id, code_family, citation, version_label)`, so two
  *   versions of one citation must differ in `version_label`.
  */
-import { Prisma } from "@prisma/client";
+import { Prisma } from "../../../generated/prisma/client";
 import { ApiError } from "../../../backend/middleware/errorHandler";
 import { basePrisma, prisma } from "../../../db/client";
 import { runInDatabaseTransaction } from "../../../db/requestSession";

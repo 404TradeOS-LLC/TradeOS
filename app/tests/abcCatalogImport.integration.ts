@@ -1,8 +1,9 @@
-import { Prisma, PrismaClient } from "@prisma/client";
+import { Prisma } from "../generated/prisma/client";
 import {
   runFullCatalogImport,
   type AbcCatalogImportCatalog,
 } from "../modules/supplier-integration/abcCatalogImport";
+import { createPrismaClient } from "../db/createPrismaClient";
 
 // Live-database proof for the Phase 2 importer (issue #735). Runs against
 // the disposable Postgres provisioned by scripts/test-integration-db.sh
@@ -17,8 +18,8 @@ import {
 
 const appDatabaseUrl = requiredEnvironment("TEST_DATABASE_URL");
 const adminDatabaseUrl = requiredEnvironment("TEST_DATABASE_ADMIN_URL");
-const appClient = new PrismaClient({ datasources: { db: { url: appDatabaseUrl } } });
-const adminClient = new PrismaClient({ datasources: { db: { url: adminDatabaseUrl } } });
+const appClient = createPrismaClient(appDatabaseUrl);
+const adminClient = createPrismaClient(adminDatabaseUrl);
 
 function requiredEnvironment(name: string): string {
   const value = process.env[name];

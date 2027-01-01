@@ -1,16 +1,18 @@
-import { Prisma, PrismaClient } from "@prisma/client";
+import { Prisma } from "../generated/prisma/client";
+import { createPrismaClient } from "../db/createPrismaClient";
 import { getCurrentDatabaseSessionActor, getRequestDatabaseClient, runWithDatabaseSession } from "../db/requestSession";
 
 const testUrl = process.env.TEST_DATABASE_URL;
 if (!testUrl) throw new Error("TEST_DATABASE_URL is required for rotation pool integration tests");
-const singleConnectionUrl = new URL(testUrl);
-singleConnectionUrl.searchParams.set("connection_limit", "1");
-const options = { datasources: { db: { url: singleConnectionUrl.toString() } } };
+// Prisma 7 ignores connection_limit in the URL; createPrismaClient's
+// adapter pool is max: 1, which is the single-connection contract this
+// test exists to prove.
+const singleConnectionUrl = testUrl;
 
 // Two separate Prisma pools: the HTTP pricing request owns its only
 // connection while token rotation commits through another restricted client.
-const requestClient = new PrismaClient(options);
-const rotationClient = new PrismaClient(options);
+const requestClient = createPrismaClient(singleConnectionUrl);
+const rotationClient = createPrismaClient(singleConnectionUrl);
 const actor = {
   userId: "59000000-0000-0000-0000-000000000001",
   orgId: "59000000-0000-0000-0000-000000000002",

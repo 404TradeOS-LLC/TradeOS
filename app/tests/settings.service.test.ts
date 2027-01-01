@@ -1,4 +1,4 @@
-import { Prisma } from "@prisma/client";
+import { Prisma } from "../generated/prisma/client";
 import type { OrganizationSettingsSnapshot } from "../modules/settings/types";
 
 type MockPrisma = {

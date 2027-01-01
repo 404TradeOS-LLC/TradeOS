@@ -12,7 +12,7 @@
 // closed on session org/actor mismatch and serialize concurrent
 // reservations per org/day under an advisory lock.
 
-import { Prisma } from "@prisma/client";
+import { Prisma } from "../../generated/prisma/client";
 import type { AuthContext } from "../../backend/auth/context";
 import { basePrisma } from "../../db/client";
 import { getCurrentDatabaseSessionActor, runInDatabaseTransaction } from "../../db/requestSession";

@@ -26,8 +26,6 @@ const brand = {
   showPoweredByTradeOS: false, showLicenseNumber: false, showInsuranceSummary: false,
 };
 
-
-
 describe("Trusted proposal logo bytes", () => {
   const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAEUlEQVR4nGPYX2ONFTEMLQkAqeRdgcrsUtEAAAAASUVORK5CYII=", "base64");
   const estimate = {

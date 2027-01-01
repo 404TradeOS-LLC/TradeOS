@@ -2,7 +2,7 @@ const queryRawMock = jest.fn();
 
 jest.mock("../db/client", () => ({ prisma: { $queryRaw: queryRawMock } }));
 
-import { Prisma } from "@prisma/client";
+import { Prisma } from "../generated/prisma/client";
 import { InvoicesService } from "../modules/invoices/service";
 
 function sqlOf(call: unknown): string {
