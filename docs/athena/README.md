@@ -698,3 +698,5 @@ proof waits for Vercel serving return (Jan 23, 2027). This
 document's shipped-behavior claims are otherwise unchanged.
 
 Note (2027-01-01, ARCH-1): `ATHENA_GOVERNED_ESTIMATE_ACTIONS_ENABLED` is scaffolding-unwired — no caller, excluded from enablement until wired + staging-proven. Knowledge freshness aggregates (UX-2) now count plumbing/electrical overrides like citation labels.
+
+Note (2027-01-01, lane J): retrieval probes (ladder, fall protection, silica, local permit) pinned as regression tests; city-form locations scope municipal passages.
