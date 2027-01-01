@@ -84,6 +84,24 @@ describe("athena kernel policy adapter", () => {
       expect(classifyAthenaCapability("Dispatch scheduled crew at 7")).toBe("mutate_business_record");
     });
 
+    it("does not treat read-only material extraction as a mutation request (2026-12-31 staging proof)", () => {
+      // The proof's Ask Athena extraction returned the denied state
+      // ("Not permitted") because "create a draft material list"
+      // matched the bare "create" mutation keyword. Extraction is
+      // draft-only and writes no record.
+      expect(classifyAthenaCapability("Extract the materials and quantities from this note and create a draft material list: 40 corner CMU, 6 ton #53 limestone")).toBe("draft_response");
+      expect(classifyAthenaCapability("Please extract a material list from this photo")).toBe("draft_response");
+      expect(classifyAthenaCapability("Draft a material list from these materials")).toBe("draft_response");
+    });
+
+    it("still treats extraction paired with a genuine mutation as a mutation request", () => {
+      expect(classifyAthenaCapability("Extract the materials and send the list to the customer")).toBe("mutate_business_record");
+      expect(classifyAthenaCapability("Extract the materials and create an estimate from them")).toBe("mutate_business_record");
+      expect(classifyAthenaCapability("Extract the materials and update the job")).toBe("mutate_business_record");
+      expect(classifyAthenaCapability("Create an estimate from these materials")).toBe("mutate_business_record");
+      expect(classifyAthenaCapability("Extract the materials and create a draft invoice in this project")).toBe("mutate_business_record");
+    });
+
     it("still treats scheduling new work as a mutation request", () => {
       expect(classifyAthenaCapability("Schedule a job for Friday")).toBe("mutate_business_record");
       expect(classifyAthenaCapability("Schedule a technician for tomorrow")).toBe("mutate_business_record");

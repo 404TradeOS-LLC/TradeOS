@@ -1968,6 +1968,8 @@ existing result shape and provenance fields.
 
 Authenticated `POST /api/v1/athena/chat` accepts optional `photo`, a canonical base64 JPEG without a data URL prefix, alongside `message` (required). Maximum encoded size is 700,000 characters. A photo request follows the draft-response authorization and provider budget, with no tool execution. Photo bytes are not added to response, audit metadata, or workspace storage.
 
+Read-only material-extraction chat requests (2026-12-31) classify as draft responses, not mutations: "extract the materials … create a draft material list" no longer returns the denied state (HTTP 403) on the bare "create" verb. Extraction paired with a genuine mutation verb (send/update/create-an-estimate/…) remains denied. No request/response shape change; the material-intake extract route contract above is unchanged.
+
 ## ABC catalog import is an operator CLI, not an HTTP endpoint
 
 The shared ABC import checks database capacity before each write batch. A capacity pause is an operator-visible partial run, not a successful sync. It does not change interactive Costbook search or customer pricing. [Import runbook and evidence](architecture/ABC_PHASE2_FULL_IMPORT_EVIDENCE.md#capacity-guard-for-future-runs). To run or resume the import, follow the [ABC catalog import runbook](operations/ABC_SUPPLY_CATALOG_IMPORT.md).

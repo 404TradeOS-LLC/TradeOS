@@ -2,6 +2,7 @@ import { isCodeReferenceRequest } from "./codeReferences";
 import { isInterrogativeDispatchQuestion } from "./dispatchQuestion";
 import { isEstimateLineRemovalRequest } from "./estimateRemoval";
 import { isFormulaRequest } from "./formulaRequest";
+import { isMaterialExtractionRequest } from "./materialExtraction";
 import { isPermitFilingRequest } from "./permitFiling";
 import { getPriceCheckSubject } from "./priceCheck";
 import { isStatedTotalEstimateRequest } from "./statedTotalRequest";
@@ -77,6 +78,22 @@ export function classifyAthenaIntent(message: string): AthenaRouterResult {
   // cost phrases; routing computes nothing while the global flag is off.
   if (isFormulaRequest(message)) {
     return { intent: "formula_calculation", riskHint: "low", requestedContextIntents: [], reasonCode: "athena_router_formula_calculation_matched" };
+  }
+  // Material extraction (2026-12-31 staging proof): a read-only draft
+  // extraction ask ("extract the materials … create a draft material
+  // list") was denied as a mutation on the bare "create" verb. Checked
+  // before the knowledge/mutation phrases; genuine mutation verbs in
+  // the same message still classify as mutations inside the check.
+  if (isMaterialExtractionRequest(message)) {
+    // Preserve lookup context the knowledge branch below would have
+    // activated ("draft a material list … include the price of CMU
+    // from my Costbook"): the Costbook provider is lazy and needs the
+    // intent, or the draft loses its grounded prices (Codex review,
+    // PR #1820).
+    const requestedContextIntents = matchesAny(message, KNOWLEDGE_LOOKUP_PHRASES)
+      ? ["knowledge_lookup", "costbook_lookup"]
+      : [];
+    return { intent: "draft_response", riskHint: "low", requestedContextIntents, reasonCode: "athena_router_material_extraction_matched" };
   }
   if (matchesAny(message, DISPATCH_OVERVIEW_PHRASES) || isInterrogativeDispatchQuestion(message)) {
     return { intent: "dispatch_overview", riskHint: "low", requestedContextIntents: ["dispatch_overview"], reasonCode: "athena_router_dispatch_overview_matched" };
