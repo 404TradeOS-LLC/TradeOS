@@ -383,6 +383,7 @@ Special cases:
 
 - `/health` is the unauthenticated, dependency-free liveness endpoint. It reports `commitSha` and `environment` (the Vercel environment: `production` | `preview` | `development`, omitted when unrecognized) alongside status, service, version, timestamp, and uptime — the two identity fields the S071 deployment-identity contract verifies from the runtime (see `docs/architecture/S071_DEPLOYMENT_IDENTITY_PLAN.md`).
 - `/ready` is the unauthenticated, database-aware readiness endpoint (see `docs/PRODUCTION_HEALTH.md`). Its two probe queries run inside one transaction with `SET LOCAL statement_timeout = '5s'` plus a 5,000 ms application-level race, so a hung database fails fast with 503 instead of holding the function until the platform limit; the transaction also sets an explicit `maxWait` of 5,000 ms (Prisma's interactive-transaction default is 2,000 ms, and the pool holds one connection — without it, ordinary contention would 503 `/ready` before its advertised budget). The response shape is `status`, `checks.database.{status,latencyMs,projectRef}`, `checks.schema.{status,checkedColumns,missingColumns}`: the schema probe checks the 34-pair frontend-critical contract (`FRONTEND_CRITICAL_SCHEMA_REQUIREMENTS` in `app/backend/health.ts`, derived in `docs/architecture/S072_FRONTEND_CRITICAL_CONTRACT.md`) against `information_schema.columns` in the same transaction, reporting `checkedColumns` (34) and any `missingColumns` by `table.column` name. The additive `slo` object carries the journey registry, dependency signals, performance budgets, and (2026-12-27) `slo.aggregation`: per-instance evaluation of buffered `slo.journey_completed` signals plus a process-CPU proxy warning, labeled `scope: "instance"` — counts reset on cold start and are not a fleet-wide SLO verdict.
+- `/staging-attestation` (2027-01-01, OPS-2) is the staging-only runtime attestation: serving `commitSha`, branch, database readiness + staging project ref, and redacted flag verdicts (allowlisted names, `enabled`/`disabled`/`scaffolding-unwired` only — never values). Fail-closed: 404 outside staging and in production, 503 on non-staging DB ref, unknown revision, or not-ready database. Scaffolding flags (`COSTBOOK_GOVERNED_SKU_MATCHING_ENABLED`, `ATHENA_GOVERNED_ESTIMATE_ACTIONS_ENABLED`, ARCH-1) always report `scaffolding-unwired`.
 - `/admin` is the internal HTML admin surface
 - `/api/v1/platform/*` is reserved for organization provisioning
 - `/api/v1/auth/*` is public auth
@@ -2129,8 +2130,7 @@ prepares Prisma 6.19.3 → 7.10.1: the generated client moves to
 `app/db/createPrismaClient.ts` with a `max: 1` pg-adapter pool (Prisma 7
 ignores `connection_limit`). For the subject of this document there is no
 API, schema-model, migration, RLS-policy, permission, workflow, or
-behavior change — only the client import/construction path. Merge stays
-gated on CI, Render-staging proof, and Billy's batch decision; production
-runtime proof is impossible until Vercel serving returns (Jan 23, 2027).
-Until it merges, `main` remains on Prisma 6.19.3 and this document's
-shipped-behavior claims are unchanged.
+behavior change — only the client import/construction path. Merged 2027-01-01 (`143f12c82`, PR #1773) after Render-staging
+displacement proof; staging serves Prisma 7, production runtime
+proof waits for Vercel serving return (Jan 23, 2027). This
+document's shipped-behavior claims are otherwise unchanged.

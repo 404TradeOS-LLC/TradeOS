@@ -234,10 +234,11 @@ prepares Prisma 6.19.3 → 7.10.1: the generated client moves to
 `app/db/createPrismaClient.ts` with a `max: 1` pg-adapter pool (Prisma 7
 ignores `connection_limit`). For the subject of this document there is no
 API, schema-model, migration, RLS-policy, permission, workflow, or
-behavior change — only the client import/construction path. Merge stays
-gated on CI, Render-staging proof, and Billy's batch decision; production
-runtime proof is impossible until Vercel serving returns (Jan 23, 2027).
-Until it merges, `main` remains on Prisma 6.19.3 and this document's
-shipped-behavior claims are unchanged.
+behavior change — only the client import/construction path. Merged 2027-01-01 (`143f12c82`, PR #1773) after Render-staging
+displacement proof; staging serves Prisma 7, production runtime
+proof waits for Vercel serving return (Jan 23, 2027). This
+document's shipped-behavior claims are otherwise unchanged.
 
 DATA-1 (2027-01-01): structured-estimator draft lines carry `costBreakdown.priced`; unpriced Costbook sources warn and cannot apply (Estimate Engine refuses), instead of landing as $0 lines.
+
+ARCH-1 (2027-01-01): governed Athena estimate actions remain scaffolding-unwired; the flag enables no journey until a caller is wired and staging-proven.

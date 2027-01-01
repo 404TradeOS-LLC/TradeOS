@@ -15,6 +15,7 @@ import {
   securityHeaders,
 } from "./middleware/productionHardening";
 import { buildHealthPayload, checkReadiness } from "./health";
+import { buildStagingAttestation } from "./stagingAttestation";
 import { adminUiRouter } from "./routes/adminUi.routes";
 import { davisBaconSyncCronRouter } from "./routes/davisBaconSyncCron.routes";
 import { athenaObservabilityAlertsCronRouter } from "./routes/athenaObservabilityAlertsCron.routes";
@@ -119,6 +120,16 @@ export function createServer() {
   app.get("/ready", async (_req: Request, res: Response) => {
     const readiness = await checkReadiness();
     res.status(readiness.status === "ready" ? 200 : 503).json(readiness);
+  });
+
+  // Staging-only attestation (OPS-2): serving revision, DB readiness,
+  // redacted flag verdicts. Fail-closed 404 outside staging/production.
+  app.get("/staging-attestation", async (_req: Request, res: Response) => {
+    const attestation = buildStagingAttestation(process.env, await checkReadiness());
+    res
+      .status(attestation.status)
+      .set("Cache-Control", "private, no-store")
+      .json(attestation.body);
   });
 
   // Vercel Cron uses a server-only bearer secret and does not enter the user-authenticated /api/v1 middleware.

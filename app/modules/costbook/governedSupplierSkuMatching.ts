@@ -18,8 +18,9 @@
  *   (S082 evidence never auto-promotes into Material.unitCost).
  *
  * Dark behind its own flag, fenced out of production, and unwired: no
- * route, service, or connector calls this yet. Enablement is per-flag,
- * staging proof first, Billy's word.
+ * route, service, or connector calls this yet. ARCH-1 (2027-01-01):
+ * SCAFFOLDING-UNWIRED — flipping the flag enables no user journey;
+ * excluded from enablement until a caller is wired + staging-proven.
  */
 
 type Env = Record<string, string | undefined>;

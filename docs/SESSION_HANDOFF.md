@@ -1003,3 +1003,5 @@ Eligibility: No numbered sprint is `READY`. S097 DONE via PR #1621 merged `a34fc
 Dependencies: none eligible.
 Overlap check: recheck live PRs/branches/worktrees before promoting any sprint when a BLOCKED dependency clears.
 Startup prompt: No READY sprint to advance. When a hard gate clears, promote the lowest-numbered PLANNED sprint whose dependencies are all DONE, with fresh eligibility and overlap check. Hard gates unchanged: no production enablement/livemode/sends/payments, no secrets or money, budgets never loosened; certification evidence is post-hoc.
+
+Audit remainder lane (2027-01-01): UX-2 freshness aggregates match citation overrides; OPS-2 `/staging-attestation` live in code (staging proof after promotion); ARCH-1 scaffolding flags labelled; DOC-1 Prisma/team-time/backlog records corrected.
