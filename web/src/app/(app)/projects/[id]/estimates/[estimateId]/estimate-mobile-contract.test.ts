@@ -376,3 +376,18 @@ test("returning from a finalized clarification refreshes estimate state before c
   assert.match(form, /if \(isFinalized\) \{[\s\S]*?finalizedBackButton\.current\?\.focus\(\)/);
   assert.match(form, /await onFinalizedBack\(\);\s+\} catch \{\s+setError\("Could not reload the finalized estimate/);
 });
+
+test("materials checklist does not render above the builder stage track", async () => {
+  const page = await readSource("./page.tsx");
+  const builder = await readSource("./builder.tsx");
+  // Dec 31 stage check: the duplicate panel in page.tsx pushed the stage
+  // track from y192 to y511 at 1440 and hid the stage on load at 390.
+  assert.doesNotMatch(page, /<EstimateMaterialsPanel/);
+  // Feature preserved inside the builder, below the stage navigation.
+  assert.equal((builder.match(/<EstimateMaterialsPanel/g) ?? []).length, 2);
+  assert.ok(
+    builder.indexOf('<nav aria-label="Estimate stages">') <
+      builder.indexOf("<EstimateMaterialsPanel"),
+    "stage track renders before the materials checklist"
+  );
+});
