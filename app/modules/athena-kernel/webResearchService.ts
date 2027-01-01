@@ -96,6 +96,12 @@ export interface WebResearchFinding {
   label: typeof WEB_RESEARCH_UNVERIFIED_LABEL;
   claim: string;
   citations: WebResearchCitation[];
+  /**
+   * Google Search Suggestions HTML, unmodified; null only when Google
+   * sent none (or a pre-suggestions legacy row). Rendered in a
+   * sandboxed iframe alongside the claim — never into a prompt.
+   */
+  searchSuggestionsHtml: string | null;
   /** Server-built, PII-redacted outbound query (audit). */
   query: string;
   questionClass: WebResearchQuestionClass;
@@ -120,7 +126,8 @@ export type WebResearchRejectionReason =
   | "no-supported-claim"
   | "invented-citation-url"
   | "price-bearing-claim"
-  | "injection-shaped-claim";
+  | "injection-shaped-claim"
+  | "search-suggestions-unusable";
 
 export type WebResearchOutcome =
   | { status: "finding"; finding: WebResearchFinding }
@@ -249,7 +256,7 @@ function boundedExcerpt(segmentText: string): string {
 }
 
 export type WebResearchValidation =
-  | { ok: true; claim: string; citations: WebResearchCitation[] }
+  | { ok: true; claim: string; citations: WebResearchCitation[]; searchSuggestionsHtml: string | null }
   | { ok: false; reason: WebResearchRejectionReason };
 
 /**
@@ -264,6 +271,12 @@ export function validateWebResearchGrounding(
 ): WebResearchValidation {
   if (result.chunks.length === 0 || result.supports.length === 0) {
     return { ok: false, reason: "no-grounding-metadata" };
+  }
+  // Google requires the Search Suggestions displayed unmodified with a
+  // grounded result; if they arrived unusable, displaying the finding
+  // without them is not an option — reject whole.
+  if (result.searchSuggestionsUnusable) {
+    return { ok: false, reason: "search-suggestions-unusable" };
   }
   const classified = result.chunks.map((chunk) => {
     const domain = chunk.domain ?? chunk.title;
@@ -315,7 +328,12 @@ export function validateWebResearchGrounding(
   if (claimSegments.length === 0 || citationsByUri.size === 0) {
     return { ok: false, reason: "no-supported-claim" };
   }
-  return { ok: true, claim: claimSegments.join(" "), citations: [...citationsByUri.values()] };
+  return {
+    ok: true,
+    claim: claimSegments.join(" "),
+    citations: [...citationsByUri.values()],
+    searchSuggestionsHtml: result.searchSuggestionsHtml,
+  };
 }
 
 /**
@@ -324,6 +342,8 @@ export function validateWebResearchGrounding(
  * out of its own fence, and the D2 label rides inside.
  */
 export function renderWebResearchFindingForPrompt(finding: WebResearchFinding): string {
+  // searchSuggestionsHtml is display-only markup for the contractor's
+  // browser; it is deliberately never rendered into a prompt.
   const strip = (text: string) => text.replace(/<\/?untrusted_web_research[^>]*>/gi, " ").trim();
   const citations = finding.citations
     .map((citation) => `- [Tier ${citation.tier}] ${strip(citation.publisher)} (${citation.retrievedAt}): ${strip(citation.excerpt)}`)
@@ -499,6 +519,7 @@ export async function runWebResearch(
     label: WEB_RESEARCH_UNVERIFIED_LABEL,
     claim: validation.claim,
     citations: validation.citations,
+    searchSuggestionsHtml: validation.searchSuggestionsHtml,
     query,
     questionClass: input.questionClass,
     retrievedAt: retrievedAt.toISOString(),

@@ -111,8 +111,14 @@ export interface CspOptions {
 //   (auth/storage go through server actions and same-origin proxies),
 //   and weather/geocode/GitHub calls are server-side. Report-only will
 //   surface anything this audit missed before enforce.
-// - Frames: same-origin PDF preview iframe (+blob:); frame-ancestors
-//   'none' matches the already-enforcing static header.
+// - Frames: same-origin PDF preview iframe (+blob:) and the Google
+//   Search Suggestions srcDoc iframe (athena web research, sandboxed
+//   with no allow-scripts/allow-same-origin) — frame-src 'self'
+//   permits srcDoc navigation. Caveat before enforce: a srcDoc
+//   document inherits this policy, so style-src 'nonce-…' would block
+//   Google's inline <style> inside that frame; verify in report-only
+//   on staging with a real grounded finding before enforcing.
+//   frame-ancestors 'self' matches the already-enforcing static header.
 // - Forms: same-origin only (server actions). Stripe Checkout and
 //   Supabase OAuth are top-level navigations, not form posts, so they
 //   need no form-action entry. No navigate-to directive is set.

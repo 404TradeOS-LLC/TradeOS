@@ -24,3 +24,18 @@ test("D2 label badge wraps instead of clipping at 390px", async () => {
   assert.match(panel, /Web — \{finding\.label\}/, "label still renders verbatim");
   assert.match(panel, /break-words/, "long claims/excerpts cannot overflow the card");
 });
+
+test("search suggestions render only in a scriptless sandboxed srcDoc iframe", async () => {
+  const suggestions = await source("./google-search-suggestions.tsx");
+  assert.match(suggestions, /srcDoc=\{html\}/);
+  assert.match(suggestions, /sandbox="allow-popups allow-popups-to-escape-sandbox"/);
+  assert.doesNotMatch(suggestions, /sandbox="[^"]*allow-scripts/);
+  assert.doesNotMatch(suggestions, /sandbox="[^"]*allow-same-origin/);
+  assert.doesNotMatch(suggestions, /dangerouslySetInnerHTML=/g);
+  const panel = await source("./athena-web-research-panel.tsx");
+  assert.match(panel, /<GoogleSearchSuggestions html=\{finding\.searchSuggestionsHtml\} \/>/);
+  assert.doesNotMatch(panel, /dangerouslySetInnerHTML=/g);
+  const workspace = await source("./athena-workspace.tsx");
+  assert.match(workspace, /result\.webResearch\?\.searchSuggestionsHtml/);
+  assert.doesNotMatch(workspace, /dangerouslySetInnerHTML=/g);
+});
