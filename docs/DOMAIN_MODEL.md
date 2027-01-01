@@ -1106,3 +1106,5 @@ serving from any host must set `TRADEOS_ENVIRONMENT=production`
 ## Lane D entities (2026-12-31, dark)
 
 JobExpense gains nullable quantity/unitRateCents/unit and optional changeOrder attribution (approved change orders on the job's project only, exact quantity×rate total when supplied). Beta lifecycle steps and support feedback records are org-scoped, forced-RLS, additive tables behind OFF-by-default production-fenced flags; lifecycle export is a counts-only manifest and feedback diagnostics are consent-only allowlisted keys. Nothing enabled in production.
+
+Dec 31, 2026 (D10 override persistence): `Proposal.estimatorOverrideJson` stores the per-proposal estimator override tri-state (null = inherit Settings default; `{"suppressed":true}` = no Estimator block; `{name,mobile,email}` = named override), edited in the proposal review form and frozen into the send snapshot at send.
