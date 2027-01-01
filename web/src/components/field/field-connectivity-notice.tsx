@@ -60,7 +60,10 @@ export function FieldConnectivityNotice({ userScope }: { userScope: string }) {
         let outcome;
         try {
           const result = await flushFieldJobNoteAction(entry.jobId, entry.body, entry.clientMutationId);
-          outcome = classifyFieldOutboxFlush(entry, { serverError: result?.error ?? null });
+          outcome = classifyFieldOutboxFlush(entry, {
+            serverError: result?.error ?? null,
+            serverRetryable: result?.retryable === true,
+          });
         } catch {
           outcome = classifyFieldOutboxFlush(entry, { transportFailed: true });
         }

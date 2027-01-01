@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import request from "supertest";
 import { errorHandler } from "../backend/middleware/errorHandler";
-import { costbookRouter } from "../backend/routes/costbook.routes";
+import { costbookRouter, costbookSupplierEvidenceImportRouter } from "../backend/routes/costbook.routes";
 
 describe("regional supplier evidence API contract", () => {
   const controller = fs.readFileSync(
@@ -18,7 +18,8 @@ describe("regional supplier evidence API contract", () => {
   it("registers a manager-gated import endpoint", () => {
     expect(routes).toContain('costbookRouter.get("/supplier-evidence/summary"');
     expect(routes).toContain('costbookRouter.get("/supplier-evidence"');
-    expect(routes).toContain('costbookRouter.post("/supplier-evidence/import"');
+    expect(routes).toContain('costbookSupplierEvidenceImportRouter.post(');
+    expect(routes).not.toContain('costbookRouter.post("/supplier-evidence/import"');
     const importHandler = controller.match(
       /async importRegionalSupplierEvidence\([\s\S]*?\n  },/
     )?.[0];
@@ -65,17 +66,19 @@ describe("regional supplier evidence API contract", () => {
  * errorHandler run for real.
  */
 describe("regional supplier evidence import endpoint (#1331)", () => {
-  function createApp() {
+  function createApp(role: string | null = "admin") {
     const app = express();
-    app.use(express.json());
     app.use((_req, _res, next) => {
-      (_req as unknown as { auth: unknown }).auth = {
-        userId: "user-1",
-        orgId: "org-1",
-        role: "admin",
-      };
+      if (role) {
+        (_req as unknown as { auth: unknown }).auth = {
+          userId: "user-1",
+          orgId: "org-1",
+          role,
+        };
+      }
       next();
     });
+    app.use("/api/v1/costbook", costbookSupplierEvidenceImportRouter);
     app.use("/api/v1/costbook", costbookRouter);
     app.use(errorHandler);
     return app;
@@ -104,5 +107,24 @@ describe("regional supplier evidence import endpoint (#1331)", () => {
     expect(JSON.stringify(response.body.details)).toContain(
       "Priced observations require at least one price value",
     );
+  });
+
+  // Audit SEC-3: the 48 MB parser sits behind auth + costbook.manage,
+  // so a malformed body from an unauthorized caller is refused before
+  // any parsing happens (403/401, never a 400 parse error).
+  it("refuses a malformed body before parsing when permission is missing", async () => {
+    const response = await request(createApp("viewer"))
+      .post("/api/v1/costbook/supplier-evidence/import")
+      .set("Content-Type", "application/json")
+      .send("{not json");
+    expect(response.status).toBe(403);
+  });
+
+  it("refuses a malformed body before parsing when unauthenticated", async () => {
+    const response = await request(createApp(null))
+      .post("/api/v1/costbook/supplier-evidence/import")
+      .set("Content-Type", "application/json")
+      .send("{not json");
+    expect(response.status).toBe(401);
   });
 });

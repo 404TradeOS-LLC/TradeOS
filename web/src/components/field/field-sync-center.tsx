@@ -67,11 +67,15 @@ export function FieldSyncCenter({
   userScope,
   orgScope,
   jobs = [],
+  jobsLoadFailed = false,
   selectedJobId = null,
 }: {
   userScope: string;
   orgScope?: string;
   jobs?: FieldSyncCenterJob[];
+  /** Assignment read failed: jobs is a placeholder, never cache it
+   * over the last good field day (audit FLOW-2). */
+  jobsLoadFailed?: boolean;
   selectedJobId?: string | null;
 }) {
   const scope: FieldSyncScope = { userId: userScope, orgId: orgScope ?? "current-org" };
@@ -177,8 +181,10 @@ export function FieldSyncCenter({
   // money figures). Only the server-rendered assignment list is
   // cached; other scopes' caches are purged on account switch.
   useEffect(() => {
+    if (jobsLoadFailed) return;
     // Cache even an empty assignment list: a successful empty
     // response replaces yesterday's cached day instead of leaving it.
+    // A failed read (jobsLoadFailed) must not overwrite the cache.
     void cacheFieldDay(fieldQueueStore(), {
       scope,
       cachedAt: new Date().toISOString(),
@@ -187,7 +193,7 @@ export function FieldSyncCenter({
       .then(() => refresh())
       .catch(() => undefined);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [jobs, refresh, userScope, orgScope]);
+  }, [jobs, jobsLoadFailed, refresh, userScope, orgScope]);
 
   async function onCapture(files: FileList | null) {
     if (!files || files.length === 0 || !captureJob?.projectId) return;

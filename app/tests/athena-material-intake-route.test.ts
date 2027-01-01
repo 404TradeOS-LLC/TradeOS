@@ -242,7 +242,7 @@ describe("runMaterialIntake orchestration", () => {
 
   test("live flag off -> labelled fixture draft, no fetch, no ledger write", async () => {
     const fetchImpl = jest.fn();
-    const recordUsage = jest.fn(async () => undefined);
+    const settleUsage = jest.fn(async () => undefined);
     const result = await runMaterialIntake(
       ACTOR,
       { source: "jobsite_photo", projectId: PROJECT_ID, fileId: FILE_ID },
@@ -250,9 +250,9 @@ describe("runMaterialIntake orchestration", () => {
         ...baseDeps,
         env: { ...LIVE_ENV, [MATERIAL_INTAKE_LIVE_EXTRACTION_FLAG]: "false" },
         fetchImpl: fetchImpl as never,
-        checkSpendCap: async () => ({ reached: false }),
+        reserveSpend: async () => ({ reached: false }),
         checkOrganizationPolicy: async () => ({ allowModelDrafts: true }),
-        recordUsage,
+        settleUsage,
       },
     );
     expect(result.draft.provenance).toBe("fixture");
@@ -260,12 +260,12 @@ describe("runMaterialIntake orchestration", () => {
     expect(result.draft.requiresReview).toBe(true);
     expect(result.draft.customerFacing).toBe(false);
     expect(fetchImpl).not.toHaveBeenCalled();
-    expect(recordUsage).not.toHaveBeenCalled();
+    expect(settleUsage).not.toHaveBeenCalled();
   });
 
   test("live extraction records usage to the ledger and drops model prices", async () => {
     const fetchImpl = jest.fn(async () => geminiResponse(MODEL_JSON));
-    const recordUsage = jest.fn(async (_record: MaterialIntakeUsageRecord) => undefined);
+    const settleUsage = jest.fn(async (_record: MaterialIntakeUsageRecord) => undefined);
     const result = await runMaterialIntake(
       ACTOR,
       { source: "handwritten_note", noteText: "40 corner CMU" },
@@ -273,23 +273,23 @@ describe("runMaterialIntake orchestration", () => {
         ...baseDeps,
         env: LIVE_ENV,
         fetchImpl: fetchImpl as never,
-        checkSpendCap: async () => ({ reached: false }),
+        reserveSpend: async () => ({ reached: false }),
         checkOrganizationPolicy: async () => ({ allowModelDrafts: true }),
-        recordUsage,
+        settleUsage,
       },
     );
     expect(result.draft.provenance).toBe("gemini");
     expect(result.draft.warnings.join(" ")).toContain("pricing comes from Costbook only");
     expect(result.draft.lines[0].unitPrice).not.toBe(999);
-    expect(recordUsage).toHaveBeenCalledTimes(1);
-    expect(recordUsage.mock.calls[0][0]).toMatchObject({
+    expect(settleUsage).toHaveBeenCalledTimes(1);
+    expect(settleUsage.mock.calls[0][0]).toMatchObject({
       orgId: ORG_ID,
       userId: ACTOR.userId,
       source: "handwritten_note",
       inputTokens: 1000,
       outputTokens: 200,
     });
-    expect(recordUsage.mock.calls[0][0].estimatedUsd).toBeGreaterThan(0);
+    expect(settleUsage.mock.calls[0][0].estimatedUsd).toBeGreaterThan(0);
   });
 
   test("spend cap reached -> labelled fixture, no live call", async () => {
@@ -301,9 +301,9 @@ describe("runMaterialIntake orchestration", () => {
         ...baseDeps,
         env: LIVE_ENV,
         fetchImpl: fetchImpl as never,
-        checkSpendCap: async () => ({ reached: true }),
+        reserveSpend: async () => ({ reached: true }),
         checkOrganizationPolicy: async () => ({ allowModelDrafts: true }),
-        recordUsage: async () => undefined,
+        settleUsage: async () => undefined,
       },
     );
     expect(result.draft.provenance).toBe("fixture");
@@ -311,9 +311,45 @@ describe("runMaterialIntake orchestration", () => {
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 
+  // Audit OPS-3: with an atomic reservation seam, two concurrent
+  // extractions cannot both pass the cap — the loser falls back to
+  // the labelled fixture and never calls the provider.
+  test("concurrent extractions: only the reservation holder calls the provider", async () => {
+    let reservationsLeft = 1;
+    const reserveSpend = jest.fn(async () =>
+      reservationsLeft-- > 0
+        ? { reached: false, reservationId: "reservation-1" }
+        : { reached: true },
+    );
+    const fetchImpl = jest.fn(async () => geminiResponse(MODEL_JSON));
+    const settleUsage = jest.fn(async (_record: MaterialIntakeUsageRecord) => undefined);
+    const run = () =>
+      runMaterialIntake(
+        ACTOR,
+        { source: "handwritten_note", noteText: "40 corner CMU" },
+        {
+          ...baseDeps,
+          env: LIVE_ENV,
+          fetchImpl: fetchImpl as never,
+          reserveSpend,
+          checkOrganizationPolicy: async () => ({ allowModelDrafts: true }),
+          settleUsage,
+        },
+      );
+    const [first, second] = await Promise.all([run(), run()]);
+    const provenances = [first.draft.provenance, second.draft.provenance].sort();
+    expect(provenances).toEqual(["fixture", "gemini"]);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(settleUsage).toHaveBeenCalledTimes(1);
+    expect(settleUsage.mock.calls[0][0]).toMatchObject({
+      status: "succeeded",
+      reservationId: "reservation-1",
+    });
+  });
+
   test("chargeable failed extraction ledgers a failed usage record", async () => {
     const fetchImpl = jest.fn(async () => geminiResponse("not json at all"));
-    const recordUsage = jest.fn(async (_record: MaterialIntakeUsageRecord) => undefined);
+    const settleUsage = jest.fn(async (_record: MaterialIntakeUsageRecord) => undefined);
     const result = await runMaterialIntake(
       ACTOR,
       { source: "handwritten_note", noteText: "40 corner CMU" },
@@ -321,20 +357,20 @@ describe("runMaterialIntake orchestration", () => {
         ...baseDeps,
         env: LIVE_ENV,
         fetchImpl: fetchImpl as never,
-        checkSpendCap: async () => ({ reached: false }),
+        reserveSpend: async () => ({ reached: false }),
         checkOrganizationPolicy: async () => ({ allowModelDrafts: true }),
-        recordUsage,
+        settleUsage,
       },
     );
     expect(result.draft.provenance).toBe("fixture");
     expect(result.draft.fallbackReason).toBe("provider-error");
-    expect(recordUsage).toHaveBeenCalledTimes(1);
-    expect(recordUsage.mock.calls[0][0]).toMatchObject({
+    expect(settleUsage).toHaveBeenCalledTimes(1);
+    expect(settleUsage.mock.calls[0][0]).toMatchObject({
       status: "failed",
       inputTokens: 1000,
       outputTokens: 200,
     });
-    expect(recordUsage.mock.calls[0][0].estimatedUsd).toBeGreaterThan(0);
+    expect(settleUsage.mock.calls[0][0].estimatedUsd).toBeGreaterThan(0);
   });
 
   test("ledger write failure warns on the draft instead of failing the request", async () => {
@@ -346,9 +382,9 @@ describe("runMaterialIntake orchestration", () => {
         ...baseDeps,
         env: LIVE_ENV,
         fetchImpl: fetchImpl as never,
-        checkSpendCap: async () => ({ reached: false }),
+        reserveSpend: async () => ({ reached: false }),
         checkOrganizationPolicy: async () => ({ allowModelDrafts: true }),
-        recordUsage: async () => {
+        settleUsage: async () => {
           throw new Error("ledger down");
         },
       },
