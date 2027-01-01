@@ -100,6 +100,10 @@ related_code:
   - .github/workflows/verify-repository.yml
 ---
 
+## Desktop shell decision — 2027-01-01 (Billy)
+
+Billy decided **Shell A — top bar + Athena rail** (1440 canonical, frames `378:440–443`) over Shell B, the left workspace rail shown in the 1360 frame `432:25161`. Shell B is **not canonical** (that frame is superseded/reference-only) and must not be built toward. **No layout rebuild is required:** live code already matches Shell A — `web/src/app/(app)/layout.tsx` renders `AppNav` above `<main>` in a column flex, `web/src/components/shared/app-nav.tsx` is the sticky top-bar header (`sticky top-0`), there is no left workspace rail, and the Athena rail renders as the builder's decision-support aside (`builder.tsx`, `aria-label="Estimate decision support"`, with `ContextualAthenaPanel`). This records the decision only; no Figma edit/publish and no code change accompany it. Signed-in pixel acceptance remains owed separately.
+
 ## Estimate builder materials panel placement (2026-12-31)
 
 The duplicate "Customer materials checklist" panel that the estimate
