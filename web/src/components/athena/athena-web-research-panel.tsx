@@ -17,6 +17,7 @@ import { Label } from "@/components/ui/label";
 import { SelectField } from "@/components/ui/select-field";
 import { Textarea } from "@/components/ui/textarea";
 import { clientFetch } from "@/lib/clientApi";
+import { GoogleSearchSuggestions } from "@/components/athena/google-search-suggestions";
 import {
   parseWebResearchCapability,
   parseWebResearchFinding,
@@ -57,6 +58,9 @@ function FindingCard({
         {finding.expired ? <Badge variant="destructive">expired — research again</Badge> : null}
       </div>
       <p className="text-sm break-words">{finding.claim}</p>
+      {finding.searchSuggestionsHtml ? (
+        <GoogleSearchSuggestions html={finding.searchSuggestionsHtml} />
+      ) : null}
       <ul className="space-y-2">
         {finding.citations.map((citation) => (
           <li key={citation.sourceUrl} className="text-sm break-words text-muted-foreground">

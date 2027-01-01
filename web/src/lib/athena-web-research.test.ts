@@ -82,3 +82,24 @@ test("capability gate is dark by default", () => {
     true,
   );
 });
+
+test("search suggestions parse unmodified; malformed rejects the finding", () => {
+  const html = ' <div class="container"><a href="https://www.google.com/search?q=x">x</a></div> ';
+  assert.equal(
+    parseWebResearchFinding({ ...finding, searchSuggestionsHtml: html })?.searchSuggestionsHtml,
+    html,
+  );
+  // Legacy rows / Google sent none: absent and null both render claim-only.
+  assert.equal(parseWebResearchFinding(finding)?.searchSuggestionsHtml, null);
+  assert.equal(
+    parseWebResearchFinding({ ...finding, searchSuggestionsHtml: null })?.searchSuggestionsHtml,
+    null,
+  );
+  // Present but unusable: never render the grounded claim without them.
+  assert.equal(parseWebResearchFinding({ ...finding, searchSuggestionsHtml: "" }), null);
+  assert.equal(parseWebResearchFinding({ ...finding, searchSuggestionsHtml: 42 }), null);
+  assert.equal(
+    parseWebResearchFinding({ ...finding, searchSuggestionsHtml: "x".repeat(65_537) }),
+    null,
+  );
+});

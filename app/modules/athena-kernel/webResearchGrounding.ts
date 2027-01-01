@@ -9,7 +9,9 @@
 // gate passes. Nothing registers or routes to it yet (S-C wires the UX).
 //
 // Grounding response shape (Gemini API, checked Dec 2026):
-// candidates[0].groundingMetadata { webSearchQueries, groundingChunks:
+// candidates[0].groundingMetadata { webSearchQueries, searchEntryPoint:
+// { renderedContent } (Google Search Suggestions HTML, displayed
+// unmodified with any grounded result), groundingChunks:
 // [{ web: { uri, title, domain? } }], groundingSupports: [{ segment:
 // { startIndex?, endIndex?, text }, groundingChunkIndices }] }.
 // `web.uri` is a Google redirect link, NOT the publisher URL; publisher
@@ -38,8 +40,23 @@ export interface WebResearchGroundingSupport {
   groundingChunkIndices: number[];
 }
 
+/** Upper bound for Google's Search Suggestions HTML (renderedContent).
+ * Real payloads are a few KB of chips/CSS; anything larger is not the
+ * documented widget and must not be stored or rendered. */
+export const WEB_RESEARCH_MAX_SEARCH_SUGGESTIONS_HTML_CHARS = 65_536;
+
 export interface WebResearchGroundingResult {
   text: string;
+  /**
+   * Google Search Suggestions HTML (groundingMetadata.searchEntryPoint
+   * .renderedContent), byte-for-byte unmodified as Google requires when
+   * a grounded result is displayed. Null when Google sent none.
+   */
+  searchSuggestionsHtml: string | null;
+  /** True when Google sent suggestions we cannot store/display as-is
+   * (non-string, empty, or over the bound): the finding must then be
+   * rejected rather than displayed without them. */
+  searchSuggestionsUnusable: boolean;
   model: string;
   providerVersion?: string;
   webSearchQueries: string[];
@@ -184,8 +201,24 @@ export function parseWebResearchGroundingPayload(payload: unknown, model: string
     })
     .filter((support): support is WebResearchGroundingSupport => support !== undefined);
 
+  // Search Suggestions: keep renderedContent exactly as sent (no trim,
+  // no rewrite — Google requires unmodified display). A present but
+  // unusable value is flagged, never silently dropped.
+  const entryPoint = isRecord(metadata?.searchEntryPoint) ? metadata.searchEntryPoint : undefined;
+  const renderedContent = entryPoint?.renderedContent;
+  const searchSuggestionsHtml =
+    typeof renderedContent === "string" &&
+    renderedContent.length > 0 &&
+    renderedContent.length <= WEB_RESEARCH_MAX_SEARCH_SUGGESTIONS_HTML_CHARS
+      ? renderedContent
+      : null;
+  const searchSuggestionsUnusable =
+    entryPoint !== undefined && renderedContent !== undefined && searchSuggestionsHtml === null;
+
   return {
     text,
+    searchSuggestionsHtml,
+    searchSuggestionsUnusable,
     model,
     providerVersion: asString(root.modelVersion),
     webSearchQueries,

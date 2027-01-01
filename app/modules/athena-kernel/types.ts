@@ -227,6 +227,10 @@ export interface AthenaKernelResult {
     label: string;
     expiresAt: string;
     confirmationRequired: true;
+    /** Google Search Suggestions HTML unmodified (null when Google
+     * sent none); the chat card renders it in a sandboxed iframe
+     * alongside the grounded claim, as Google requires. */
+    searchSuggestionsHtml: string | null;
   };
   telemetry: AthenaTelemetryReference;
   voiceConfirmation?: AthenaVoiceConfirmationChallenge;

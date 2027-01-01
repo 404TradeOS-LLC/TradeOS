@@ -34,6 +34,8 @@ function groundingResult(overrides: Partial<WebResearchGroundingResult> = {}): W
     text: "LP SmartSide lap siding requires a 3/16 inch gap at butt joints.",
     model: "gemini-3.5-flash-lite",
     webSearchQueries: ["LP SmartSide lap siding butt joint gap"],
+    searchSuggestionsHtml: null,
+    searchSuggestionsUnusable: false,
     chunks: [{ uri: REDIRECT, title: "lpcorp.com", domain: "lpcorp.com" }],
     supports: [
       {
@@ -570,5 +572,78 @@ describe("grounding provider rejection mapping (Dec 31 staging)", () => {
     expect((error as WebResearchGroundingError).code).toBe("grounding_quota_exhausted");
     expect((error as WebResearchGroundingError).providerStatus).toBe(429);
     expect((error as WebResearchGroundingError).providerErrorStatus).toBe("RESOURCE_EXHAUSTED");
+  });
+});
+
+describe("Google Search Suggestions (searchEntryPoint.renderedContent)", () => {
+  const SUGGESTIONS_HTML =
+    ' <style>.chip{color:red}</style><div class="container"><a href="https://www.google.com/search?q=siding+gap" target="_blank">siding gap</a></div> ';
+
+  function payloadWithEntryPoint(renderedContent: unknown) {
+    return {
+      candidates: [
+        {
+          content: { parts: [{ text: "Answer." }] },
+          finishReason: "STOP",
+          groundingMetadata: {
+            webSearchQueries: ["q"],
+            searchEntryPoint: { renderedContent },
+            groundingChunks: [{ web: { uri: REDIRECT, title: "osha.gov", domain: "osha.gov" } }],
+            groundingSupports: [{ segment: { text: "Answer." }, groundingChunkIndices: [0] }],
+          },
+        },
+      ],
+      usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 5 },
+    };
+  }
+
+  it("parses renderedContent byte-for-byte unmodified", () => {
+    const parsed = parseWebResearchGroundingPayload(payloadWithEntryPoint(SUGGESTIONS_HTML), "gemini-3.5-flash-lite");
+    expect(parsed.searchSuggestionsHtml).toBe(SUGGESTIONS_HTML);
+    expect(parsed.searchSuggestionsUnusable).toBe(false);
+  });
+
+  it("absent searchEntryPoint parses as null, not unusable", () => {
+    const parsed = parseWebResearchGroundingPayload(
+      {
+        candidates: [
+          {
+            content: { parts: [{ text: "Answer." }] },
+            finishReason: "STOP",
+            groundingMetadata: {
+              webSearchQueries: ["q"],
+              groundingChunks: [{ web: { uri: REDIRECT, title: "osha.gov", domain: "osha.gov" } }],
+              groundingSupports: [{ segment: { text: "Answer." }, groundingChunkIndices: [0] }],
+            },
+          },
+        ],
+      },
+      "gemini-3.5-flash-lite",
+    );
+    expect(parsed.searchSuggestionsHtml).toBeNull();
+    expect(parsed.searchSuggestionsUnusable).toBe(false);
+  });
+
+  it("present but unusable suggestions reject the finding whole", () => {
+    for (const bad of ["", 42, "x".repeat(65_537)]) {
+      const parsed = parseWebResearchGroundingPayload(payloadWithEntryPoint(bad), "gemini-3.5-flash-lite");
+      expect(parsed.searchSuggestionsHtml).toBeNull();
+      expect(parsed.searchSuggestionsUnusable).toBe(true);
+      expect(validateWebResearchGrounding(parsed, NOW)).toEqual({
+        ok: false,
+        reason: "search-suggestions-unusable",
+      });
+    }
+  });
+
+  it("finding carries suggestions to storage, never into a prompt", async () => {
+    const h = harness({ result: groundingResult({ searchSuggestionsHtml: SUGGESTIONS_HTML }) });
+    const outcome = await runWebResearch(input(), h.deps);
+    expect(outcome.status).toBe("finding");
+    if (outcome.status !== "finding") return;
+    expect(outcome.finding.searchSuggestionsHtml).toBe(SUGGESTIONS_HTML);
+    expect(h.stored[0]?.searchSuggestionsHtml).toBe(SUGGESTIONS_HTML);
+    expect(renderWebResearchFindingForPrompt(outcome.finding)).not.toContain("google.com/search");
+    expect(renderWebResearchFindingForPrompt(outcome.finding)).not.toContain("<style>");
   });
 });

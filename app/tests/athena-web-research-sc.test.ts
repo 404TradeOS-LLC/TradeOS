@@ -155,6 +155,8 @@ function atomicLedgerHarness(options: {
         text: "LP SmartSide lap siding requires a 3/16 inch gap at butt joints.",
         model: "gemini-3.5-flash-lite",
         webSearchQueries: ["lp smartside lap siding gap"],
+        searchSuggestionsHtml: null,
+        searchSuggestionsUnusable: false,
         chunks: [
           {
             uri: "https://vertexaisearch.cloud.google.com/grounding-api-redirect/AbCdEf123",
