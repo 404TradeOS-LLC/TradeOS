@@ -86,6 +86,17 @@ publisher origin); 8 held-undated + 1 held-gap stay held. No guide
 text reproduced — written manufacturer permission required for text
 ingestion. Recheck by 2027-03-23.
 
+## indiana-governing/ — governing-edition link-only metadata (excluded, staging-only)
+
+Added 2027-01-01 (data audit lane K). 3 documents / 5 passages,
+metadata + official links only, no code text reproduced: 675 IAC
+17-1.8 (2009 Indiana Electrical Code, governing until 2027-05-17
+per IDHS), 675 IAC 17-1.9 (2026 edition, incoming/transition), and
+675 IAC 16-1.4 as amended by LSA #26-128 (effective 2026-11-27).
+Listed in registry `excluded` — staging acceptance only; production
+publish waits on Billy's batched approval. Source checked
+2027-01-01 against IDHS rules index and Indiana Register.
+
 ## Freshness / sync — honest state (Dec 25, 2026)
 
 Measured offline from these committed manifests

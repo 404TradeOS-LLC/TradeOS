@@ -149,3 +149,54 @@ describe("electrical transition-verify labelling (Billy 2026-12-30)", () => {
     expect(documentRecheckExpiresAt(fresh)).toBe("2027-05-31T00:00:00.000Z");
   });
 });
+
+describe("governing Indiana editions (data audit Jan 1, 2027)", () => {
+  const governingRow = (overrides: Partial<DocumentPassageRow> = {}) =>
+    plumbingRow({
+      title: "675 IAC 17-1.8-1 - Indiana Electrical Code, 2009 Edition (governing edition, link-only)",
+      edition: "2009 Indiana Electrical Code",
+      effectiveFrom: "2009-08-26",
+      effectiveTo: "2027-05-16",
+      tradeTags: ["electrical"],
+      applicabilityTags: ["electrical", "governing-edition", "link-only"],
+      sourceCheckedAt: "2027-01-01T00:00:00.000Z",
+      ...overrides,
+    });
+
+  it("cites the governing 2009 edition as Current before the 2027-05-17 cutover", () => {
+    const freshness = freshnessForPassage(governingRow(), new Date("2027-01-15T12:00:00Z"));
+    expect(freshness.status).toBe("current");
+    expect(freshness.label).toContain("governing edition");
+    expect(freshness.label).toContain("675 IAC 17-1.8");
+  });
+
+  it("stale-labels the governing edition on/after the cutover even with a fresh check", () => {
+    const fresh = governingRow({ sourceCheckedAt: "2027-05-10T00:00:00.000Z" });
+    const freshness = freshnessForPassage(fresh, new Date("2027-05-17T12:00:00Z"));
+    expect(freshness.status).toBe("stale");
+    expect(freshness.label).toContain("superseded 2027-05-17");
+  });
+
+  it("keeps the incoming edition transition-labelled the day before cutover", () => {
+    const incoming = plumbingRow({
+      title: "675 IAC 17-1.9-1 - Indiana Electrical Code, 2026 Edition",
+      edition: "2026 Indiana Electrical Code",
+      effectiveFrom: "2026-11-22",
+      sourceCheckedAt: "2027-05-01T00:00:00.000Z",
+    });
+    expect(freshnessForPassage(incoming, new Date("2027-05-16T12:00:00Z")).status).toBe("unverified");
+    expect(freshnessForPassage(incoming, new Date("2027-05-17T12:00:00Z")).status).toBe("current");
+  });
+
+  it("cites LSA #26-128 plumbing amendment metadata as Current, pre-amendment stays stale", () => {
+    const amendment = plumbingRow({
+      title: "675 IAC 16-1.4-7 - Chapter 6; water supply and distribution (LSA #26-128 amendment, link-only)",
+      effectiveFrom: "2026-11-27",
+      sourceCheckedAt: "2027-01-01T00:00:00.000Z",
+    });
+    const freshness = freshnessForPassage(amendment, new Date("2027-01-15T12:00:00Z"));
+    expect(freshness.status).toBe("current");
+    expect(freshness.label).toContain("LSA #26-128");
+    expect(freshnessForPassage(plumbingRow(), new Date("2027-01-15T12:00:00Z")).status).toBe("stale");
+  });
+});

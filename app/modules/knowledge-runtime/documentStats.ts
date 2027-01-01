@@ -37,6 +37,7 @@ import { prisma } from "../../db/client";
 import {
   DOCUMENT_MATERIAL_EFFECTIVE_START_KINDS,
   DOCUMENT_RECHECK_DAYS,
+  ELECTRICAL_GOVERNING_EFFECTIVE_FROM,
   ELECTRICAL_REGISTER_EFFECTIVE_FROM,
   ELECTRICAL_TRANSITION_GOVERNS_UNTIL,
   PLUMBING_LSA_26_128_EFFECTIVE_FROM,
@@ -321,6 +322,8 @@ export function classifiedCurrentPassagesSql(now: Date): Prisma.Sql {
       -- imported from documentSearch so label and aggregate share
       -- one source of truth.
       (
+        NOT is_governing_electrical_expired
+        AND (
         is_undated_plumbing
         OR is_electrical_transition
         OR (
@@ -332,9 +335,11 @@ export function classifiedCurrentPassagesSql(now: Date): Prisma.Sql {
             OR (authority_kind IN (${materialStartKinds}) AND effective_from IS NULL)
           )
         )
+        )
       ) AS is_unverified,
       (
         is_superseded_plumbing
+        OR is_governing_electrical_expired
         OR (
           NOT is_undated_plumbing
           AND NOT is_electrical_transition
@@ -364,6 +369,12 @@ export function classifiedCurrentPassagesSql(now: Date): Prisma.Sql {
           AND effective_from IS NOT NULL
           AND effective_from < ${PLUMBING_LSA_26_128_EFFECTIVE_FROM}::date
         ) AS is_superseded_plumbing,
+        (
+          title ~ '^675 IAC 17-1\\.8-'
+          AND effective_from IS NOT NULL
+          AND effective_from <= ${ELECTRICAL_GOVERNING_EFFECTIVE_FROM}::date
+          AND ${now}::date >= ${ELECTRICAL_TRANSITION_GOVERNS_UNTIL}::date
+        ) AS is_governing_electrical_expired,
         CASE authority_kind ${windowCases} ELSE NULL END AS recheck_window_days
       FROM public.knowledge_document_passage
       WHERE review_state = 'approved'
