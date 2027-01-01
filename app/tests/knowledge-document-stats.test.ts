@@ -8,9 +8,14 @@
 import { readFileSync } from "fs";
 import { join } from "path";
 import {
+  classifiedCurrentPassagesSql,
   DOCUMENT_STATS_COLLECTION_LIMIT,
   shapeKnowledgeDocumentStats,
 } from "../modules/knowledge-runtime/documentStats";
+import {
+  freshnessForPassage,
+  type DocumentPassageRow,
+} from "../modules/knowledge-runtime/documentSearch";
 
 const GENERATED_AT = new Date("2026-12-27T20:00:00.000Z");
 
@@ -251,6 +256,53 @@ describe("shapeKnowledgeDocumentStats", () => {
       /\$\{now\}::timestamptz - source_checked_at > recheck_window_days \* interval '1 day'/
     );
     expect(source).toContain("Stale — last verified YYYY-MM-DD");
+  });
+
+  it("aggregate SQL carries the passage-level overrides the citation label applies (UX-2)", () => {
+    // Jan 1 audit: stats omitted 22 plumbing stale + 55 electrical
+    // unverified passages because the SQL only used date windows.
+    // The SQL must carry the same three overrides, with constants
+    // imported from documentSearch, and freshnessForPassage must
+    // label those fixture rows the way the buckets count them.
+    const sql = classifiedCurrentPassagesSql(new Date("2027-01-01T00:00:00.000Z"));
+    expect(sql.strings.join(" ")).toContain("is_undated_plumbing");
+    expect(sql.strings.join(" ")).toContain("is_electrical_transition");
+    expect(sql.strings.join(" ")).toContain("is_superseded_plumbing");
+    expect(sql.values).toContain("2026-11-27");
+    expect(sql.values).toContain("2026-11-22");
+    expect(sql.values).toContain("2027-05-17");
+    // Precedence: superseded plumbing is stale even if base-unverified;
+    // undated/electrical are unverified and excluded from stale.
+    const text = sql.strings.join(" ");
+    expect(text).toContain("NOT is_superseded_plumbing");
+    expect(text).toContain("NOT is_undated_plumbing");
+    expect(text).toContain("NOT is_electrical_transition");
+
+    const base = {
+      publicationState: "current",
+      authorityKind: "regulation",
+      sourceCheckedAt: "2026-12-03T00:00:00.000Z",
+      supersededByRevisionId: null,
+    } as unknown as DocumentPassageRow;
+    const now = new Date("2027-01-01T00:00:00.000Z");
+    expect(
+      freshnessForPassage(
+        { ...base, title: "675 IAC 16-1.4-1 - Plumbing", effectiveFrom: "2012-12-24" },
+        now
+      ).status
+    ).toBe("stale");
+    expect(
+      freshnessForPassage(
+        { ...base, title: "675 IAC 16-1.4-1 - Plumbing", effectiveFrom: null },
+        now
+      ).status
+    ).toBe("unverified");
+    expect(
+      freshnessForPassage(
+        { ...base, title: "675 IAC 17-1.9-1 - Electrical", effectiveFrom: "2026-11-22" },
+        now
+      ).status
+    ).toBe("unverified");
   });
 
   it("registers /documents/stats before /documents/:passageId", () => {

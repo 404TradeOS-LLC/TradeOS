@@ -883,19 +883,19 @@ Note (2026-12-31, S075 DONE, Lane A): PR #1800 merged `55e40dcf` — legacy proj
 
 Note (2026-12-31, S088/S089/S092/S093 DONE, Lane D): PR #1804 merged `3d299400c` — financial actuals from recorded expenses, expense quantity/rate + approved change-order attribution, beta tenant lifecycle tooling, and support feedback triage, each own flag OFF + production-fenced, additive migration manifest 134, live RLS coverage added. DONE on merged evidence per merged=DONE; staging apply, certification, and every enablement word post-hoc Billy-gated. Production untouched, nothing sent/paid.
 
-## Prisma 7 migration — held draft, no behavior change (2026-12-30)
+## Prisma 7 migration — merged, serving staging (2027-01-01)
 
-Draft PR #1773 (`status:do-not-merge`, not merged, deployed, or enabled)
-prepares Prisma 6.19.3 → 7.10.1: the generated client moves to
+PR #1773 (merged 2027-01-01, `143f12c82`) moved Prisma 6.19.3 → 7.10.1: the generated client moves to
 `app/generated/prisma`, the datasource URL moves to
 `app/prisma.config.ts`, and every client is built through
 `app/db/createPrismaClient.ts` with a `max: 1` pg-adapter pool (Prisma 7
 ignores `connection_limit`). For the subject of this document there is no
 API, schema-model, migration, RLS-policy, permission, workflow, or
-behavior change — only the client import/construction path. Merge stays
-gated on CI, Render-staging proof, and Billy's batch decision; production
-runtime proof is impossible until Vercel serving returns (Jan 23, 2027).
-Until it merges, `main` remains on Prisma 6.19.3 and this document's
-shipped-behavior claims are unchanged.
+behavior change — only the client import/construction path. Merged 2027-01-01 (`143f12c82`, PR #1773) after Render-staging
+displacement proof; staging serves Prisma 7, production runtime
+proof waits for Vercel serving return (Jan 23, 2027). This
+document's shipped-behavior claims are otherwise unchanged.
 
 SEC-1 legacy portal retirement (2027-01-01): `.github/workflows/retire-legacy-portal-staging.yml` is a manual, main-only, staging-pinned workflow that inspects and (in retire mode) deletes the legacy `customer-portal` Supabase Edge Function from staging. That function has no source or caller in this repo; the canonical portal is the Express `/api/v1/customer-portal` router. Production has no Edge Functions and this workflow cannot select it.
+
+Audit remainder (2027-01-01): staging evidence must attest via `GET /staging-attestation` (revision + DB readiness + flag verdicts), not web `/` 200. Scaffolding flags (S083/S086) are excluded from enablement until wired.

@@ -147,19 +147,19 @@ Note (2026-12-30, Billy electrical labelling decision): transition-verify — 20
 
 Note (2026-12-31, S088 financial actuals, dark): `financialSummary` aggregates recorded non-voided job expenses into `actualJobCosts` only behind `FINANCIAL_ACTUALS_ENABLED` (exact "true", production-fenced); flag OFF keeps unavailable semantics and never reads expenses. Coverage is partial by design and actuals are never presented as margin.
 
-## Prisma 7 migration — held draft, no behavior change (2026-12-30)
+## Prisma 7 migration — merged, serving staging (2027-01-01)
 
-Draft PR #1773 (`status:do-not-merge`, not merged, deployed, or enabled)
-prepares Prisma 6.19.3 → 7.10.1: the generated client moves to
+PR #1773 (merged 2027-01-01, `143f12c82`) moved Prisma 6.19.3 → 7.10.1: the generated client moves to
 `app/generated/prisma`, the datasource URL moves to
 `app/prisma.config.ts`, and every client is built through
 `app/db/createPrismaClient.ts` with a `max: 1` pg-adapter pool (Prisma 7
 ignores `connection_limit`). For the subject of this document there is no
 API, schema-model, migration, RLS-policy, permission, workflow, or
-behavior change — only the client import/construction path. Merge stays
-gated on CI, Render-staging proof, and Billy's batch decision; production
-runtime proof is impossible until Vercel serving returns (Jan 23, 2027).
-Until it merges, `main` remains on Prisma 6.19.3 and this document's
-shipped-behavior claims are unchanged.
+behavior change — only the client import/construction path. Merged 2027-01-01 (`143f12c82`, PR #1773) after Render-staging
+displacement proof; staging serves Prisma 7, production runtime
+proof waits for Vercel serving return (Jan 23, 2027). This
+document's shipped-behavior claims are otherwise unchanged.
 
 DATA-1 (2027-01-01): Athena/AI estimate pricing carries the Costbook `priced` flag; an unpriced source (no priced component, incl. subcontractor-only) warns in the draft and is refused at apply by the Estimate Engine — never saved as $0.
+
+UX-2 (2027-01-01): knowledge freshness panel counts include passage-level overrides (plumbing stale, electrical unverified), matching citation labels.

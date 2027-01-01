@@ -37,6 +37,9 @@ import { prisma } from "../../db/client";
 import {
   DOCUMENT_MATERIAL_EFFECTIVE_START_KINDS,
   DOCUMENT_RECHECK_DAYS,
+  ELECTRICAL_REGISTER_EFFECTIVE_FROM,
+  ELECTRICAL_TRANSITION_GOVERNS_UNTIL,
+  PLUMBING_LSA_26_128_EFFECTIVE_FROM,
   type DocumentAuthorityKind,
 } from "./documentSearch";
 
@@ -297,7 +300,7 @@ export function shapeKnowledgeDocumentStats(
  * yields a NULL window, lands in the unverified bucket, and then
  * fails shaping (`toAuthorityKind`) rather than being miscounted.
  */
-function classifiedCurrentPassagesSql(now: Date): Prisma.Sql {
+export function classifiedCurrentPassagesSql(now: Date): Prisma.Sql {
   const windowCases = Prisma.join(
     (Object.entries(DOCUMENT_RECHECK_DAYS) as Array<[DocumentAuthorityKind, number]>).map(
       ([kind, days]) => Prisma.sql`WHEN ${kind} THEN ${days}`
@@ -311,18 +314,36 @@ function classifiedCurrentPassagesSql(now: Date): Prisma.Sql {
       authority_kind,
       source_checked_at,
       (source_checked_at + (recheck_window_days * interval '1 day')) AS recheck_deadline_at,
+      -- Passage-level overrides, mirroring freshnessForPassage
+      -- precedence exactly (UX-2): undated plumbing and electrical
+      -- transition rows are unverified; superseded plumbing rows are
+      -- stale even when their check clock looks fresh. Constants are
+      -- imported from documentSearch so label and aggregate share
+      -- one source of truth.
       (
-        recheck_window_days IS NULL
-        OR source_checked_at IS NULL
-        OR source_checked_at > ${now}::timestamptz
-        OR (authority_kind IN (${materialStartKinds}) AND effective_from IS NULL)
+        is_undated_plumbing
+        OR is_electrical_transition
+        OR (
+          NOT is_superseded_plumbing
+          AND (
+            recheck_window_days IS NULL
+            OR source_checked_at IS NULL
+            OR source_checked_at > ${now}::timestamptz
+            OR (authority_kind IN (${materialStartKinds}) AND effective_from IS NULL)
+          )
+        )
       ) AS is_unverified,
       (
-        recheck_window_days IS NOT NULL
-        AND source_checked_at IS NOT NULL
-        AND source_checked_at <= ${now}::timestamptz
-        AND NOT (authority_kind IN (${materialStartKinds}) AND effective_from IS NULL)
-        AND ${now}::timestamptz - source_checked_at > recheck_window_days * interval '1 day'
+        is_superseded_plumbing
+        OR (
+          NOT is_undated_plumbing
+          AND NOT is_electrical_transition
+          AND recheck_window_days IS NOT NULL
+          AND source_checked_at IS NOT NULL
+          AND source_checked_at <= ${now}::timestamptz
+          AND NOT (authority_kind IN (${materialStartKinds}) AND effective_from IS NULL)
+          AND ${now}::timestamptz - source_checked_at > recheck_window_days * interval '1 day'
+        )
       ) AS is_stale
     FROM (
       SELECT
@@ -330,6 +351,19 @@ function classifiedCurrentPassagesSql(now: Date): Prisma.Sql {
         authority_kind,
         source_checked_at,
         effective_from,
+        (title ~ '^675 IAC 16-1\\.4-' AND effective_from IS NULL)
+          AS is_undated_plumbing,
+        (
+          title ~ '^675 IAC 17-1\\.9-'
+          AND effective_from IS NOT NULL
+          AND effective_from >= ${ELECTRICAL_REGISTER_EFFECTIVE_FROM}::date
+          AND ${now}::date < ${ELECTRICAL_TRANSITION_GOVERNS_UNTIL}::date
+        ) AS is_electrical_transition,
+        (
+          title ~ '^675 IAC 16-1\\.4-'
+          AND effective_from IS NOT NULL
+          AND effective_from < ${PLUMBING_LSA_26_128_EFFECTIVE_FROM}::date
+        ) AS is_superseded_plumbing,
         CASE authority_kind ${windowCases} ELSE NULL END AS recheck_window_days
       FROM public.knowledge_document_passage
       WHERE review_state = 'approved'
@@ -357,7 +391,7 @@ export async function getKnowledgeDocumentStats(
       next_deadline AS (
         SELECT min(recheck_deadline_at) AS deadline_at
         FROM classified
-        WHERE NOT is_unverified
+        WHERE NOT is_unverified AND NOT is_stale
           AND recheck_deadline_at >= ${now}::timestamptz
       )
       SELECT
@@ -391,16 +425,16 @@ export async function getKnowledgeDocumentStats(
           AS unverified_documents,
         (SELECT deadline_at FROM next_deadline) AS next_recheck_deadline_at,
         (SELECT count(*) FROM classified, next_deadline
-          WHERE NOT is_unverified AND recheck_deadline_at = deadline_at)
+          WHERE NOT is_unverified AND NOT is_stale AND recheck_deadline_at = deadline_at)
           AS passages_due_at_next_deadline,
         (SELECT count(DISTINCT document_id) FROM classified, next_deadline
-          WHERE NOT is_unverified AND recheck_deadline_at = deadline_at)
+          WHERE NOT is_unverified AND NOT is_stale AND recheck_deadline_at = deadline_at)
           AS documents_due_at_next_deadline,
         (SELECT min(source_checked_at) FROM classified, next_deadline
-          WHERE NOT is_unverified AND recheck_deadline_at = deadline_at)
+          WHERE NOT is_unverified AND NOT is_stale AND recheck_deadline_at = deadline_at)
           AS next_deadline_source_checked_earliest_at,
         (SELECT max(source_checked_at) FROM classified, next_deadline
-          WHERE NOT is_unverified AND recheck_deadline_at = deadline_at)
+          WHERE NOT is_unverified AND NOT is_stale AND recheck_deadline_at = deadline_at)
           AS next_deadline_source_checked_latest_at
     `);
   const collectionRows = await client.$queryRaw<DocumentStatsCollectionRow[]>(Prisma.sql`
@@ -425,7 +459,7 @@ export async function getKnowledgeDocumentStats(
         count(DISTINCT document_id) FILTER (WHERE is_stale) AS stale_documents,
         count(*) FILTER (WHERE is_unverified) AS unverified_passages,
         min(recheck_deadline_at) FILTER (
-          WHERE NOT is_unverified AND recheck_deadline_at >= ${now}::timestamptz
+          WHERE NOT is_unverified AND NOT is_stale AND recheck_deadline_at >= ${now}::timestamptz
         ) AS next_recheck_deadline_at
       FROM classified
       GROUP BY authority_kind

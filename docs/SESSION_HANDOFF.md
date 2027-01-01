@@ -997,9 +997,12 @@ S048 remains IN_REVIEW on its founder-owned PENDING rows.
 
 Note (2026-12-28): #1655 sprint-backlog reconciliation split from Train C batch 5 into a governance-only PR per the sprint scope guard — S094 sole READY, S102/S103 IN_REVIEW, evidence owed at serving return. Batch 5 carries the remaining docs/fixall constituents.
 
+Audit remainder lane (2027-01-01): UX-2 freshness aggregates match citation overrides; OPS-2 `/staging-attestation` live in code (staging proof after promotion); ARCH-1 scaffolding flags labelled; DOC-1 Prisma/team-time/backlog records corrected.
+
 ## Next Eligible Sprint
 Sprint ID: NONE
 Eligibility: No numbered sprint is `READY`. S097 DONE via PR #1621 merged `a34fc901b` (2026-12-30, merged=done, retained staging s097 run post-hoc); S050/S070/S095 DONE on merged evidence; S085/S086/S087 DONE via PR #1798 merged `40b50586` (2026-12-31, dark cores, flags OFF, licensed pilot data + browser/staging certification post-hoc); S075 DONE via PR #1800 merged `55e40dcf` (2026-12-31, legacy bucket records pinned through proxy/delete; deployed bucket posture post-hoc via existing verifier lanes). S088/S089/S092/S093 DONE via PR #1804 merged `3d299400c` (2026-12-31, dark, flags OFF). Remaining PLANNED sprints wait on BLOCKED dependencies (hard gates).
 Dependencies: none eligible.
 Overlap check: recheck live PRs/branches/worktrees before promoting any sprint when a BLOCKED dependency clears.
 Startup prompt: No READY sprint to advance. When a hard gate clears, promote the lowest-numbered PLANNED sprint whose dependencies are all DONE, with fresh eligibility and overlap check. Hard gates unchanged: no production enablement/livemode/sends/payments, no secrets or money, budgets never loosened; certification evidence is post-hoc.
+
