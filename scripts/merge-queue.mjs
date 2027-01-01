@@ -1,4 +1,5 @@
 import { validatePrBody } from "./pr-body-check.mjs";
+import { evaluateReviewVerdict } from "./review-verdict.mjs";
 
 export const QUEUE_LABEL = "status:merge-queue";
 // GitHub label names are limited to 50 characters. Keep the full 40-character
@@ -27,15 +28,24 @@ export function queueBlockers(pr, repository, { requireConsent = true } = {}) {
   }
   if (labels.some((label) => STOP_LABELS.has(label))) blockers.push("stop/review label present");
   if (!Array.isArray(pr.labels?.nodes) || !Array.isArray(pr.reviewThreads?.nodes) ||
-      pr.labels?.pageInfo?.hasNextPage !== false || pr.reviewThreads?.pageInfo?.hasNextPage !== false) {
-    blockers.push("incomplete label/thread evidence");
+      !Array.isArray(pr.reviews?.nodes) ||
+      pr.labels?.pageInfo?.hasNextPage !== false || pr.reviewThreads?.pageInfo?.hasNextPage !== false ||
+      pr.reviews?.pageInfo?.hasNextPage !== false) {
+    blockers.push("incomplete label/thread/review evidence");
   }
   if (pr.mergeQueueEntry) blockers.push("already queued");
   if (!/^[a-f0-9]{40}$/.test(pr.headRefOid ?? "")) blockers.push("head SHA unavailable");
   if (pr.mergeable !== "MERGEABLE") blockers.push("conflicting or unknown mergeability");
-  if (["CHANGES_REQUESTED", "REVIEW_REQUIRED"].includes(pr.reviewDecision)) {
-    blockers.push("review not satisfied");
-  }
+  // Shared head-bound review verdict: the ruleset requires zero
+  // approvals, so standing CHANGES_REQUESTED enforcement lives here and
+  // in the Commander, identically. REVIEW_REQUIRED alone does not block.
+  const reviewVerdict = evaluateReviewVerdict({
+    headSha: pr.headRefOid,
+    reviewDecision: pr.reviewDecision ?? null,
+    reviews: pr.reviews?.nodes,
+  });
+  if (!reviewVerdict.ok) blockers.push("review not satisfied: " + reviewVerdict.reasons.join("; "));
+  if (pr.reviewDecision === "REVIEW_REQUIRED") blockers.push("review not satisfied");
   if (pr.reviewThreads?.nodes?.some((thread) => !thread.isResolved)) {
     blockers.push("unresolved review conversation");
   }
@@ -64,6 +74,7 @@ export const PR_QUERY = [
   "  headRepository { nameWithOwner } mergeQueueEntry { id }",
   "  labels(first: 100) { nodes { name } pageInfo { hasNextPage } }",
   "  reviewThreads(first: 100) { nodes { isResolved } pageInfo { hasNextPage } }",
+  "  reviews(first: 100) { nodes { state submittedAt author { login } commit { oid } } pageInfo { hasNextPage } }",
   "  commits(last: 1) { nodes { commit { oid statusCheckRollup {",
   "    state contexts(first: 100) { nodes { __typename",
   "      ... on CheckRun { name status conclusion }",

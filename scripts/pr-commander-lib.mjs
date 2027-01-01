@@ -29,6 +29,8 @@
 //     armed via the repository variable). Do not assume a bare
 //     evaluateGate(snapshot) call is a dry-run.
 
+import { evaluateReviewVerdict } from "./review-verdict.mjs";
+
 export const REQUIRED_CHECKS = [
   "Web lint and build",
   "App lint, unit tests, and build",
@@ -314,7 +316,12 @@ export function normalizeSnapshot(raw) {
   const filesRaw = raw.files ?? [];
   const files = filesRaw.map((f) => (typeof f === "string" ? f : f?.path ?? f?.filename ?? "")).filter(Boolean);
   const reviews = Array.isArray(raw.reviews)
-    ? raw.reviews.map((r) => ({ state: r?.state ?? null, author: r?.author?.login ?? r?.author ?? null }))
+    ? raw.reviews.map((r) => ({
+        state: r?.state ?? null,
+        author: r?.author?.login ?? r?.author ?? null,
+        submittedAt: r?.submittedAt ?? r?.submitted_at ?? null,
+        commitId: r?.commit?.oid ?? r?.commitId ?? r?.commit_id ?? null,
+      }))
     : [];
   const labels = Array.isArray(raw.labels)
     ? raw.labels.map((label) => (typeof label === "string" ? label : label?.name))
@@ -459,7 +466,7 @@ export function evaluateGate(snapshot, opts = {}) {
   if (!headSha) {
     reasons.push("Head SHA unavailable or invalid — no evidence can be trusted for this PR.");
     nextActions.push("Re-read the PR snapshot and re-evaluate once the exact head SHA is known.");
-    return { verdict: "BLOCKED", reasons, nextActions, founderItems, headSha: null };
+    return { verdict: "BLOCKED", reasons, nextActions, founderItems, headSha: null, reviewVerdict: null };
   }
 
   if (attempts >= MAX_REPAIR_ATTEMPTS) {
@@ -513,10 +520,11 @@ export function evaluateGate(snapshot, opts = {}) {
     // check and no review to explain it, stays BLOCKED (fail closed).
     // The reviews section below still demotes to BLOCKED on a standing
     // change request, so that outcome is preserved there too.
-    const blockedByReview =
-      snapshot?.reviewDecision === "CHANGES_REQUESTED" ||
-      (Array.isArray(snapshot?.reviews) &&
-        snapshot.reviews.some((r) => r?.state === "CHANGES_REQUESTED"));
+    const blockedByReview = !evaluateReviewVerdict({
+      headSha,
+      reviewDecision: snapshot?.reviewDecision ?? null,
+      reviews: snapshot?.reviews,
+    }).ok;
     // Scan the DEDUPLICATED check entries (checkByName), not the raw
     // snapshot list: the downstream sections read the same deduped view,
     // and real snapshots carry duplicate names (one entry per workflow
@@ -634,9 +642,16 @@ export function evaluateGate(snapshot, opts = {}) {
   }
 
   const reviewDecision = snapshot?.reviewDecision ?? null;
-  const reviews = Array.isArray(snapshot?.reviews) ? snapshot.reviews : [];
-  const changesRequested = reviews.some((r) => r?.state === "CHANGES_REQUESTED");
-  if (reviewDecision === "CHANGES_REQUESTED" || changesRequested) {
+  // Shared head-bound review verdict (scripts/review-verdict.mjs) — the
+  // same enforcement the merge-queue path uses. Missing review evidence
+  // fails closed; a reviewer's later approval/comment/dismissal clears
+  // their earlier change request.
+  const reviewVerdict = evaluateReviewVerdict({
+    headSha,
+    reviewDecision,
+    reviews: snapshot?.reviews,
+  });
+  if (!reviewVerdict.ok) {
     reasons.push(
       "A blocking CHANGES_REQUESTED review stands (possibly a stale CodeRabbit review on a superseded head).",
     );
@@ -672,8 +687,9 @@ export function evaluateGate(snapshot, opts = {}) {
     }
   }
 
-  // Keep the returned object to the contracted shape plus the head it stands on.
-  return { verdict, reasons, nextActions, founderItems, headSha };
+  // Keep the returned object to the contracted shape plus the head it stands on
+  // and the shared head-bound review verdict.
+  return { verdict, reasons, nextActions, founderItems, headSha, reviewVerdict };
 }
 
 // ---------------------------------------------------------------------------

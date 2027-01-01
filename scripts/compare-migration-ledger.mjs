@@ -25,6 +25,12 @@
 //   - duplicate applied: the same migration effectively applied more than
 //     once fails (a count-only check would hide one unexpected plus one
 //     missing migration; the name-set check catches it).
+//   - checksum mismatch: when candidate checksums are supplied (the CLI
+//     always supplies them, sha256 of each tracked migration.sql — the
+//     same value Prisma records in _prisma_migrations.checksum), an
+//     effectively applied tracked migration whose ledger checksum differs
+//     or is missing fails. Different SQL under an already-applied name
+//     must not pass the parity gate.
 //
 // Modes:
 //   - strict (default): pending fails. Used where the head must already be
@@ -40,6 +46,7 @@
 // URL, password, or any env inventory. The URL is stripped of its query
 // string before psql sees it (libpq rejects Prisma's ?schema= param).
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -49,7 +56,7 @@ const MANIFEST_RELATIVE = path.join("app", "prisma", "migration-manifest.json");
 
 // A ledger row as read from public._prisma_migrations. `finished` is
 // finished_at IS NOT NULL; `rolledBack` is rolled_back_at IS NOT NULL.
-export function compareMigrationLedger({ manifestMigrations, ledgerRows, mode = "strict" }) {
+export function compareMigrationLedger({ manifestMigrations, ledgerRows, mode = "strict", candidateChecksums = null }) {
   if (mode !== "strict" && mode !== "pre-deploy") {
     throw new Error(`Unknown comparison mode: ${mode}`);
   }
@@ -84,6 +91,20 @@ export function compareMigrationLedger({ manifestMigrations, ledgerRows, mode = 
     .filter(([, count]) => count > 1)
     .map(([name]) => name)
     .sort();
+  const checksumMismatches = [];
+  if (candidateChecksums !== null) {
+    const expected = candidateChecksums instanceof Map
+      ? candidateChecksums
+      : new Map(Object.entries(candidateChecksums));
+    for (const row of ledgerRows) {
+      if (!row.finished || row.rolledBack || !tracked.includes(row.name)) continue;
+      const candidate = expected.get(row.name);
+      if (typeof candidate !== "string" || candidate === "" ||
+          typeof row.checksum !== "string" || row.checksum.toLowerCase() !== candidate.toLowerCase()) {
+        checksumMismatches.push(row.name);
+      }
+    }
+  }
   const errors = [];
   if (mode === "strict") {
     for (const name of pending) errors.push(`pending migration not applied: ${name}`);
@@ -91,6 +112,9 @@ export function compareMigrationLedger({ manifestMigrations, ledgerRows, mode = 
   for (const name of appliedUntracked) errors.push(`applied migration is not tracked: ${name}`);
   for (const name of [...new Set(unfinished)].sort()) errors.push(`unfinished migration: ${name}`);
   for (const name of duplicateApplied) errors.push(`migration applied more than once: ${name}`);
+  for (const name of [...new Set(checksumMismatches)].sort()) {
+    errors.push(`migration checksum mismatch (applied SQL differs from candidate file): ${name}`);
+  }
   return {
     ok: errors.length === 0,
     mode,
@@ -100,13 +124,14 @@ export function compareMigrationLedger({ manifestMigrations, ledgerRows, mode = 
     appliedUntracked,
     unfinished: [...new Set(unfinished)].sort(),
     duplicateApplied,
+    checksumMismatches: [...new Set(checksumMismatches)].sort(),
     rolledBackRecovered: rolledBackRecovered.sort(),
     errors,
   };
 }
 
 const LEDGER_QUERY = [
-  "SELECT migration_name, (finished_at IS NOT NULL) AS finished, (rolled_back_at IS NOT NULL) AS rolled_back",
+  "SELECT migration_name, (finished_at IS NOT NULL) AS finished, (rolled_back_at IS NOT NULL) AS rolled_back, checksum",
   "FROM public._prisma_migrations",
   "ORDER BY migration_name",
 ].join(" ");
@@ -172,18 +197,33 @@ export function readLedgerRows({ adminUrl, psql = "psql", run = spawnSync } = {}
   const rows = [];
   for (const line of (result.stdout ?? "").split("\n")) {
     if (line === "") continue;
-    const [name, finished, rolledBack] = line.split("\t");
+    const [name, finished, rolledBack, checksum] = line.split("\t");
     if (name === undefined || (finished !== "t" && finished !== "f") || (rolledBack !== "t" && rolledBack !== "f")) {
       throw new Error("Ledger read returned an unparseable row; refusing to compare.");
     }
-    rows.push({ name, finished: finished === "t", rolledBack: rolledBack === "t" });
+    rows.push({ name, finished: finished === "t", rolledBack: rolledBack === "t", checksum: checksum ?? null });
   }
   return rows;
 }
 
+// Candidate checksums: sha256 of each tracked migration.sql, matching
+// the value Prisma records in _prisma_migrations.checksum. A tracked
+// migration whose file is missing fails closed here, before any compare.
+export function candidateChecksumsFor(manifestMigrations, migrationsDir) {
+  const checksums = new Map();
+  for (const name of manifestMigrations) {
+    const file = path.join(migrationsDir, name, "migration.sql");
+    if (!fs.existsSync(file)) {
+      throw new Error(`Tracked migration file is missing: ${name}/migration.sql; refusing to compare.`);
+    }
+    checksums.set(name, createHash("sha256").update(fs.readFileSync(file)).digest("hex"));
+  }
+  return checksums;
+}
+
 export function formatComparison(result) {
   const lines = [
-    `Migration ledger: expected=${result.expected} applied=${result.applied} pending=${result.pending.length} untracked=${result.appliedUntracked.length} unfinished=${result.unfinished.length} duplicates=${result.duplicateApplied.length}`,
+    `Migration ledger: expected=${result.expected} applied=${result.applied} pending=${result.pending.length} untracked=${result.appliedUntracked.length} unfinished=${result.unfinished.length} duplicates=${result.duplicateApplied.length} checksumMismatches=${result.checksumMismatches?.length ?? 0}`,
   ];
   if (result.mode === "pre-deploy" && result.pending.length > 0) {
     lines.push("Pending migrations (deployment work list):");
@@ -242,6 +282,10 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
           manifestMigrations: manifest.migrations,
           ledgerRows: readLedgerRows({ adminUrl: process.env.DATABASE_ADMIN_URL }),
           mode,
+          candidateChecksums: candidateChecksumsFor(
+            manifest.migrations,
+            path.join(path.dirname(manifestPath), "migrations"),
+          ),
         });
         console.log(formatComparison(result));
         if (!result.ok) {

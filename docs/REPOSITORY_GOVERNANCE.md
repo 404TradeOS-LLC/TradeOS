@@ -107,7 +107,7 @@ A PR is undraftable / mergeable only when ALL of the following hold:
 - genuinely green required checks on the exact head;
 - branch current with `main`;
 - zero unresolved review threads;
-- no standing `CHANGES_REQUESTED` from any reviewer (dismiss ALL of a reviewer's stale ones on superseded heads, only after verifying the findings are addressed on the current head);
+- no standing `CHANGES_REQUESTED` from any reviewer (dismiss ALL of a reviewer's stale ones on superseded heads, only after verifying the findings are addressed on the current head). Enforcement is the shared head-bound review verdict in `scripts/review-verdict.mjs`, consumed identically by PR Commander (`evaluateGate`) and the native merge queue (`queueBlockers`): standing = a reviewer's latest non-dismissed review is `CHANGES_REQUESTED`, bound to the exact head SHA, missing review evidence fails closed. The GitHub ruleset requires zero approving reviews, so this verdict — not the platform — is the enforcement; zero mandatory human approvals is preserved. The migration ledger gate (`scripts/compare-migration-ledger.mjs`) likewise compares applied `_prisma_migrations.checksum` values against sha256 of the candidate `migration.sql` files and fails closed on mismatch;
 - no do-not-merge hold;
 - PR body complete per the 10-section template;
 - the PR's own stated readiness criteria met — if the body says NOT READY pending independent review or staging acceptance, the lane must meet those criteria first or leave the PR drafted; never undraft past unmet criteria for merge (the sole exception is undraft-for-CI under delegation (h), with a do-not-merge hold attached first);
