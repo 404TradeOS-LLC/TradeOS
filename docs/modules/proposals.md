@@ -483,3 +483,5 @@ behavior change — only the client import/construction path. Merged 2027-01-01 
 displacement proof; staging serves Prisma 7, production runtime
 proof waits for Vercel serving return (Jan 23, 2027). This
 document's shipped-behavior claims are otherwise unchanged.
+
+Quote-input protection (data audit, Jan 1, 2027): the proposal send gate requires the estimate price-sources review to cover the exact priced lines being sent — the attestation is bound to a priced-line revision hash, so a line added or repriced after review (or a legacy unbound attestation) makes the checklist incomplete until re-reviewed.

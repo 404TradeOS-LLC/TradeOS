@@ -51,7 +51,6 @@ describe("SupplierIntegrationService", () => {
         orgId: "org-1",
         supplierId: "supplier-1",
         materialId: "material-1",
-        currentUnitCost: 150,
         proposedUnitCost: 165,
       });
 
@@ -81,6 +80,7 @@ describe("SupplierIntegrationService", () => {
         id: "queue-1",
         orgId: "org-1",
         materialId: "material-1",
+        currentUnitCost: 150,
         proposedUnitCost: 165,
         status: "pending",
         source: "supplier-feed",

@@ -524,7 +524,7 @@ describe("buildSendClaimsForEstimate", () => {
     }));
     const build = await buildSendClaimsForEstimate({
       proposalId: "proposal-1",
-      estimate: estimateRow({ pricingBasis: "stated-total", statedTotal: 700, totalPrice: 700 }),
+      estimate: estimateRow({ pricingBasis: "stated-total", statedTotal: 700, totalPrice: 700, priceSourcesReviewedRevision: priceReviewRevision(lines) }),
       lines,
       proposalAmounts: proposalAmounts({ finalPrice: 700 }),
       orgId: ORG_ID,
