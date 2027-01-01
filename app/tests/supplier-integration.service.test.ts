@@ -226,7 +226,7 @@ describe("SupplierIntegrationService", () => {
       });
       expect(transaction.material.findMany).toHaveBeenCalledWith({
         where: { orgId: "org-1", id: { in: ["material-changed", "material-unchanged", "material-already-pending"] } },
-        select: { id: true, unitCost: true },
+        select: { id: true, unitCost: true, unitOfMeasure: true, updatedAt: true },
       });
       expect(transaction.supplierPriceUpdate.findMany).toHaveBeenCalledWith({
         where: {
