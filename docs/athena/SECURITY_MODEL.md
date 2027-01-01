@@ -633,17 +633,17 @@ Note (2026-12-31, S086/S087 dark cores): the governed estimate action gate adds 
 - 2026-12-31: Google Search Suggestions display (dark): `searchEntryPoint.renderedContent` is now parsed unmodified, persisted on the finding row (`search_suggestions_html`, migration `20261231233000_add_athena_search_suggestions_html`, guard-trigger pinned, manifest 135), serialized as `searchSuggestionsHtml`, and rendered only in a scriptless sandboxed srcDoc iframe (no allow-scripts/allow-same-origin) in FindingCard and the chat ResultCard, as Google requires alongside grounded results. Present-but-unusable suggestions reject the finding whole; absent/null renders claim-only; the HTML never enters a prompt. Migration not applied by the lane (staging under standing governance, production with Billy's approval); CSP-enforce srcDoc-inheritance caveat recorded in `web/src/lib/csp.ts`; signed-in staging proof still owed (Gemini billing). Nothing enabled in production.
 
 
-## Prisma 7 migration — held draft, no behavior change (2026-12-30)
+## Prisma 7 migration — merged, serving staging (2027-01-01)
 
-Draft PR #1773 (`status:do-not-merge`, not merged, deployed, or enabled)
-prepares Prisma 6.19.3 → 7.10.1: the generated client moves to
+PR #1773 (merged 2027-01-01, `143f12c82`) moved Prisma 6.19.3 → 7.10.1: the generated client moves to
 `app/generated/prisma`, the datasource URL moves to
 `app/prisma.config.ts`, and every client is built through
 `app/db/createPrismaClient.ts` with a `max: 1` pg-adapter pool (Prisma 7
 ignores `connection_limit`). For the subject of this document there is no
 API, schema-model, migration, RLS-policy, permission, workflow, or
-behavior change — only the client import/construction path. Merge stays
-gated on CI, Render-staging proof, and Billy's batch decision; production
-runtime proof is impossible until Vercel serving returns (Jan 23, 2027).
-Until it merges, `main` remains on Prisma 6.19.3 and this document's
-shipped-behavior claims are unchanged.
+behavior change — only the client import/construction path. Merged 2027-01-01 (`143f12c82`, PR #1773) after Render-staging
+displacement proof; staging serves Prisma 7, production runtime
+proof waits for Vercel serving return (Jan 23, 2027). This
+document's shipped-behavior claims are otherwise unchanged.
+
+Note (2027-01-01, OPS-2): `/staging-attestation` exposes only revision, DB readiness/ref, and flag verdicts on staging; fail-closed 404 in production, never env values.

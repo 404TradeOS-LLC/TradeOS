@@ -19,8 +19,10 @@ import {
  * be applied through it — no autonomous unreviewed price write exists.
  *
  * Dark behind its own flag, fenced out of production. No route, tool
- * registration, or Estimate Engine call is added here; wiring a caller
- * is a separate, separately-approved enablement step.
+ * registration, or Estimate Engine call is added here. ARCH-1
+ * (2027-01-01): SCAFFOLDING-UNWIRED — flipping the flag enables no
+ * user journey; excluded from enablement until a caller is wired +
+ * staging-proven.
  */
 
 type Env = Record<string, string | undefined>;
