@@ -2020,7 +2020,7 @@ function LineItemPicker({ estimateId, onAdded, currentTotalMinor, active }: { es
       return;
     }
     if (!canAddReviewedLine) {
-      setError("Review the selected item's current Costbook cost before adding.");
+      setError("Review the selected item's stored Costbook cost before adding.");
       return;
     }
     const intent = resolveLineIntent(
@@ -2406,7 +2406,7 @@ function LineItemPicker({ estimateId, onAdded, currentTotalMinor, active }: { es
                   <div>
                     <p className="text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">Assembly preview</p>
                     <p className="mt-1 text-sm text-muted-foreground">
-                      Costbook recipe. Estimate Engine captures the pricing snapshot and assembly source when you explicitly add it.
+                      Costbook recipe. Estimate Engine captures the pricing snapshot (with price date and freshness label) and assembly source when you explicitly add it.
                     </p>
                   </div>
                   {assemblyPreviewLoading ? <p className="text-sm text-muted-foreground">Resolving current assembly cost…</p> : null}
@@ -2455,7 +2455,7 @@ function LineItemPicker({ estimateId, onAdded, currentTotalMinor, active }: { es
                     </div>
                   ) : null}
                   <p className="text-xs text-muted-foreground">
-                    Source: organization Costbook assembly with current resolved component costs, not a live supplier quote. Estimate Engine captures a new snapshot on Add.
+                    Source: organization Costbook assembly with stored resolved component costs, not a live supplier quote. Estimate Engine captures a new snapshot on Add.
                   </p>
                 </div>
                 <div className="text-right">
@@ -2740,7 +2740,7 @@ function StarterAssemblySetup({
           <p className="text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">Pre-install cost preview</p>
           {!mappingComplete ? (
             <p className="mt-1 text-sm text-muted-foreground">
-              Map {template.components.length - mappedIds.filter(Boolean).length} more component{template.components.length - mappedIds.filter(Boolean).length === 1 ? "" : "s"} to resolve current Costbook cost.
+              Map {template.components.length - mappedIds.filter(Boolean).length} more component{template.components.length - mappedIds.filter(Boolean).length === 1 ? "" : "s"} to resolve stored Costbook cost.
             </p>
           ) : duplicateMapping ? (
             <p className="mt-1 text-sm text-warning">Each recipe slot must use a different Costbook item.</p>
