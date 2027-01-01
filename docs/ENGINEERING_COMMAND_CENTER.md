@@ -40,6 +40,7 @@ related_code:
   - .github/workflows/pr-commander.yml
   - scripts/pr-commander.mjs
   - scripts/pr-commander-lib.mjs
+  - scripts/review-verdict.mjs
   - docs/PR_COMMANDER.md
   - docs/PR_COMMANDER_CONFIGURATION.md
   - .github/workflows/nightly-full-regression.yml
