@@ -5,6 +5,8 @@
  * status/body verbatim. Fail-closed: any proxy failure is 503 with
  * no detail; the API itself 404s outside staging/production.
  */
+import { logActionError } from "@/lib/action-errors";
+
 export const dynamic = "force-dynamic";
 
 export async function GET() {
@@ -24,7 +26,8 @@ export async function GET() {
       status: res.status,
       headers: { "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" },
     });
-  } catch {
+  } catch (error) {
+    logActionError(error, { action: "stagingAttestationRoute" });
     return Response.json(
       { error: "Staging attestation unavailable" },
       { status: 503, headers: { "Cache-Control": "private, no-store" } }
