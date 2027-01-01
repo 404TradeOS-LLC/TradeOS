@@ -26,7 +26,7 @@ const LOCATION_SUFFIX = /^(?:([a-z][a-z .'-]{0,72})\s+county,\s*)?([a-z][a-z ]{1
 // Jan 1). City names are capitalized words; the state must still
 // resolve, so "roofing, IN" style fragments stay out via the caller
 // requiring a code/permit context or a bare-location reply.
-const CITY_LOCATION_SUFFIX = /^([A-Z][a-z]+(?:[ .'-][A-Z][a-z]+){0,3}),\s*([a-z][a-z ]{1,23})[?!.]*$/;
+const CITY_LOCATION_SUFFIX = /^([A-Z][a-z]+(?:[ .'-][A-Z][a-z]+){0,3}),\s*([A-Za-z][A-Za-z ]{1,23})[?!.]*$/;
 
 export interface ParsedLocation {
   state: string;

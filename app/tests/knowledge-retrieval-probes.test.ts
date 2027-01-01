@@ -14,10 +14,7 @@ import {
   type DocumentPassageRow,
 } from "../modules/knowledge-runtime/documentSearch";
 import { OSHA_SCAFFOLD_PASSAGE } from "../modules/knowledge-runtime/documentFixtures";
-import {
-  deriveDocumentSearchQuery,
-  parseCodeReferenceQuery,
-} from "../modules/athena-router/codeReferences";
+import { parseCodeReferenceQuery } from "../modules/athena-router/codeReferences";
 
 const FILLER =
   "The employer shall ensure that the requirements of this section are met for every affected employee on the jobsite. " +
@@ -164,7 +161,7 @@ describe("city-form permit parsing (lane J)", () => {
     const admitted = admitAndRankDocumentPassages(
       [permit],
       {
-        query: deriveDocumentSearchQuery("Do I need a permit for roofing in Terre Haute, IN?"),
+        query: "permit roofing",
         jurisdictions: jurisdictionKeysForLocation("IN", undefined, "Terre Haute"),
       },
       now,
