@@ -33,6 +33,25 @@ test("the version 2 write keeps its shipped shape: complete draft minus dormant 
   assert.equal(write.companyName, "Acme");
 });
 
+test("D10 estimator default: blank by default, persisted values merge, v3 sends only changed estimator keys", () => {
+  const blank = mergeTradeOsSettingsDraft({});
+  assert.equal(blank.estimatorName, "");
+  assert.equal(blank.estimatorMobile, "");
+  assert.equal(blank.estimatorEmail, "");
+
+  const saved = mergeTradeOsSettingsDraft({
+    estimatorName: "Demo Estimator",
+    estimatorMobile: "812-555-0111",
+    estimatorEmail: "estimator@example.com",
+  });
+  assert.equal(saved.estimatorName, "Demo Estimator");
+  // Clearing the name (no Estimator block) is a real changed key, not an omission.
+  const cleared = { ...saved, estimatorName: "" };
+  assert.deepEqual(buildOrganizationSettingsWrite(cleared, saved, 3), { estimatorName: "" });
+  const edited = { ...saved, estimatorMobile: "812-555-0122" };
+  assert.deepEqual(buildOrganizationSettingsWrite(edited, saved, 3), { estimatorMobile: "812-555-0122" });
+});
+
 test("old and unrecognized API write contracts retain the complete draft", () => {
   const saved = mergeTradeOsSettingsDraft({});
   const draft = mergeTradeOsSettingsDraft({ aiProvider: "OpenAI", autoEstimate: true });

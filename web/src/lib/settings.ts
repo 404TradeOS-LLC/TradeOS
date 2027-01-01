@@ -23,6 +23,11 @@ export interface TradeOsSettingsDraft {
   typography: string;
   pdfAppearance: string;
   emailSignature: string;
+  /** D10 document estimator default (name + mobile + email). Blank name
+   * = no Estimator block; backend stores these in the settings JSON. */
+  estimatorName: string;
+  estimatorMobile: string;
+  estimatorEmail: string;
   proposalStyle: string;
   invoiceStyle: string;
   contractStyle: string;
@@ -130,6 +135,9 @@ export const defaultTradeOsSettingsDraft: TradeOsSettingsDraft = {
   typography: "Geist Sans",
   pdfAppearance: "High contrast",
   emailSignature: "",
+  estimatorName: "",
+  estimatorMobile: "",
+  estimatorEmail: "",
   proposalStyle: "Modern",
   invoiceStyle: "Compact",
   contractStyle: "Formal",
