@@ -323,6 +323,45 @@ export function isElectricalTransitionPassage(
   return isoDatePart(now.toISOString())! < ELECTRICAL_TRANSITION_GOVERNS_UNTIL;
 }
 
+/**
+ * Governing Indiana electrical edition (data audit Jan 1, 2027):
+ * IDHS lists 675 IAC 17-1.8 (2009 Indiana Electrical Code, 2008 NEC)
+ * "Currently in Effect" effective 2009-08-26 and 675 IAC 17-1.9
+ * (2026 edition, 2023 NEC) effective 2027-05-17. The published corpus
+ * carried only the incoming 17-1.9 passages, so Athena could warn
+ * about the transition without citing today's governing edition.
+ * Link-only metadata records for 17-1.8 are citable as Current
+ * (governing) before the cutover when their check clock is fresh,
+ * and stale on/after it — the mirror image of the transition rule.
+ */
+export const ELECTRICAL_GOVERNING_EFFECTIVE_FROM = "2009-08-26";
+export const ELECTRICAL_GOVERNING_LABEL =
+  "Current — governing edition: 2009 Indiana Electrical Code (675 IAC 17-1.8, IDHS) until 2027-05-17";
+export const ELECTRICAL_GOVERNING_EXPIRED_LABEL =
+  "Stale — 2009 Indiana Electrical Code (675 IAC 17-1.8) superseded 2027-05-17; see 675 IAC 17-1.9";
+
+export function isGoverningElectricalPassage(
+  row: { title?: string | null; effectiveFrom?: string | null },
+): boolean {
+  if (!row.title || !/^675 IAC 17-1\.8-/.test(row.title)) return false;
+  const effective = isoDatePart(row.effectiveFrom);
+  return effective !== null && effective <= ELECTRICAL_GOVERNING_EFFECTIVE_FROM;
+}
+
+/** LSA #26-128 amendment metadata: effective on/after 2026-11-27. */
+export const PLUMBING_AMENDMENT_LABEL =
+  "Current — Indiana Plumbing Code as amended by LSA #26-128 (effective 2026-11-27)";
+
+export function isPlumbingAmendmentPassage(
+  row: { title?: string | null; effectiveFrom?: string | null },
+): boolean {
+  if (!row.title || !/^675 IAC 16-1\.4-/.test(row.title) || !row.title.includes("LSA #26-128")) {
+    return false;
+  }
+  const effective = isoDatePart(row.effectiveFrom);
+  return effective !== null && effective >= PLUMBING_LSA_26_128_EFFECTIVE_FROM;
+}
+
 /** Plumbing row whose effective interval is unknown: unverified, not stale. */
 export function isUndatedPlumbingPassage(
   row: { title?: string | null; effectiveFrom?: string | null },
@@ -351,6 +390,18 @@ export function freshnessForPassage(row: DocumentPassageRow, now: Date): Documen
     return {
       status: "stale",
       label: SUPERSEDED_PLUMBING_LABEL,
+      lastVerified: isoDatePart(row.sourceCheckedAt),
+      supersededByRevisionId: row.supersededByRevisionId,
+    };
+  }
+  if (
+    row.publicationState !== "superseded" &&
+    isGoverningElectricalPassage(row) &&
+    isoDatePart(now.toISOString())! >= ELECTRICAL_TRANSITION_GOVERNS_UNTIL
+  ) {
+    return {
+      status: "stale",
+      label: ELECTRICAL_GOVERNING_EXPIRED_LABEL,
       lastVerified: isoDatePart(row.sourceCheckedAt),
       supersededByRevisionId: row.supersededByRevisionId,
     };
@@ -406,7 +457,11 @@ export function freshnessForPassage(row: DocumentPassageRow, now: Date): Documen
   }
   return {
     status: "current",
-    label: "Current",
+    label: isGoverningElectricalPassage(row)
+      ? ELECTRICAL_GOVERNING_LABEL
+      : isPlumbingAmendmentPassage(row)
+        ? PLUMBING_AMENDMENT_LABEL
+        : "Current",
     lastVerified: isoDatePart(row.sourceCheckedAt),
     supersededByRevisionId: null,
   };

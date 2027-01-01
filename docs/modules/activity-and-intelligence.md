@@ -163,3 +163,5 @@ document's shipped-behavior claims are otherwise unchanged.
 DATA-1 (2027-01-01): Athena/AI estimate pricing carries the Costbook `priced` flag; an unpriced source (no priced component, incl. subcontractor-only) warns in the draft and is refused at apply by the Estimate Engine — never saved as $0.
 
 UX-2 (2027-01-01): knowledge freshness panel counts include passage-level overrides (plumbing stale, electrical unverified), matching citation labels.
+
+Note (2027-01-01, data audit lane K): governing-edition link-only metadata staged in `knowledge-manifests/indiana-governing/` (675 IAC 17-1.8 governing until 2027-05-17 per IDHS, 17-1.9 incoming transition, LSA #26-128 plumbing amendment effective 2026-11-27); excluded from batch-all, staging-only, production publish pending Billy batched approval. Runtime freshness labels governing/amendment records Current before cutover/amendment scope and stale after cutover; no code text reproduced, nothing published by this change.

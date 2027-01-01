@@ -263,6 +263,18 @@ Source dates untouched,
 nothing marked fresh or published; normal freshness applies
 on/after 2027-05-17.
 
+Governing-edition evidence (2027-01-01, data audit lane K): IDHS
+re-verified — 675 IAC 17-1.8 (2009 edition) Currently in Effect,
+17-1.9 effective 2027-05-17; LSA #26-128 plumbing amendment filed
+2026-10-28, effective 2026-11-27. Link-only metadata manifest
+`knowledge-manifests/indiana-governing/` (3 documents / 5 passages,
+excluded from batch-all, staging-only; production publish pending
+Billy batched approval) makes the governing edition citable as
+Current before cutover and stale on/after it, and the plumbing
+amendment citable as Current; no code text reproduced. Runtime
+labels + stats SQL mirror in `documentSearch.ts`/`documentStats.ts`
+with cutover tests both sides. Nothing published by this change.
+
 ## Dark-gate clearance fixes (2026-12-29, rebased 2026-12-30)
 
 A1/A2 messaging portal scope, B1 dispute RLS, C1 discount clamp, D1

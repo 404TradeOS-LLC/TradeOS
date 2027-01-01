@@ -241,3 +241,5 @@ document's shipped-behavior claims are otherwise unchanged.
 DATA-1 (2027-01-01): structured-estimator draft lines carry `costBreakdown.priced`; unpriced Costbook sources warn and cannot apply (Estimate Engine refuses), instead of landing as $0 lines.
 
 ARCH-1 (2027-01-01): governed Athena estimate actions remain scaffolding-unwired; the flag enables no journey until a caller is wired and staging-proven.
+
+Note (2027-01-01, data audit lane K): governing-edition link-only metadata staged in `knowledge-manifests/indiana-governing/` (675 IAC 17-1.8 governing until 2027-05-17 per IDHS, 17-1.9 incoming transition, LSA #26-128 plumbing amendment effective 2026-11-27); excluded from batch-all, staging-only, production publish pending Billy batched approval. Runtime freshness labels governing/amendment records Current before cutover/amendment scope and stale after cutover; no code text reproduced, nothing published by this change.
