@@ -116,9 +116,39 @@ export const settingsSections: SettingsSectionDefinition[] = [
     description: "Branding and document defaults live in Brand Studio — one BrandProfile editor, not two.",
     summary: "Link to Brand Studio.",
     icon: Palette,
-    keywords: ["branding", "logo", "colors", "typography", "documents", "pdf", "proposal style", "invoice style"],
+    keywords: ["branding", "logo", "colors", "typography", "documents", "pdf", "proposal style", "invoice style", "estimator"],
     stats: [],
     cards: [
+      {
+        kind: "fields",
+        id: "brand-documents-estimator",
+        title: "Document Estimator",
+        description: "Default Estimator block (name, mobile, email) on proposals, contracts, and invoices. Leave the name blank for no block. Proposals and contracts keep the estimator recorded when sent or created; invoices and older documents without a recorded estimator show the current default when re-rendered.",
+        columns: 2,
+        fields: [
+          field({
+            key: "estimatorName",
+            kind: "text",
+            label: "Estimator name",
+            description: "Printed under the Estimator heading. Blank means no Estimator block.",
+            keywords: ["estimator", "name"],
+          }),
+          field({
+            key: "estimatorMobile",
+            kind: "text",
+            label: "Estimator mobile",
+            description: "Mobile number printed under the estimator name.",
+            keywords: ["estimator", "mobile", "phone"],
+          }),
+          field({
+            key: "estimatorEmail",
+            kind: "text",
+            label: "Estimator email",
+            description: "Email printed under the estimator mobile.",
+            keywords: ["estimator", "email"],
+          }),
+        ],
+      },
       {
         kind: "links",
         id: "brand-studio-link",
