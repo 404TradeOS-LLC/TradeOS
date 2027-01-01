@@ -123,7 +123,7 @@ export const settingsSections: SettingsSectionDefinition[] = [
         kind: "fields",
         id: "brand-documents-estimator",
         title: "Document Estimator",
-        description: "Default Estimator block (name, mobile, email) on proposals, contracts, and invoices. Leave the name blank for no block. Documents freeze this at issue, so later changes never rewrite an issued document.",
+        description: "Default Estimator block (name, mobile, email) on proposals, contracts, and invoices. Leave the name blank for no block. Proposals and contracts freeze this at issue, so later changes never rewrite them; invoices use the current default.",
         columns: 2,
         fields: [
           field({
