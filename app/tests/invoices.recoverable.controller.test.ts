@@ -1,9 +1,10 @@
 import type { Request, Response } from "express";
 
 const mockCreate = jest.fn();
+const mockSend = jest.fn();
 const mockSession = jest.fn();
 jest.mock("../modules/invoices/service", () => ({
-  InvoicesService: jest.fn().mockImplementation(() => ({ createWithIdempotency: mockCreate })),
+  InvoicesService: jest.fn().mockImplementation(() => ({ createWithIdempotency: mockCreate, send: mockSend })),
 }));
 jest.mock("../db/client", () => ({ basePrisma: {} }));
 jest.mock("../db/requestSession", () => ({
@@ -59,4 +60,32 @@ test("missing key cannot open a transaction", async () => {
   req.headers = {};
   await expect(invoicesController.createRecoverable(req, response())).rejects.toThrow();
   expect(mockSession).not.toHaveBeenCalled();
+});
+
+test("FLOW-1: send responds only after its tenant-scoped transaction commits", async () => {
+  const req = request() as unknown as Request & { params: Record<string, string> };
+  req.params = { id: "invoice-1" };
+  const res = response();
+  mockSend.mockResolvedValue({ id: "invoice-1", status: "sent" });
+  mockSession.mockImplementation(async (_client, auth, operation) => {
+    expect(auth).toMatchObject({ orgId: "org-1", userId: "user-1" });
+    const result = await operation();
+    // The response must not be written inside the transaction: a
+    // commit failure after this point must surface as an error, not
+    // a success ack followed by a rollback.
+    expect(res.json).not.toHaveBeenCalled();
+    return result;
+  });
+  await invoicesController.send(req, res);
+  expect(mockSend).toHaveBeenCalledWith("invoice-1", "org-1", "user-1", "admin");
+  expect(res.json).toHaveBeenCalledWith({ id: "invoice-1", status: "sent" });
+});
+
+test("FLOW-1: a send commit failure rejects instead of acking success", async () => {
+  const req = request() as unknown as Request & { params: Record<string, string> };
+  req.params = { id: "invoice-1" };
+  const res = response();
+  mockSession.mockRejectedValue(new Error("commit failed"));
+  await expect(invoicesController.send(req, res)).rejects.toThrow("commit failed");
+  expect(res.json).not.toHaveBeenCalled();
 });

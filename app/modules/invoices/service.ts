@@ -253,41 +253,47 @@ export class InvoicesService {
    */
   async update(input: UpdateInvoiceInput): Promise<InvoiceDTO & { lineItems: InvoiceLineItemDTO[] }> {
     assertInvoiceWriteAccess(input.actorRole);
+    // DATA-3: the whole edit runs in one transaction under the project
+    // billing lock + invoice row lock, and every check reads the row
+    // after the locks — a concurrent send/void/payment/edit serializes
+    // instead of interleaving between the draft check and the write.
+    return runInDatabaseTransaction(basePrisma, async () => {
+    await this.lockProjectAndInvoiceForBilling(input.id, input.orgId);
     const row = await this.findOrThrow(input.id, input.orgId);
     if (row.status !== "draft") throw new ApiError(409, `Invoice ${input.id} cannot be edited once it leaves draft`);
-    const newLines = input.lineItems;
-    if (newLines === undefined && input.dueDate === undefined && input.notes === undefined) {
+    const rawLines = input.lineItems;
+    if (rawLines === undefined && input.dueDate === undefined && input.notes === undefined) {
       throw new ApiError(400, "Nothing to update on this invoice");
     }
-    if (newLines !== undefined) {
+    if (rawLines !== undefined) {
       if (row.estimateId) {
         throw new ApiError(409, `Invoice ${input.id} is priced from an estimate and its lines cannot be edited directly`);
       }
       if (row.type === "progress") {
         throw new ApiError(409, `Invoice ${input.id} is a progress invoice and its scaled lines cannot be edited directly`);
       }
-      if (newLines.length === 0) throw new ApiError(400, "Invoice requires at least one line item");
+      if (rawLines.length === 0) throw new ApiError(400, "Invoice requires at least one line item");
     }
-    assertFiniteLineItems(newLines);
-    if (newLines !== undefined) {
+    assertFiniteLineItems(rawLines);
+    // DATA-2: one cent normalization feeds the milestone check, the
+    // billing-cap check, the header amount, and the persisted lines.
+    const normalized = rawLines !== undefined ? normalizeManualLineItems(rawLines) : null;
+    const newLines = normalized?.lineItems;
+    if (normalized) {
       // S102: a milestone-linked draft bills the frozen milestone amount.
       // Line edits that keep that exact total (e.g. a description fix) are
       // fine; changing the amount would leave the milestone balance
       // permanently unreconciled, so refuse before touching any lines.
-      const editedAmount = roundCurrency(
-        newLines.reduce((sum, li) => sum + (li.lineTotal ?? li.quantity * li.unitPrice), 0),
-      );
-      await this.assertMilestoneAmount(row, editedAmount);
+      await this.assertMilestoneAmount(row, normalized.amount);
     }
     // Cumulative billing cap: a line edit may not push cumulative
     // invoicing past estimate/contract + approved change orders without
-    // the same explicit override create() requires. Checked before any
-    // line is touched, so a refused edit leaves the draft intact.
+    // the same explicit override create() requires. Checked under the
+    // project lock, before any line is touched, so a refused edit
+    // leaves the draft intact and concurrent edits cannot both pass
+    // against the same prior-billed sum.
     let capOverride: (BillingCapEvaluation & { reason: string }) | null = null;
-    if (newLines !== undefined) {
-      const editedAmount = roundCurrency(
-        newLines.reduce((sum, li) => sum + (li.lineTotal ?? li.quantity * li.unitPrice), 0),
-      );
+    if (normalized) {
       capOverride = await this.assertWithinBillingCap({
         orgId: input.orgId,
         projectId: row.projectId,
@@ -298,7 +304,7 @@ export class InvoicesService {
           estimateId: row.estimateId ?? undefined,
           proposalId: row.proposalId ?? undefined,
         }),
-        invoiceCents: dollarsToBillingCents(editedAmount) ?? 0,
+        invoiceCents: dollarsToBillingCents(normalized.amount) ?? 0,
         excludeInvoiceId: row.id,
         existingOverrideOverageCents:
           row.billingCapOverrideOverageCents != null ? Number(row.billingCapOverrideOverageCents) : null,
@@ -311,31 +317,19 @@ export class InvoicesService {
     let subtotal = Number(row.subtotal);
     let taxPct = Number(row.taxPct);
     let taxAmount = Number(row.taxAmount);
-    if (newLines !== undefined) {
+    if (normalized) {
       // Same direct-line pricing as create(): no estimate, no tax.
-      amount = roundCurrency(newLines.reduce((sum, li) => sum + (li.lineTotal ?? li.quantity * li.unitPrice), 0));
+      amount = normalized.amount;
       taxPct = 0;
       taxAmount = 0;
       subtotal = amount;
-      await prisma.invoiceLineItem.deleteMany({ where: { invoiceId: row.id } });
-      await prisma.invoiceLineItem.createMany({
-        data: newLines.map((li, index) => ({
-          invoiceId: row.id,
-          description: li.description,
-          quantity: li.quantity,
-          unitOfMeasure: li.unitOfMeasure,
-          unitPrice: li.unitPrice,
-          lineTotal: li.lineTotal ?? roundCurrency(li.quantity * li.unitPrice),
-          sortOrder: index,
-        })),
-      });
     }
 
     const data: {
       amount?: number; subtotal?: number; taxPct?: number; taxAmount?: number;
       dueDate?: Date | null; notes?: string | null;
     } & Partial<ReturnType<typeof billingCapOverrideColumns>> = {};
-    if (newLines !== undefined) {
+    if (normalized) {
       data.amount = amount;
       data.subtotal = subtotal;
       data.taxPct = taxPct;
@@ -344,8 +338,29 @@ export class InvoicesService {
     }
     if (input.dueDate !== undefined) data.dueDate = toValidDueDate(input.dueDate) ?? null;
     if (input.notes !== undefined) data.notes = normalizeInvoiceNotes(input.notes);
-    if (Object.keys(data).length > 0) {
-      await prisma.invoice.update({ where: { id: row.id }, data });
+    // Conditional header write first: if the invoice left draft despite
+    // the locks (a writer outside the lock idiom), zero rows match and
+    // the transaction rolls back before any line is replaced.
+    const header = await prisma.invoice.updateMany({
+      where: { id: row.id, status: "draft", project: input.orgId ? { orgId: input.orgId } : undefined },
+      data,
+    });
+    if (header.count !== 1) {
+      throw new ApiError(409, `Invoice ${input.id} cannot be edited once it leaves draft`);
+    }
+    if (newLines !== undefined) {
+      await prisma.invoiceLineItem.deleteMany({ where: { invoiceId: row.id } });
+      await prisma.invoiceLineItem.createMany({
+        data: newLines.map((li, index) => ({
+          invoiceId: row.id,
+          description: li.description,
+          quantity: li.quantity,
+          unitOfMeasure: li.unitOfMeasure,
+          unitPrice: li.unitPrice,
+          lineTotal: li.lineTotal,
+          sortOrder: index,
+        })),
+      });
     }
     await this.recordDeliveryEvent({
       orgId: input.orgId ?? row.project.orgId ?? undefined,
@@ -369,6 +384,7 @@ export class InvoicesService {
       });
     }
     return this.getById(row.id, input.orgId);
+    });
   }
 
   async listByProject(projectId: string, orgId?: string): Promise<InvoiceDTO[]> {
@@ -629,6 +645,14 @@ export class InvoicesService {
 
   async send(id: string, orgId?: string, actorUserId?: string, actorRole?: string): Promise<InvoiceDTO> {
     assertInvoiceWriteAccess(actorRole);
+    // DATA-3: one transaction under the project billing lock + invoice
+    // row lock. The draft check, milestone/cap checks, amount, lines,
+    // status transition, and outbox payload all read/write the same
+    // locked state — a concurrent edit cannot change the issued amount
+    // after the checks, and the email can never disagree with the
+    // invoice it announces.
+    return runInDatabaseTransaction(basePrisma, async () => {
+    await this.lockProjectAndInvoiceForBilling(id, orgId);
     const row = await this.findOrThrow(id, orgId);
     if (row.status !== "draft") throw new ApiError(409, `Invoice ${id} has already been sent`);
     // S102: never send a milestone-linked invoice at other than the frozen
@@ -639,7 +663,8 @@ export class InvoicesService {
     // cap) must not go to the customer over the cap. An override recorded
     // at create/edit covers its authorized overage; anything beyond it
     // refuses here — void and recreate with an override reason, or void
-    // the invoice that consumed the cap.
+    // the invoice that consumed the cap. Under the project lock, so the
+    // prior-billed sum cannot move between check and transition.
     await this.assertWithinBillingCap({
       orgId: orgId ?? row.project.orgId ?? "",
       projectId: row.projectId,
@@ -671,6 +696,13 @@ export class InvoicesService {
       if (error instanceof DocumentEmailNotConfiguredError) throw new ApiError(503, error.message);
       throw error;
     }
+    // Lines read under the same locks, before the transition: the
+    // outbox payload is built from exactly the state being issued.
+    const lineItems = await prisma.invoiceLineItem.findMany({
+      where: { invoiceId: row.id },
+      orderBy: { sortOrder: "asc" },
+      select: { description: true, lineTotal: true },
+    });
     const sentAt = new Date();
     const updated = await prisma.invoice.updateMany({
       where: { id, status: "draft", project: orgId ? { orgId } : undefined },
@@ -678,18 +710,13 @@ export class InvoicesService {
     });
     if (updated.count !== 1) throw new ApiError(409, `Invoice ${id} has already been sent`);
     const companyName = await resolveOrganizationCompanyName(effectiveOrgId);
-    const lineItems = await prisma.invoiceLineItem.findMany({
-      where: { invoiceId: row.id },
-      orderBy: { sortOrder: "asc" },
-      select: { description: true, lineTotal: true },
-    });
     const capped = capDocumentEmailLines(
       lineItems.map((line) => ({
         description: line.description,
         amountLabel: formatDocumentCurrency(Number(line.lineTotal)),
       })),
     );
-    // Atomic with the status transition (same request transaction): if the
+    // Atomic with the status transition (same transaction): if the
     // enqueue fails, the whole send rolls back and the invoice stays draft.
     const outbox = await enqueueDocumentEmail({
       kind: "invoice_sent",
@@ -723,6 +750,7 @@ export class InvoicesService {
       },
     });
     return this.getById(row.id, orgId);
+    });
   }
 
   /**
@@ -815,12 +843,22 @@ export class InvoicesService {
 
   async markPaid(id: string, orgId?: string, actorUserId?: string, actorRole?: string): Promise<InvoiceDTO> {
     assertInvoiceWriteAccess(actorRole);
+    // DATA-3/FLOW-1 scope: locked, conditional transition in one
+    // transaction — a concurrent void/payment/edit serializes, and the
+    // status check reads the row the write transitions.
+    return runInDatabaseTransaction(basePrisma, async () => {
+    await this.lockProjectAndInvoiceForBilling(id, orgId);
     const row = await this.findOrThrow(id, orgId);
     // partially_paid is included: a portal part-payment (S103) sets that
     // raw status, and the remainder must stay closable by staff exactly
     // like a sent/viewed/overdue balance (audit Dec 27, invoices §5.1).
-    if (!["sent", "viewed", "overdue", "partially_paid"].includes(row.status)) throw new ApiError(409, `Invoice ${id} cannot be marked paid from status ${row.status}`);
-    const updated = await prisma.invoice.update({ where: { id }, data: { status: "paid", paidAt: new Date() } });
+    const payableStatuses = ["sent", "viewed", "overdue", "partially_paid"];
+    if (!payableStatuses.includes(row.status)) throw new ApiError(409, `Invoice ${id} cannot be marked paid from status ${row.status}`);
+    const updated = await prisma.invoice.updateMany({
+      where: { id, status: { in: payableStatuses }, project: orgId ? { orgId } : undefined },
+      data: { status: "paid", paidAt: new Date() },
+    });
+    if (updated.count !== 1) throw new ApiError(409, `Invoice ${id} cannot be marked paid from status ${row.status}`);
     await this.recordDeliveryEvent({
       orgId: orgId ?? row.project.orgId ?? undefined,
       invoiceId: row.id,
@@ -830,7 +868,8 @@ export class InvoicesService {
       recipientEmail: row.project.customer?.email ?? null,
       metadata: { previousStatus: row.status, newStatus: "paid", invoiceNumber: row.invoiceNumber },
     });
-    return this.getById(updated.id, orgId);
+    return this.getById(row.id, orgId);
+    });
   }
 
   async recordPaidEvent(input: {
@@ -1047,8 +1086,12 @@ export class InvoicesService {
 
   private async resolveLineItems(input: CreateInvoiceInput, type: string, proposalFinalPrice?: unknown): Promise<InvoicePricing> {
     if (input.lineItems && input.lineItems.length > 0) {
-      const amount = roundCurrency(input.lineItems.reduce((sum, li) => sum + (li.lineTotal ?? li.quantity * li.unitPrice), 0));
-      return { lineItems: input.lineItems, amount, taxPct: 0, taxAmount: 0 };
+      // DATA-2 (Jan 1 audit): normalize each line to cents once and sum
+      // those exact values. Rounding the aggregate of raw products for
+      // the header while persisting per-line rounded totals mis-footed
+      // the invoice (3 x 0.3333 x $10 -> $10.00 header, $9.99 lines).
+      const normalized = normalizeManualLineItems(input.lineItems);
+      return { lineItems: normalized.lineItems, amount: normalized.amount, taxPct: 0, taxAmount: 0 };
     }
     if (!input.estimateId) return { lineItems: [], amount: 0, taxPct: 0, taxAmount: 0 };
 
@@ -1402,6 +1445,35 @@ export class InvoicesService {
   }
 
   /**
+   * DATA-3 (Jan 1 audit): serialize edit/send/mark-paid against every
+   * other billing writer on the project. Lock order is project row
+   * first (same as create's cap serialization), then the invoice row
+   * (the row void/payment writers lock) — so an edit, a send, a void,
+   * and a payment on one invoice can never interleave between the
+   * status/amount read and the write. Callers must already be inside
+   * a transaction (they wrap in runInDatabaseTransaction); the locks
+   * hold to commit. No-op only where the client has no raw query
+   * surface (unit-test doubles), never in production.
+   */
+  private async lockProjectAndInvoiceForBilling(invoiceId: string, orgId?: string): Promise<void> {
+    if (typeof prisma.$queryRaw !== "function") return;
+    await prisma.$queryRaw(Prisma.sql`
+      SELECT p.id FROM projects p
+      JOIN invoices i ON i.project_id = p.id
+      WHERE i.id = ${invoiceId}::uuid
+      ${orgId ? Prisma.sql`AND p.org_id = ${orgId}::uuid` : Prisma.empty}
+      FOR UPDATE OF p
+    `);
+    await prisma.$queryRaw(Prisma.sql`
+      SELECT i.id FROM invoices i
+      JOIN projects p ON p.id = i.project_id
+      WHERE i.id = ${invoiceId}::uuid
+      ${orgId ? Prisma.sql`AND p.org_id = ${orgId}::uuid` : Prisma.empty}
+      FOR UPDATE OF i
+    `);
+  }
+
+  /**
    * Serialize concurrent invoice creates on the same change orders.
    * Follows the estimate-engine lock idiom (`lockEstimateForMutation`):
    * the rows are locked inside the create transaction before the remaining
@@ -1476,6 +1548,27 @@ interface InvoicePricing {
 
 function roundCurrency(value: number): number {
   return Math.round((value + Number.EPSILON) * 100) / 100;
+}
+
+/**
+ * DATA-2: the single normalization point for manual invoice lines.
+ * A supplied lineTotal (progress-scaler residual lines are already
+ * cent-exact) is kept, cent-rounded; an omitted one is derived from
+ * quantity x unitPrice and cent-rounded. The header amount is the
+ * integer-cent sum of those exact persisted line totals, so header,
+ * lines, milestone check, and billing-cap check can never disagree
+ * by rounding. Invoices stay cent-exact.
+ */
+function normalizeManualLineItems(lineItems: InvoiceLineItemInput[]): {
+  lineItems: InvoiceLineItemInput[];
+  amount: number;
+} {
+  const normalized = lineItems.map((li) => ({
+    ...li,
+    lineTotal: roundCurrency(li.lineTotal ?? li.quantity * li.unitPrice),
+  }));
+  const amountCents = normalized.reduce((sum, li) => sum + Math.round(li.lineTotal * 100), 0);
+  return { lineItems: normalized, amount: amountCents / 100 };
 }
 
 // The HTTP controller's zod schemas reject NaN, but the service is also

@@ -2,6 +2,12 @@ import { Request, Response } from "express";
 
 const updateMock = jest.fn();
 
+jest.mock("../db/client", () => ({ basePrisma: {} }));
+jest.mock("../db/requestSession", () => ({
+  // FLOW-1: writes run inside commitBeforeResponse's session; unit
+  // tests pass the operation straight through.
+  runWithDatabaseSession: (_client: unknown, _auth: unknown, operation: () => unknown) => operation(),
+}));
 jest.mock("../modules/invoices/service", () => ({
   InvoicesService: jest.fn().mockImplementation(() => ({
     update: updateMock,
