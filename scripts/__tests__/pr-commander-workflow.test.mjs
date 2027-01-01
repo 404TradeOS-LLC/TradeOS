@@ -343,3 +343,25 @@ test("the CLI --pr snapshot requests the PR body too", () => {
   );
   assert.match(cli, /"statusCheckRollup", "body",/);
 });
+
+test("aggregate step copies every sibling module pr-commander-lib imports", () => {
+  // aggregate.mjs runs from $RUNNER_TEMP and imports the copied library;
+  // a sibling import missing from the copy (review-verdict.mjs, added by
+  // #1835) fails every PR with ERR_MODULE_NOT_FOUND.
+  const lib = fs.readFileSync(
+    new URL("../../scripts/pr-commander-lib.mjs", import.meta.url),
+    "utf8"
+  );
+  const siblings = [...lib.matchAll(/from\s+"\.\/([\w.-]+\.mjs)"/g)].map(
+    (m) => m[1]
+  );
+  assert.ok(siblings.length > 0, "expected sibling imports in the library");
+  const copy = workflow.match(/cp scripts\/pr-commander-lib\.mjs[^\n]*/);
+  assert.ok(copy, "expected the aggregate library copy line");
+  for (const sibling of siblings) {
+    assert.ok(
+      copy[0].includes(`scripts/${sibling}`),
+      `aggregate copy must include scripts/${sibling}`
+    );
+  }
+});

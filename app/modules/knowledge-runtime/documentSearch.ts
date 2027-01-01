@@ -35,6 +35,7 @@
  * citation becomes "Stale — last verified YYYY-MM-DD". A failed check
  * does not advance the clock.
  */
+import { createHash } from "node:crypto";
 import { Prisma } from "../../generated/prisma/client";
 import { prisma } from "../../db/client";
 
@@ -197,18 +198,23 @@ export interface DocumentSearchInput {
  * way the corpus keys are spelled: uppercase, non-alphanumerics to
  * hyphens ("Vigo" -> "US-IN-VIGO").
  */
-export function jurisdictionKeysForLocation(stateCode: string, county?: string): string[] {
+export function jurisdictionKeysForLocation(stateCode: string, county?: string, city?: string): string[] {
   const state = stateCode.trim().toUpperCase();
   const keys = ["US", `US-${state}`];
-  if (county) {
-    const local = county
+  // County and city keys share the US-<STATE>-<LOCAL> shape the corpus
+  // uses ("US-IN-VIGO", "US-IN-TERRE-HAUTE"); a city-form question
+  // ("permit in Terre Haute, IN") must admit its municipal passages
+  // without admitting every other Indiana city's (data audit Jan 1).
+  for (const localName of [county, city]) {
+    if (!localName) continue;
+    const local = localName
       .trim()
       .toUpperCase()
       .replace(/[^A-Z0-9]+/g, "-")
       .replace(/^-+|-+$/g, "");
     if (local) keys.push(`US-${state}-${local}`);
   }
-  return keys;
+  return [...new Set(keys)];
 }
 
 export interface DocumentSearchResult {
@@ -549,6 +555,119 @@ export function snippetForPassage(bodyText: string, terms: string[], maxLength: 
   const suffix = provisionalEnd < normalized.length ? "…" : "";
   const end = Math.min(normalized.length, start + maxLength - prefix.length - suffix.length);
   return `${prefix}${normalized.slice(start, end)}${suffix}`;
+}
+
+/**
+ * Quotable excerpt for a long public-regulation passage (data audit
+ * Jan 1, 2027: 4,045 of 9,227 committed passages exceed the 500-char
+ * fact bound, so the provider dropped them and natural probes
+ * surfaced a quotable candidate only 1 time in 8). Instead of
+ * dropping the passage, split the normalized body at subsection /
+ * sentence boundaries and keep the contiguous window (<= the fact
+ * bound) covering the most query terms. The excerpt is an exact
+ * substring of the normalized body — never paraphrased, never
+ * reordered — and carries locator integrity: the source locator is
+ * suffixed "(excerpt)" and `passageSha256` is recomputed with the
+ * importer's formula over the excerpt locator + text, so a claim
+ * built on it hashes the exact words quoted, not the parent body.
+ * The parent passage id/revision stay on the row: the excerpt is a
+ * view of that passage, not a new corpus row, and nothing is
+ * republished. Manufacturer/other guidance is excluded — excerpting
+ * rights-sensitive text is a separate decision. Returns the row
+ * unchanged when already quotable, null when no window matches.
+ */
+const EXCERPTABLE_AUTHORITY_KINDS: ReadonlySet<DocumentAuthorityKind> = new Set([
+  "regulation",
+  "amendment",
+  "ordinance",
+  "agency-guidance",
+]);
+
+function excerptSegments(normalized: string): { start: number; end: number }[] {
+  // Boundaries: sentence ends and subsection markers ("(a)", "(1)",
+  // "(i)") that begin a new regulatory subsection. Segments tile the
+  // body exactly, so any contiguous join is an exact substring.
+  const cuts = new Set<number>([0, normalized.length]);
+  for (const match of normalized.matchAll(/[.;:]\s+(?=[A-Z(])/g)) {
+    cuts.add((match.index ?? 0) + match[0].length);
+  }
+  for (const match of normalized.matchAll(/\s+(?=\([a-z0-9]{1,3}\)\s)/g)) {
+    cuts.add((match.index ?? 0) + match[0].length);
+  }
+  const sorted = [...cuts].sort((a, b) => a - b);
+  const segments: { start: number; end: number }[] = [];
+  for (let i = 0; i + 1 < sorted.length; i++) {
+    if (sorted[i + 1] > sorted[i]) segments.push({ start: sorted[i], end: sorted[i + 1] });
+  }
+  return segments;
+}
+
+export function excerptPassageForFact(
+  row: DocumentPassageRow,
+  query: string,
+): DocumentPassageRow | null {
+  const normalized = row.bodyText.replace(/\s+/g, " ").trim();
+  if (normalized.length === 0) return null;
+  if (normalized.length <= DOCUMENT_FACT_MAX_BODY_LENGTH) return row;
+  if (!EXCERPTABLE_AUTHORITY_KINDS.has(row.authorityKind)) return null;
+  const terms = documentQueryTerms(query).filter((term) => term.length >= 3);
+  if (terms.length === 0) return null;
+  const lower = normalized.toLowerCase();
+  const termHit = (start: number, end: number) =>
+    terms.filter((term) => lower.slice(start, end).includes(term)).length;
+
+  // Best contiguous segment window within the bound, by distinct
+  // query terms covered, then by density (shorter wins ties).
+  const segments = excerptSegments(normalized);
+  let best: { start: number; end: number; hits: number } | null = null;
+  for (let i = 0; i < segments.length; i++) {
+    for (let j = i; j < segments.length; j++) {
+      const start = segments[i].start;
+      const end = segments[j].end;
+      if (end - start > DOCUMENT_FACT_MAX_BODY_LENGTH) break;
+      const hits = termHit(start, end);
+      if (hits === 0) continue;
+      if (
+        !best ||
+        hits > best.hits ||
+        (hits === best.hits && end - start < best.end - best.start)
+      ) {
+        best = { start, end, hits };
+      }
+    }
+  }
+  let excerpt: string;
+  if (best) {
+    excerpt = normalized.slice(best.start, best.end).trim();
+  } else {
+    // No segment window fits (one subsection longer than the bound):
+    // exact word-boundary window around the first query term.
+    let anchor = -1;
+    for (const term of terms) {
+      const index = lower.indexOf(term);
+      if (index >= 0 && (anchor < 0 || index < anchor)) anchor = index;
+    }
+    if (anchor < 0) return null;
+    let start = Math.max(0, anchor - Math.floor(DOCUMENT_FACT_MAX_BODY_LENGTH / 3));
+    if (start > 0) {
+      const space = normalized.indexOf(" ", start);
+      if (space >= 0 && space < anchor) start = space + 1;
+    }
+    let end = Math.min(normalized.length, start + DOCUMENT_FACT_MAX_BODY_LENGTH);
+    if (end < normalized.length) {
+      const space = normalized.lastIndexOf(" ", end);
+      if (space > start) end = space;
+    }
+    excerpt = normalized.slice(start, end).trim();
+  }
+  if (excerpt.length === 0 || excerpt.length > DOCUMENT_FACT_MAX_BODY_LENGTH) return null;
+  const sourceLocator = `${row.sourceLocator} (excerpt)`;
+  return {
+    ...row,
+    bodyText: excerpt,
+    sourceLocator,
+    passageSha256: createHash("sha256").update(`${sourceLocator}\n${excerpt}`).digest("hex"),
+  };
 }
 
 /**

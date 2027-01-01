@@ -204,7 +204,12 @@ export class CostbookPricingService {
     const ambiguityRefused = (rows: AmbiguityRow[]): boolean => {
       if (!allowCrossSupplier) {
         const supplierIds = new Set(rows.map((row) => row.supplierProduct.supplier.id));
-        return supplierIds.size > 1;
+        if (supplierIds.size > 1) return true;
+        // Single-supplier legacy evidence still refuses mixed comparison
+        // units when the caller named no unit (data audit Jan 1): a
+        // package/roll amount must never win a per-unit lookup by
+        // arriving from the only supplier. Fall through to the unit
+        // check below instead of returning on supplier count alone.
       }
       if (input.unit) return false;
       const comparisonUnits = new Set(rows.flatMap((row) => {

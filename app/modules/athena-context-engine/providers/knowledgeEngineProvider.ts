@@ -4,7 +4,7 @@ import { deriveDocumentSearchQuery, parseCodeReferenceQuery } from "../../athena
 import { KnowledgeRuntimeService } from "../../knowledge-runtime/service";
 import { KnowledgeSearchResult, KnowledgeStats, KnowledgeTrade } from "../../knowledge-runtime/types";
 import {
-  DOCUMENT_FACT_MAX_BODY_LENGTH,
+  excerptPassageForFact,
   jurisdictionKeysForLocation,
   searchDocumentRows,
   type DocumentPassageRow,
@@ -201,7 +201,7 @@ export function createKnowledgeEngineProvider(overrides: Partial<AthenaContextPr
         // so those get scoped once the user answers).
         const location = parseCodeReferenceQuery(query);
         const jurisdictions = location
-          ? jurisdictionKeysForLocation(location.state, location.county)
+          ? jurisdictionKeysForLocation(location.state, location.county, location.city)
           : undefined;
         // AIE-011 (CodeRabbit round on PR #1280): the location scopes
         // the search through the jurisdiction filter only — sending
@@ -223,11 +223,12 @@ export function createKnowledgeEngineProvider(overrides: Partial<AthenaContextPr
           // of the five Athena slots — keep the first five
           // quotable rows in relevance order, then apply the byte
           // budget to those.
+          // Long public-regulation passages excerpt to a quotable
+          // subsection window instead of being dropped (data audit
+          // Jan 1: 43.8% of the corpus exceeds the fact bound).
           const quotable = rows
-            .filter((row) => {
-              const phrase = row.bodyText.replace(/\s+/g, " ").trim();
-              return phrase.length > 0 && phrase.length <= DOCUMENT_FACT_MAX_BODY_LENGTH;
-            })
+            .map((row) => excerptPassageForFact(row, deriveDocumentSearchQuery(query)))
+            .filter((row): row is DocumentPassageRow => row !== null)
             .slice(0, DOCUMENT_RESULT_LIMIT);
           const baseData = { stats, trades, ...(results ? { results } : {}) };
           const kept: DocumentPassageRow[] = [];

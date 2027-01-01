@@ -220,7 +220,11 @@ function selectDiscoveredCandidateTools(
   return toolRegistry
     .discover({ role: actor.role, featureFlags: athenaToolFeatureFlags() })
     .filter((tool) => toolIds.includes(tool.id))
-    .map((tool) => ({ toolId: tool.id, toolVersion: tool.version, summary: tool.description, input: codeQuery ?? mutateRequest?.input ?? (formulaRequest ? { formulaId: formulaRequest.formulaId, inputs: formulaRequest.inputs, inputsConfirmed: formulaRequest.inputsConfirmed } : {}) }));
+    .map((tool) => ({ toolId: tool.id, toolVersion: tool.version, summary: tool.description, input: codeQuery
+          ? // City scopes document retrieval/claims only; the
+            // code-reference tool contract is state/county/topic.
+            { state: codeQuery.state, ...(codeQuery.county ? { county: codeQuery.county } : {}), ...(codeQuery.topic ? { topic: codeQuery.topic } : {}) }
+          : mutateRequest?.input ?? (formulaRequest ? { formulaId: formulaRequest.formulaId, inputs: formulaRequest.inputs, inputsConfirmed: formulaRequest.inputsConfirmed } : {}) }));
 }
 
 export interface AthenaKernelHandleInput {
@@ -552,7 +556,7 @@ export class AthenaKernelService {
           // code-reference turns have a parsed location; other turns
           // stay unscoped.
           ...(codeQuery
-            ? { jurisdictions: jurisdictionKeysForLocation(codeQuery.state, codeQuery.county) }
+            ? { jurisdictions: jurisdictionKeysForLocation(codeQuery.state, codeQuery.county, codeQuery.city) }
             : {}),
         });
         // AIE-020 (C013) — the claim set is serialized on the kernel result,

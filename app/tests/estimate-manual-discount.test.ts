@@ -53,6 +53,7 @@ interface FakeEstimate {
   manualStatedTotal: number | null;
   exclusionsReviewedAt: Date | null;
   priceSourcesReviewedAt: Date | null;
+  priceSourcesReviewedRevision: string | null;
   createdAt: Date;
   lineItems: typeof crowellLines;
 }
@@ -79,6 +80,7 @@ function freshEstimate(overrides: Partial<FakeEstimate> = {}): FakeEstimate {
     manualStatedTotal: null,
     exclusionsReviewedAt: new Date(),
     priceSourcesReviewedAt: new Date(),
+    priceSourcesReviewedRevision: priceReviewRevision(crowellLines),
     createdAt: new Date("2026-12-26T00:00:00Z"),
     lineItems: crowellLines.map((line) => ({ ...line })),
     ...overrides,
@@ -125,6 +127,7 @@ jest.mock("../modules/documents/branding", () => ({
 }));
 
 import { EstimateEngineService } from "../modules/estimate-engine/service";
+import { priceReviewRevision } from "../modules/estimate-engine/priceReviewRevision";
 import {
   isManualDiscountEnabled,
   manualDiscountRefusal,

@@ -6,6 +6,11 @@ export interface EnqueuePriceUpdateInput {
   materialId: string;
   proposedUnitCost: number;
   source?: string;
+  /** When the price was actually observed; absent = undated/unverified. */
+  observedAt?: Date;
+  evidenceId?: string;
+  /** Unit the proposed cost prices; defaults to the material's unit. */
+  unit?: string;
   requestedByJob?: string;
 }
 
@@ -24,6 +29,10 @@ export interface SupplierPriceUpdateDTO {
   proposedUnitCost: number;
   status: SupplierPriceUpdateStatus;
   source: string;
+  observedAt: Date | null;
+  evidenceId: string | null;
+  unit: string | null;
+  expectedMaterialUpdatedAt: Date | null;
   requestedByJob: string | null;
   reviewedByUserId: string | null;
   reviewedAt: Date | null;

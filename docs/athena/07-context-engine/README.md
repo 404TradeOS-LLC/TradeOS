@@ -564,3 +564,5 @@ proof waits for Vercel serving return (Jan 23, 2027). This
 document's shipped-behavior claims are otherwise unchanged.
 
 Note (2027-01-01, UX-2): corpus freshness totals apply the same plumbing/electrical passage overrides as citation labels; aggregates and labels share constants.
+
+Note (2027-01-01, lane J): knowledge-engine provider excerpts long public-regulation passages to exact quotable subsections ("(excerpt)" locator, hash over excerpt) instead of dropping them; manufacturer guidance never excerpted.

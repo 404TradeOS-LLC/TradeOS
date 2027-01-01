@@ -647,3 +647,5 @@ proof waits for Vercel serving return (Jan 23, 2027). This
 document's shipped-behavior claims are otherwise unchanged.
 
 Note (2027-01-01, OPS-2): `/staging-attestation` exposes only revision, DB readiness/ref, and flag verdicts on staging; fail-closed 404 in production, never env values.
+
+Note (2027-01-01, lane J): knowledge_document_passage broad Data API grants (anon/authenticated, incl. TRUNCATE) revoked by migration; runtime SELECT via tradeos_app, ingestion via importer role, RLS unchanged.
