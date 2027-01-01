@@ -622,3 +622,15 @@ test("repair attempts survive normalization: 3 attempts on a BEHIND raw payload 
   assert.equal(result.verdict, "BLOCKED_ESCALATED");
   assert.match(result.founderItems.join(" "), /repair attempts exhausted/);
 });
+
+test("missing review evidence survives normalization and fails closed (review-verdict)", () => {
+  for (const reviews of [undefined, null, "bogus"]) {
+    const raw = rawGhSnapshot();
+    if (reviews === undefined) delete raw.reviews; else raw.reviews = reviews;
+    const snapshot = normalizeSnapshot(raw);
+    assert.equal(snapshot.reviews, null);
+    assert.equal(evaluateGate(snapshot).verdict, "BLOCKED");
+  }
+  // Present-but-empty evidence still passes (zero mandatory approvals).
+  assert.equal(evaluateGate(normalizeSnapshot(rawGhSnapshot())).verdict, "MERGE_READY");
+});

@@ -1,4 +1,4 @@
-import { Prisma } from "../../generated/prisma/client";
+import { computeInvoiceBalanceCents, dollarsToCentsExact } from "./balance";
 import { normalizeContractStatus, normalizeInvoiceStatus } from "../../domain/contracts";
 import { InvoiceContractRelationDTO, InvoicePaymentDTO } from "./types";
 
@@ -26,34 +26,20 @@ export function calculateInvoiceFinancials(
   status: string,
   payments: readonly Pick<InvoicePaymentRecord, "amount" | "refunds">[],
 ): InvoiceFinancials {
-  const grossTotal = payments.reduce((sum, payment) => sum.add(new Prisma.Decimal(String(payment.amount))), new Prisma.Decimal(0));
-  // Succeeded refunds and lost-dispute reversals (both recorded as
-  // payment_refunds rows) reduce net paid; the original payment row
-  // stays for audit. Pending/failed refunds do not move the balance.
-  const refundedCents = payments.reduce(
-    (sum, payment) =>
-      sum +
+  // Shared cent arithmetic (balance.ts): succeeded refunds/reversals
+  // reduce net paid; pending/failed refunds do not move the balance;
+  // persisted "paid" is authoritative even with no Payment row.
+  const balance = computeInvoiceBalanceCents({
+    amountCents: dollarsToCentsExact(String(amount)),
+    recordedPaymentCents: payments.map((payment) => dollarsToCentsExact(String(payment.amount))),
+    succeededRefundCents: payments.flatMap((payment) =>
       (payment.refunds ?? [])
         .filter((refund) => refund.status === "succeeded")
-        .reduce((inner, refund) => inner + Number(refund.amountCents), 0),
-    0,
-  );
-  const netTotal = grossTotal.sub(new Prisma.Decimal(refundedCents).div(100));
-  const paidTotal = netTotal.isNegative() ? new Prisma.Decimal(0) : netTotal;
-  const paidAmount = Number(paidTotal.toFixed(2));
-  const normalizedStatus = normalizeInvoiceStatus(status);
-  const balanceDue = new Prisma.Decimal(String(amount)).sub(paidTotal);
-
-  return {
-    paidAmount,
-    // Persisted paid is authoritative even when the internal mark-paid path
-    // has no corresponding Payment row. A non-zero recorded payment can also
-    // fully cover a zero-dollar invoice; otherwise zero-dollar draft/sent
-    // invoices retain their persisted state. Presentation never exposes a
-    // negative balance, while the underlying payment/accounting rows remain
-    // unchanged.
-    balanceDue: normalizedStatus === "paid" ? 0 : Math.max(0, Number(balanceDue.toFixed(2))),
-  };
+        .map((refund) => Number(refund.amountCents)),
+    ),
+    status: normalizeInvoiceStatus(status),
+  });
+  return { paidAmount: balance.paidCents / 100, balanceDue: balance.balanceCents / 100 };
 }
 
 export function toInvoicePaymentDTO(row: InvoicePaymentRecord): InvoicePaymentDTO {

@@ -107,7 +107,7 @@ A PR is undraftable / mergeable only when ALL of the following hold:
 - genuinely green required checks on the exact head;
 - branch current with `main`;
 - zero unresolved review threads;
-- no standing `CHANGES_REQUESTED` from any reviewer (dismiss ALL of a reviewer's stale ones on superseded heads, only after verifying the findings are addressed on the current head);
+- no standing `CHANGES_REQUESTED` from any reviewer (dismiss ALL of a reviewer's stale ones on superseded heads, only after verifying the findings are addressed on the current head). Enforcement is the shared head-bound review verdict in `scripts/review-verdict.mjs`, consumed identically by PR Commander (`evaluateGate`) and the native merge queue (`queueBlockers`): standing = a reviewer's latest non-dismissed review is `CHANGES_REQUESTED`, bound to the exact head SHA, missing review evidence fails closed. The GitHub ruleset requires zero approving reviews, so this verdict — not the platform — is the enforcement; zero mandatory human approvals is preserved. The migration ledger gate (`scripts/compare-migration-ledger.mjs`) likewise compares applied `_prisma_migrations.checksum` values against sha256 of the candidate `migration.sql` files and fails closed on mismatch;
 - no do-not-merge hold;
 - PR body complete per the 10-section template;
 - the PR's own stated readiness criteria met — if the body says NOT READY pending independent review or staging acceptance, the lane must meet those criteria first or leave the PR drafted; never undraft past unmet criteria for merge (the sole exception is undraft-for-CI under delegation (h), with a do-not-merge hold attached first);
@@ -1249,3 +1249,5 @@ proof waits for Vercel serving return (Jan 23, 2027). This
 document's shipped-behavior claims are otherwise unchanged.
 
 SEC-1 legacy portal retirement (2027-01-01): `.github/workflows/retire-legacy-portal-staging.yml` is a manual, main-only, staging-pinned workflow that inspects and (in retire mode) deletes the legacy `customer-portal` Supabase Edge Function from staging. That function has no source or caller in this repo; the canonical portal is the Express `/api/v1/customer-portal` router. Production has no Edge Functions and this workflow cannot select it.
+
+> Jan 1, 2027: branch cleanup remains list-only without explicit founder go-ahead plus content-containment proof; squash-merged branches are not ancestry-merged and must not be deleted on PR state alone.

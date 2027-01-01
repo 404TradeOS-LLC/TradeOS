@@ -135,7 +135,7 @@ test("S072 ledger diagnostics carry migration names and counts only — never th
     return { status: 0, stdout: "20260101000000_alpha\tt\tf\n", stderr: "" };
   };
   const rows = readLedgerRows({ adminUrl: secretUrl, run: fakeRun });
-  assert.deepEqual(rows, [{ name: "20260101000000_alpha", finished: true, rolledBack: false }]);
+  assert.deepEqual(rows, [{ name: "20260101000000_alpha", finished: true, rolledBack: false, checksum: null }]);
   // psql authenticates from the URL, so the URL it receives still carries
   // the credential (the same as the existing workflow psql steps) — the
   // guarantee is that the URL is never printed or logged and TLS is
@@ -231,4 +231,23 @@ test("S072 ledger read forces TLS on Supabase hosts and treats a missing ledger 
     () => readLedgerRows({ adminUrl: "not a url", run: capture({ status: 0, stdout: "", stderr: "" }).run }),
     /not a valid PostgreSQL URL/,
   );
+});
+
+test("checksum gate: matching applied checksums pass, drifted or missing fail closed", () => {
+  const sums = Object.fromEntries(manifest.map((name, i) => [name, String(i).repeat(64)]));
+  const withSums = manifest.map((name) => ({ ...applied(name), checksum: sums[name] }));
+  assert.equal(compareMigrationLedger({ manifestMigrations: manifest, ledgerRows: withSums, candidateChecksums: sums }).ok, true);
+  const drifted = withSums.map((row, i) => (i === 1 ? { ...row, checksum: "f".repeat(64) } : row));
+  const drift = compareMigrationLedger({ manifestMigrations: manifest, ledgerRows: drifted, candidateChecksums: sums });
+  assert.equal(drift.ok, false);
+  assert.deepEqual(drift.checksumMismatches, ["20260102000000_beta"]);
+  // Missing ledger checksum evidence fails closed when candidates supplied.
+  const missing = compareMigrationLedger({ manifestMigrations: manifest, ledgerRows: manifest.map(applied), candidateChecksums: sums });
+  assert.equal(missing.ok, false);
+  assert.equal(missing.checksumMismatches.length, 3);
+  // Rolled-back historical rows do not trip the checksum gate.
+  const recovered = [...withSums, { ...rolledBack("20260102000000_beta"), checksum: "f".repeat(64) }];
+  assert.equal(compareMigrationLedger({ manifestMigrations: manifest, ledgerRows: recovered, candidateChecksums: sums }).ok, true);
+  // Pre-deploy mode still fails on checksum drift of already-applied rows.
+  assert.equal(compareMigrationLedger({ manifestMigrations: manifest, ledgerRows: drifted, mode: "pre-deploy", candidateChecksums: sums }).ok, false);
 });

@@ -212,7 +212,7 @@ jobs:
         run: echo "nightly migration head ${{ github.sha }} run ${{ github.run_id }} attempt ${{ github.run_attempt }}" >> "$GITHUB_STEP_SUMMARY"
 
   browser:
-    name: Nightly browser and accessibility evidence checks
+    name: Nightly static a11y + Playwright listing (no signed-in journeys)
     runs-on: ubuntu-latest
     timeout-minutes: 20
     needs: identity
@@ -227,7 +227,7 @@ jobs:
           node-version: "24"
           cache: npm
           cache-dependency-path: package-lock.json
-      - name: Run browser evidence
+      - name: Run static a11y, target guards, and Playwright --list (no signed-in journeys)
         run: |
           set -o pipefail
           mkdir -p nightly-logs
@@ -254,7 +254,7 @@ jobs:
           retention-days: 14
       - name: Record run identity
         if: always()
-        run: echo "nightly browser head ${{ github.sha }} run ${{ github.run_id }} attempt ${{ github.run_attempt }}" >> "$GITHUB_STEP_SUMMARY"
+        run: echo "nightly static-a11y-listing head ${{ github.sha }} run ${{ github.run_id }} attempt ${{ github.run_attempt }}" >> "$GITHUB_STEP_SUMMARY"
 
   web:
     name: Nightly web unit tests

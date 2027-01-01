@@ -1,3 +1,5 @@
+import { dollarsToCentsExact } from "../invoices/balance";
+
 // S103 portal online payments — sandbox build prep (approved design 2026-12-21).
 // Pure logic only: no Stripe calls, no DB, no keys. HARD GATE: live activation
 // remains Billy's explicit word + design §13 checklist. Feature fails closed
@@ -76,13 +78,10 @@ export function requirePortalPaymentsConfig(env: NodeJS.ProcessEnv = process.env
   return { secretKey: env.STRIPE_CONNECT_SECRET_KEY!.trim(), webhookSecret };
 }
 
-/** Decimal dollars (string/number from Prisma) -> integer cents, exact. */
+/** Decimal dollars (string/number from Prisma) -> integer cents, exact.
+ * Canonical implementation lives in invoices/balance.ts (shared owner). */
 export function dollarsToCents(value: string | number): number {
-  const text = typeof value === "number" ? value.toFixed(2) : value.trim();
-  const match = /^(-?)(\d+)(?:\.(\d{1,2}))?$/.exec(text);
-  if (!match) throw new Error(`Cannot convert amount to cents: ${text}`);
-  const cents = Number(match[2]) * 100 + Number((match[3] ?? "").padEnd(2, "0"));
-  return match[1] === "-" ? -cents : cents;
+  return dollarsToCentsExact(value);
 }
 export function centsToDollars(cents: number): string {
   const sign = cents < 0 ? "-" : "";

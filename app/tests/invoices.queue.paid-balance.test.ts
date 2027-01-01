@@ -33,7 +33,7 @@ describe("InvoicesService.listOrganizationQueue paid balance regression", () => 
 
     const sql = sqlOf(queryRawMock.mock.calls[0][0]);
     expect(sql).toContain("when i.status = 'paid' then 0");
-    expect(sql).toContain("else greatest(i.amount - coalesce(pt.paid_amount, 0), 0)");
+    expect(sql).toContain("else greatest(i.amount - greatest(coalesce(pt.paid_amount, 0), 0), 0)");
     expect(result).toMatchObject({ total: 1 });
     expect(result.items[0]).toMatchObject({ amount: 750, paidAmount: 0, balanceDue: 0 });
   });

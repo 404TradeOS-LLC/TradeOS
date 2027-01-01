@@ -19,6 +19,7 @@ function fixture(overrides = {}) {
     headRepository: { nameWithOwner: repository },
     labels: { nodes: [{ name: QUEUE_LABEL }, { name: QUEUE_HEAD_LABEL_PREFIX + head }], pageInfo: { hasNextPage: false } },
     reviewThreads: { nodes: [], pageInfo: { hasNextPage: false } },
+    reviews: { nodes: [], pageInfo: { hasNextPage: false } },
     body: REQUIRED_PR_SECTIONS.map((title) => "## " + title + "\n\nReviewed bounded change.").join("\n\n"),
     commits: { nodes: [{ commit: { oid: head, statusCheckRollup: {
       state: "SUCCESS", contexts: {
