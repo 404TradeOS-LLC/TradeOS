@@ -32,6 +32,36 @@ export function recheckDeadline(sourceCheckedAt, authorityKind) {
   return new Date(checked + window * DAY_MS);
 }
 
+/**
+ * Runtime label state, mirroring freshnessForPassage in
+ * documentSearch.ts: the citation label a passage actually carries
+ * can diverge from its recheck clock (Indiana electrical transition
+ * / governing edition, superseded plumbing amendment, missing
+ * effective start, future check). The report splits clock state
+ * from runtime state so "788 stale by clock" is never read as the
+ * runtime stale count (data audit Jan 1, 2027).
+ * current | stale | unverified
+ */
+export function runtimeState(document, now) {
+  const title = document.title ?? "";
+  const effective = (document.effectiveFrom ?? "").slice(0, 10) || null;
+  const today = now.toISOString().slice(0, 10);
+  if (/^675 IAC 16-1\.4-/.test(title) && effective === null) return "unverified";
+  if (/^675 IAC 17-1\.9-/.test(title) && effective !== null && effective >= "2026-11-22" && today < "2027-05-17")
+    return "unverified";
+  if (/^675 IAC 16-1\.4-/.test(title) && effective !== null && effective < "2026-11-27" && !title.includes("LSA #26-128"))
+    return "stale";
+  if (/^675 IAC 17-1\.8-/.test(title) && effective !== null && effective <= "2009-08-26" && today >= "2027-05-17")
+    return "stale";
+  const checked = Date.parse(document.sourceCheckedAt);
+  if (!Number.isFinite(checked)) return "unverified";
+  if (["regulation", "amendment", "ordinance"].includes(document.authorityKind) && effective === null)
+    return "unverified";
+  if (checked > now.getTime()) return "unverified";
+  const window = RECHECK_WINDOW_DAYS[document.authorityKind] ?? RECHECK_WINDOW_DAYS.other;
+  return now.getTime() - checked > window * DAY_MS ? "stale" : "current";
+}
+
 /** fresh | due-soon (<=30d) | stale | undated */
 export function freshnessState(document, now) {
   const deadline = recheckDeadline(document.sourceCheckedAt, document.authorityKind);
@@ -52,6 +82,8 @@ export function summarizeCorpus(entries, now = new Date()) {
   let documents = 0;
   let passages = 0;
   const byState = { fresh: 0, "due-soon": 0, stale: 0, undated: 0 };
+  const byRuntimeState = { current: 0, stale: 0, unverified: 0 };
+  const clockRuntimeDivergences = [];
   const byAuthority = {};
   let earliestDeadline = null;
   const staleDocuments = [];
@@ -81,6 +113,15 @@ export function summarizeCorpus(entries, now = new Date()) {
     for (const doc of docs) {
       const { state, deadline, daysLeft } = freshnessState(doc, now);
       byState[state] += 1;
+      const runtime = runtimeState(doc, now);
+      byRuntimeState[runtime] += 1;
+      const clockAsRuntime = state === "stale" ? "stale" : state === "undated" ? "unverified" : "current";
+      if (clockAsRuntime !== runtime && clockRuntimeDivergences.length < 100) {
+        clockRuntimeDivergences.push({
+          batch, documentId: doc.documentId, title: doc.title,
+          clockState: state, runtimeState: runtime,
+        });
+      }
       byAuthority[doc.authorityKind ?? "other"] = (byAuthority[doc.authorityKind ?? "other"] ?? 0) + 1;
       if (deadline && (!earliestDeadline || deadline < earliestDeadline)) earliestDeadline = deadline;
       if (state === "stale" || state === "undated") {
@@ -101,6 +142,8 @@ export function summarizeCorpus(entries, now = new Date()) {
     generatedAt: now.toISOString(),
     totals: { manifests: entries.length, documents, passages },
     byState,
+    byRuntimeState,
+    clockRuntimeDivergences,
     byAuthority,
     earliestRecheckDeadline: earliestDeadline,
     batches: [...batches.values()].map((b) => ({ ...b, collections: [...b.collections].sort() })),

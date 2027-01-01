@@ -399,10 +399,16 @@ Read from `origin/feat/aie-011-document-intelligence`
   Both agree on what is admitted and how it is labelled; rank order
   may differ on close calls (known, measured-later gap — AIE-010
   decides whether paraphrase failures warrant hybrid retrieval).
-- **Fact-claim bound:** `DOCUMENT_FACT_MAX_BODY_LENGTH = 500` — a
-  passage longer than 500 chars is searchable and citable but yields
-  no `fact` claim, because the claim builder can only quote a passage
-  whose body is a quotable rule. Fail-closed, by construction.
+- **Fact-claim bound:** `DOCUMENT_FACT_MAX_BODY_LENGTH = 500` — the
+  claim builder can only quote a passage whose body is a quotable
+  rule. Since the Jan 1, 2027 data audit (4,045 of 9,227 passages
+  over the bound), a long public-regulation passage
+  (regulation/amendment/ordinance/agency-guidance) excerpts to the
+  contiguous subsection window covering the query terms
+  (`excerptPassageForFact`): an exact substring, locator suffixed
+  "(excerpt)", hash recomputed over the excerpt. Manufacturer/other
+  guidance is never excerpted and still yields no `fact` claim.
+  Fail-closed, by construction.
 
 ### 5.2 Evidence kind and claim states
 
@@ -419,7 +425,7 @@ tool's claims until #1280 merges (§11).
 | `superseded` | Excluded from default search. Returned only on explicit `includeHistorical: true`, labelled "Superseded — see applicable edition" with the replacement revision when known. A superseded claim stays out of current-answer evidence; it is resolvable for explicit historical research only. |
 | `unverified` (no recorded check / missing material dates) | Claim caps at `unverified`, labelled "Unverified — source date or applicability unavailable". Link for research only. |
 | Withdrawn | Invisible to the runtime role; a previously admitted claim re-derives as `unknown` at response time (Truth Protocol rechecks source state at response time). |
-| Passage body > 500 chars | No `fact` claim at all. The passage is still returned with its citation and snippet for research; it simply cannot substantiate a draft assertion. |
+| Passage body > 500 chars | Public-regulation passages excerpt to a quotable subsection (exact substring, "(excerpt)" locator); manufacturer/other guidance yields no `fact` claim and is returned for research only. |
 
 ### 5.3 Unsupported document assertions
 

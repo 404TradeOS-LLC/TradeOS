@@ -552,7 +552,7 @@ export class AthenaKernelService {
           // code-reference turns have a parsed location; other turns
           // stay unscoped.
           ...(codeQuery
-            ? { jurisdictions: jurisdictionKeysForLocation(codeQuery.state, codeQuery.county) }
+            ? { jurisdictions: jurisdictionKeysForLocation(codeQuery.state, codeQuery.county, codeQuery.city) }
             : {}),
         });
         // AIE-020 (C013) — the claim set is serialized on the kernel result,
