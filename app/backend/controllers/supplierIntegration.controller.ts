@@ -41,6 +41,11 @@ const enqueueSchema = z.object({
   materialId: z.guid(),
   proposedUnitCost: z.coerce.number().finite().nonnegative().max(99_999_999.9999),
   source: z.string().trim().min(1).max(64).optional(),
+  // Evidence binding: the observation date is what approval stamps as
+  // the price date — never the approval time. Undated stays unverified.
+  observedAt: z.coerce.date().optional(),
+  evidenceId: z.string().trim().min(1).max(128).optional(),
+  unit: z.string().trim().min(1).max(32).optional(),
 }).strict();
 
 const abcProbeSchema = z.object({

@@ -8,6 +8,7 @@ import { AssembliesDatabaseService } from "../assemblies-database/service";
 import { getDefaultAthenaEventService } from "../athena-events/service";
 import { applyOverhead, estimateTaxAmount, sellPrice, round2 } from "./formulas";
 import { attachLinePriceReadiness } from "./priceReadiness";
+import { priceReviewIsCurrent, priceReviewRevision } from "./priceReviewRevision";
 import { buildRecipeSnapshot, parseRecipeSnapshot, type EstimateLineRecipeSnapshot } from "./recipeSnapshot";
 import {
   buildStatedTotal,
@@ -845,7 +846,24 @@ export class EstimateEngineService {
       data.exclusionsReviewedAt = input.exclusionsReviewed ? new Date() : null;
     }
     if (input.priceSourcesReviewed !== undefined) {
-      data.priceSourcesReviewedAt = input.priceSourcesReviewed ? new Date() : null;
+      if (input.priceSourcesReviewed) {
+        // Bind the attestation to the exact priced lines reviewed.
+        const current = await prisma.estimate.findFirst({
+          where: { id: input.estimateId, orgId: input.orgId },
+          include: { lineItems: true },
+        });
+        if (!current) throw new ApiError(404, `Estimate ${input.estimateId} not found`);
+        data.priceSourcesReviewedAt = new Date();
+        data.priceSourcesReviewedRevision = priceReviewRevision(current.lineItems.map((li) => ({
+          id: li.id, description: li.description, quantity: Number(li.quantity),
+          unitOfMeasure: li.unitOfMeasure, unitCost: Number(li.unitCost), lineCost: Number(li.lineCost),
+          costItemId: li.costItemId, assemblyId: li.assemblyId, sourceKey: li.sourceKey,
+          costType: li.costType, sortOrder: li.sortOrder,
+        })));
+      } else {
+        data.priceSourcesReviewedAt = null;
+        data.priceSourcesReviewedRevision = null;
+      }
     }
     await prisma.estimate.update({
       where: { id: input.estimateId },
@@ -922,9 +940,29 @@ export class EstimateEngineService {
     const taxAmount = estimateTaxAmount({ preTaxTotalPrice, jobCost, taxableJobCost: taxableCost, taxPct: Number(estimate.taxPct ?? 0) });
     const totalPrice = round2(preTaxTotalPrice + taxAmount);
 
+    // A priced-line edit after review makes the attestation stale:
+    // clear it here (every line mutation recalculates) so finalize,
+    // send, and the builder checklist all see the review as owed.
+    // Legacy attestations without a bound revision are left for the
+    // send gate to refuse (re-review binds them); bound ones clear here.
+    const reviewStale = estimate.priceSourcesReviewedAt != null &&
+      (estimate as { priceSourcesReviewedRevision?: string | null }).priceSourcesReviewedRevision != null &&
+      !priceReviewIsCurrent(
+      estimate.priceSourcesReviewedAt,
+      (estimate as { priceSourcesReviewedRevision?: string | null }).priceSourcesReviewedRevision,
+      estimate.lineItems.map((li) => ({
+        id: li.id, description: li.description, quantity: Number(li.quantity),
+        unitOfMeasure: li.unitOfMeasure, unitCost: Number(li.unitCost), lineCost: Number(li.lineCost),
+        costItemId: li.costItemId, assemblyId: li.assemblyId, sourceKey: li.sourceKey,
+        costType: li.costType, sortOrder: li.sortOrder,
+      })),
+    );
     const row = await prisma.estimate.update({
       where: { id: estimateId },
-      data: { subtotalCost: round2(jobCost), totalPrice, taxAmount },
+      data: {
+        subtotalCost: round2(jobCost), totalPrice, taxAmount,
+        ...(reviewStale ? { priceSourcesReviewedAt: null, priceSourcesReviewedRevision: null } : {}),
+      },
     });
     return toEstimateDTO(row);
   }

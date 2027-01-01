@@ -51,6 +51,7 @@ describe("SupplierIntegrationService", () => {
         orgId: "org-1",
         supplierId: "supplier-1",
         materialId: "material-1",
+        currentUnitCost: 150,
         proposedUnitCost: 165,
       });
 
@@ -89,6 +90,8 @@ describe("SupplierIntegrationService", () => {
         orgId: "org-1",
         name: "Ready Mix Concrete",
         unitCost: 150,
+        unitOfMeasure: "EA",
+        updatedAt: new Date("2026-08-15T12:00:00.000Z"),
       });
       transaction.supplierPriceUpdate.updateMany.mockReturnValue({ count: 1 });
 

@@ -24,6 +24,7 @@ const mockPrisma = {
 jest.mock("../db/client", () => ({ prisma: mockPrisma }));
 
 import { buildSendClaimsForEstimate, frozenSnapshotText, parseVerifiedSnapshot } from "../modules/proposals/sendClaims";
+import { priceReviewRevision } from "../modules/estimate-engine/priceReviewRevision";
 import {
   SOURCE_AUTHORITY_REGISTRY,
   type SourceAuthorityEntry,
@@ -71,6 +72,7 @@ function estimateRow(overrides: Record<string, unknown> = {}) {
     totalPrice: 20,
     exclusionsReviewedAt: REVIEWED_AT,
     priceSourcesReviewedAt: REVIEWED_AT,
+    priceSourcesReviewedRevision: priceReviewRevision([{ id: "line-1", description: "Copper Pipe", quantity: 2, unitOfMeasure: "FT", unitCost: 10, lineCost: 20, costItemId: "cost-item-1", assemblyId: null, sourceKey: null, costType: "material", sortOrder: 1 }]),
     createdAt: new Date("2026-12-01T00:00:00.000Z"),
     ...overrides,
   };

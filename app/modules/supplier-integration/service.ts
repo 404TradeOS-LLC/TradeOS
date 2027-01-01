@@ -72,6 +72,10 @@ export class SupplierIntegrationService {
         currentUnitCost: material.unitCost,
         proposedUnitCost: input.proposedUnitCost,
         source: input.source ?? "supplier-feed",
+        observedAt: input.observedAt ?? null,
+        evidenceId: input.evidenceId ?? null,
+        unit: input.unit ?? material.unitOfMeasure,
+        expectedMaterialUpdatedAt: material.updatedAt,
         requestedByJob: input.requestedByJob,
       },
     });
@@ -100,9 +104,29 @@ export class SupplierIntegrationService {
       const material = await transaction.material.findFirst({ where: { id: queued.materialId, orgId } });
       if (!material) throw new ApiError(404, `Material ${queued.materialId} not found`);
 
+      // Review-conflict guard: the proposal was made against a specific
+      // material revision. If the material changed since enqueue (cost,
+      // unit, or any edit), approving would silently overwrite that
+      // intervening change — refuse and leave the proposal pending for
+      // re-review against current state.
+      const expectedRevision = (queued as { expectedMaterialUpdatedAt?: Date | null }).expectedMaterialUpdatedAt;
+      if (
+        Number(material.unitCost) !== Number(queued.currentUnitCost) ||
+        (expectedRevision != null && material.updatedAt.getTime() !== new Date(expectedRevision).getTime())
+      ) {
+        throw new ApiError(409, `Material ${material.id} changed since this price update was queued; re-review against the current material before approving`);
+      }
+      const queuedUnit = (queued as { unit?: string | null }).unit;
+      if (queuedUnit && queuedUnit.trim().toUpperCase() !== material.unitOfMeasure.trim().toUpperCase()) {
+        throw new ApiError(409, `Queued price unit ${queuedUnit} does not match material unit ${material.unitOfMeasure}; re-queue with the correct unit`);
+      }
+
       await transaction.material.update({
         where: { id: material.id },
-        data: { unitCost: queued.proposedUnitCost, lastPriceUpdate: new Date() },
+        // The price date is the evidence observation date, never the
+        // approval time. Undated evidence approves as unverified
+        // (NULL date), so old evidence cannot acquire a fresh clock.
+        data: { unitCost: queued.proposedUnitCost, lastPriceUpdate: (queued as { observedAt?: Date | null }).observedAt ?? null },
       });
       await transaction.materialPriceAudit.create({
         data: {
@@ -181,7 +205,7 @@ export class SupplierIntegrationService {
       const [materials, pending] = await Promise.all([
         transaction.material.findMany({
           where: { orgId: input.orgId, id: { in: materialIds } },
-          select: { id: true, unitCost: true },
+          select: { id: true, unitCost: true, unitOfMeasure: true, updatedAt: true },
         }),
         transaction.supplierPriceUpdate.findMany({
           where: {
@@ -212,6 +236,10 @@ export class SupplierIntegrationService {
           currentUnitCost: material.unitCost,
           proposedUnitCost,
           source: "supplier-feed",
+          // The feed fetch is the observation; stamp it, not approval.
+          observedAt: new Date(),
+          unit: material.unitOfMeasure,
+          expectedMaterialUpdatedAt: material.updatedAt,
           requestedByJob: input.requestedByJob,
         });
       }
@@ -234,6 +262,10 @@ function toDTO(row: {
   proposedUnitCost: unknown;
   status: string;
   source: string;
+  observedAt?: Date | null;
+  evidenceId?: string | null;
+  unit?: string | null;
+  expectedMaterialUpdatedAt?: Date | null;
   requestedByJob: string | null;
   reviewedByUserId: string | null;
   reviewedAt: Date | null;
@@ -248,6 +280,10 @@ function toDTO(row: {
     proposedUnitCost: Number(row.proposedUnitCost),
     status: row.status as SupplierPriceUpdateDTO["status"],
     source: row.source,
+    observedAt: row.observedAt ?? null,
+    evidenceId: row.evidenceId ?? null,
+    unit: row.unit ?? null,
+    expectedMaterialUpdatedAt: row.expectedMaterialUpdatedAt ?? null,
     requestedByJob: row.requestedByJob,
     reviewedByUserId: row.reviewedByUserId,
     reviewedAt: row.reviewedAt,
