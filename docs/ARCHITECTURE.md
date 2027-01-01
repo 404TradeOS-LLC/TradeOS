@@ -327,10 +327,9 @@ enrollment custody step.
 S102 payment terms (prep, local only, 2026-12-21): new `app/modules/payment-terms/` owns schedule math (integer cents, basis points, exact sum invariant with mismatch refusal), authored terms, acceptance freeze into billing plans/milestones, and milestone actions. It extends the legacy percent-only `paymentScheduleJson` (dual-read mirror) rather than duplicating it; invoices, payments, change orders, jobs, contracts, and the customer portal hook into it at their existing transition points. Due triggers set visibility state only; nothing auto-invoices or collects payment (S103).
 Lead qualification (local unpushed slice, 2026-12-26): Project-backed leads gain additive nullable `budget_amount`/`timeline`/`source`/`qualified_at` columns (migration `20261226010000_add_project_lead_qualification`); `POST /api/v1/projects/:id/qualify` stamps qualification inside the existing `crm.write` + tenant boundary, estimate creation carries a `leadContext` projection into the workspace, the Athena rail is deterministic derivation from saved facts (no model call), and customer-portal project reads use an explicit allowlist excluding the lead fields. `/ready` probes all four columns.
 
-## Prisma 7 migration — held draft, no behavior change (2026-12-30)
+## Prisma 7 migration — merged, serving staging (2027-01-01)
 
-Draft PR #1773 (`status:do-not-merge`, not merged, deployed, or enabled)
-prepares Prisma 6.19.3 → 7.10.1: the generated client moves to
+PR #1773 (merged 2027-01-01, `143f12c82`) moved Prisma 6.19.3 → 7.10.1: the generated client moves to
 `app/generated/prisma`, the datasource URL moves to
 `app/prisma.config.ts`, and every client is built through
 `app/db/createPrismaClient.ts` with a `max: 1` pg-adapter pool (Prisma 7

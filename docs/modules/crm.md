@@ -144,10 +144,9 @@ As of 2026-12-27, the following draft PRs were `status:do-not-merge` — not mer
 | #1634 | fix(sec,perf): owner/admin money gates, brand URL schemes, list caps (lane5 quality) |
 Note (2026-12-27, draft PR #1681): `GET /api/v1/customers/:id` returns scalar `notes` text plus the comment thread as `customerNotes`. The thread previously overwrote `notes` with a `Comment[]`, crashing the customer detail render whenever a customer had any comment. No permission, schema, or tenant-scoping change.
 
-## Prisma 7 migration — held draft, no behavior change (2026-12-30)
+## Prisma 7 migration — merged, serving staging (2027-01-01)
 
-Draft PR #1773 (`status:do-not-merge`, not merged, deployed, or enabled)
-prepares Prisma 6.19.3 → 7.10.1: the generated client moves to
+PR #1773 (merged 2027-01-01, `143f12c82`) moved Prisma 6.19.3 → 7.10.1: the generated client moves to
 `app/generated/prisma`, the datasource URL moves to
 `app/prisma.config.ts`, and every client is built through
 `app/db/createPrismaClient.ts` with a `max: 1` pg-adapter pool (Prisma 7

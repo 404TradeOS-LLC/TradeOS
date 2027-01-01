@@ -311,10 +311,9 @@ Malformed-ID handling (2026-12-14, UUID-gate sweep following #1427): customer-po
 
 S102 tenancy (prep, local only, 2026-12-21): the four new tables use forced RLS with org-scoped staff policies whose write clauses also pin the parent row to the same org (FK checks bypass RLS). Portal reads are restricted to the verified customer's projects; the portal acceptance transaction may insert the billing plan/milestones for exactly the proposal named by `app.portal_proposal_id`, mirroring the portal proposal-response policy shape. No new session type, role, or credential.
 
-## Prisma 7 migration — held draft, no behavior change (2026-12-30)
+## Prisma 7 migration — merged, serving staging (2027-01-01)
 
-Draft PR #1773 (`status:do-not-merge`, not merged, deployed, or enabled)
-prepares Prisma 6.19.3 → 7.10.1: the generated client moves to
+PR #1773 (merged 2027-01-01, `143f12c82`) moved Prisma 6.19.3 → 7.10.1: the generated client moves to
 `app/generated/prisma`, the datasource URL moves to
 `app/prisma.config.ts`, and every client is built through
 `app/db/createPrismaClient.ts` with a `max: 1` pg-adapter pool (Prisma 7

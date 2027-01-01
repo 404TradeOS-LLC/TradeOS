@@ -54,6 +54,10 @@ describe("buildStagingAttestation", () => {
         .status
     ).toBe(404);
     expect(buildStagingAttestation({}, READY).status).toBe(404);
+    expect(
+      buildStagingAttestation({ ...STAGING_ENV, APP_ENVIRONMENT: "production" }, READY)
+        .status
+    ).toBe(404);
   });
 
   it("fails closed 503 on non-staging DB ref or unknown revision", () => {
@@ -77,6 +81,12 @@ describe("buildStagingAttestation", () => {
     const result = buildStagingAttestation(STAGING_ENV, notReady);
     expect(result.status).toBe(503);
     expect(result.body.status).toBe("not_ready");
+  });
+
+  it("matches runtime flag parsing (trim + lowercase)", () => {
+    expect(flagVerdicts({ ATHENA_KERNEL_ENABLED: " TRUE " }).ATHENA_KERNEL_ENABLED).toBe(
+      "enabled"
+    );
   });
 
   it("reports scaffolding flags as unwired regardless of env (ARCH-1)", () => {

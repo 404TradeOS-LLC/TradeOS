@@ -147,10 +147,9 @@ Note (2026-12-30, Billy electrical labelling decision): transition-verify — 20
 
 Note (2026-12-31, S088 financial actuals, dark): `financialSummary` aggregates recorded non-voided job expenses into `actualJobCosts` only behind `FINANCIAL_ACTUALS_ENABLED` (exact "true", production-fenced); flag OFF keeps unavailable semantics and never reads expenses. Coverage is partial by design and actuals are never presented as margin.
 
-## Prisma 7 migration — held draft, no behavior change (2026-12-30)
+## Prisma 7 migration — merged, serving staging (2027-01-01)
 
-Draft PR #1773 (`status:do-not-merge`, not merged, deployed, or enabled)
-prepares Prisma 6.19.3 → 7.10.1: the generated client moves to
+PR #1773 (merged 2027-01-01, `143f12c82`) moved Prisma 6.19.3 → 7.10.1: the generated client moves to
 `app/generated/prisma`, the datasource URL moves to
 `app/prisma.config.ts`, and every client is built through
 `app/db/createPrismaClient.ts` with a `max: 1` pg-adapter pool (Prisma 7

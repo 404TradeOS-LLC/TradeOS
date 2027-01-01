@@ -58,7 +58,11 @@ export interface StagingAttestation {
 }
 
 function isProductionSignal(env: Record<string, string | undefined>): boolean {
-  return env.VERCEL_ENV === "production" || env.TRADEOS_ENVIRONMENT === "production";
+  return (
+    env.VERCEL_ENV === "production" ||
+    env.TRADEOS_ENVIRONMENT === "production" ||
+    env.APP_ENVIRONMENT?.trim().toLowerCase() === "production"
+  );
 }
 
 function isStagingRuntime(env: Record<string, string | undefined>): boolean {
@@ -82,7 +86,8 @@ export function flagVerdicts(
 ): Record<string, FlagVerdict> {
   const verdicts: Record<string, FlagVerdict> = {};
   for (const name of ATTESTED_FLAG_NAMES) {
-    verdicts[name] = env[name] === "true" ? "enabled" : "disabled";
+    // Match runtime flag parsing (Athena trims + lowercases).
+    verdicts[name] = env[name]?.trim().toLowerCase() === "true" ? "enabled" : "disabled";
   }
   for (const name of SCAFFOLDING_FLAG_NAMES) {
     verdicts[name] = "scaffolding-unwired";

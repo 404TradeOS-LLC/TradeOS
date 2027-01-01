@@ -271,6 +271,12 @@ describe("shapeKnowledgeDocumentStats", () => {
     expect(sql.values).toContain("2026-11-27");
     expect(sql.values).toContain("2026-11-22");
     expect(sql.values).toContain("2027-05-17");
+    // Precedence: superseded plumbing is stale even if base-unverified;
+    // undated/electrical are unverified and excluded from stale.
+    const text = sql.strings.join(" ");
+    expect(text).toContain("NOT is_superseded_plumbing");
+    expect(text).toContain("NOT is_undated_plumbing");
+    expect(text).toContain("NOT is_electrical_transition");
 
     const base = {
       publicationState: "current",

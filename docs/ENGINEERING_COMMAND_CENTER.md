@@ -883,10 +883,9 @@ Note (2026-12-31, S075 DONE, Lane A): PR #1800 merged `55e40dcf` — legacy proj
 
 Note (2026-12-31, S088/S089/S092/S093 DONE, Lane D): PR #1804 merged `3d299400c` — financial actuals from recorded expenses, expense quantity/rate + approved change-order attribution, beta tenant lifecycle tooling, and support feedback triage, each own flag OFF + production-fenced, additive migration manifest 134, live RLS coverage added. DONE on merged evidence per merged=DONE; staging apply, certification, and every enablement word post-hoc Billy-gated. Production untouched, nothing sent/paid.
 
-## Prisma 7 migration — held draft, no behavior change (2026-12-30)
+## Prisma 7 migration — merged, serving staging (2027-01-01)
 
-Draft PR #1773 (`status:do-not-merge`, not merged, deployed, or enabled)
-prepares Prisma 6.19.3 → 7.10.1: the generated client moves to
+PR #1773 (merged 2027-01-01, `143f12c82`) moved Prisma 6.19.3 → 7.10.1: the generated client moves to
 `app/generated/prisma`, the datasource URL moves to
 `app/prisma.config.ts`, and every client is built through
 `app/db/createPrismaClient.ts` with a `max: 1` pg-adapter pool (Prisma 7
