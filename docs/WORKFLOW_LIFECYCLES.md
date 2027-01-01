@@ -56,6 +56,7 @@ Important scope note:
 - estimates, proposals, and contracts may feed project and job execution, but the current repository does not enforce one rigid automatic chain where every job must pass through the same commercial sequence before field work begins
 - an accepted proposal can price an invoice when named without an `estimateId`: an estimate-linked proposal derives its estimate for line allocation at the proposal's final price, an estimate-less (project-created) proposal prices from supplied manual line items (or `400` with none), and the estimate-link guard rejects only a present `estimateId` that differs from the proposal's
 - scheduling, technician assignment, dispatcher coordination, and field-status progression are already part of the implemented product surface
+- invoice draft edit/send/mark-paid transitions serialize on the project billing lock and invoice row lock with conditional status writes (Jan 1, 2027 audit DATA-3): a concurrent edit vs send issues exactly one consistent, cent-exact amount whose header equals its persisted line sum, and every invoice write commits before its HTTP response (FLOW-1) so an acknowledged send can never roll back
 
 ## Projects
 

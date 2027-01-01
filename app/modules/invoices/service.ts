@@ -1560,7 +1560,7 @@ function roundCurrency(value: number): number {
  * by rounding. Invoices stay cent-exact.
  */
 function normalizeManualLineItems(lineItems: InvoiceLineItemInput[]): {
-  lineItems: InvoiceLineItemInput[];
+  lineItems: Array<InvoiceLineItemInput & { lineTotal: number }>;
   amount: number;
 } {
   const normalized = lineItems.map((li) => ({

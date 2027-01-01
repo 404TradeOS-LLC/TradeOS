@@ -163,6 +163,10 @@ Billy accepted Forge pixel recommendations D1–D12 Dec 30. This lane implements
 
 D10 estimator hybrid remainder (2026-12-31): Settings → Brand & Documents now edits the estimator default (name/mobile/email) via the existing admin-gated partial PATCH; blank name = no Estimator block. Verified already on main: Settings backend fields, brand-default resolution, proposal send freeze, contract snapshot freeze, and renderer override/frozen inputs. Per-proposal override persistence landed Dec 31, 2026 (tri-state `estimator_override_json`, review-form edit surface, freeze at send; migration apply + signed-in staging proof owed). Still owed: invoice freeze-at-issue (invoice has no snapshot column — gated migration) and portal estimator display. Nothing enabled or sent by this slice.
 
+## Invoice integrity fixes — DATA-2/DATA-3/FLOW-1 (2027-01-01)
+
+Manual invoice lines normalize to cents once (progress-residual totals preserved) and the header is the exact persisted line sum; draft edit/send/mark-paid run under the project billing lock + invoice row lock with conditional status writes and the send email built from locked data; all invoice writes commit before the HTTP response. Verified claims from the Jan 1 audit; synthetic tests only, no schema/flag/production change. Detail: `docs/modules/invoices-and-payments.md`.
+
 ## Prisma 7 migration — held draft, not merged/enabled (2026-12-30)
 
 Prisma 6.19.3 → 7.10.1 (`prisma`, `@prisma/client`, `@prisma/adapter-pg`
