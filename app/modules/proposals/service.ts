@@ -1764,6 +1764,9 @@ export class ProposalsService {
         priceHigh: toNullableNumber(row.priceHigh),
         finalPrice: toNullableNumber(row.finalPrice),
         paymentScheduleJson: row.paymentScheduleJson as object | undefined,
+        // D10: the copy keeps this proposal's estimator choice
+        // (inherit / suppressed / named), like the other text.
+        estimatorOverrideJson: row.estimatorOverrideJson ?? undefined,
         termsAndConditions: row.termsAndConditions,
       },
     });
