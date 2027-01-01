@@ -223,7 +223,7 @@ test("CLI: machine listing unchanged, --dry-run lists, unknown flags exit 2", ()
   const dryRun = spawnSync(process.execPath, [script, "--dry-run"], { cwd: root, encoding: "utf8" });
   assert.equal(dryRun.status, 0, dryRun.stderr);
   assert.match(dryRun.stdout, /38 manifests in 4 registered batches: 1372 documents, 9222 passages/);
-  assert.match(dryRun.stdout, /excluded: none/);
+  assert.match(dryRun.stdout, /excluded: indiana-governing\/ \(1 manifests on disk, NOT published\)/);
   assert.match(dryRun.stdout, /nothing collected, nothing published/);
 
   const unknown = spawnSync(process.execPath, [script, "--publish"], { cwd: root, encoding: "utf8" });
