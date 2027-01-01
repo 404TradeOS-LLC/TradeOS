@@ -17,6 +17,7 @@ import { getTradeOsAppUrl } from "../billing/config";
 import { stripeRequest } from "../billing/stripeRest";
 import type { StripeEventEnvelope } from "../billing/types";
 import type { CustomerPortalContext } from "../customer-portal/service";
+import { computeInvoiceBalanceCents, deriveInvoicePaymentStatus } from "../invoices/balance";
 import {
   centsToDollars,
   checkoutIdempotencyKey,
@@ -82,9 +83,13 @@ export class PortalPaymentsService {
         select: { amountCents: true },
       }),
     ]);
-    const paidCents = payments.reduce((sum, p) => sum + dollarsToCents(String(p.amount)), 0);
-    const refundedCents = refunds.reduce((sum, r) => sum + Number(r.amountCents), 0);
-    return dollarsToCents(String(amount)) - paidCents + refundedCents;
+    // Shared cent arithmetic with office presentation/queue (balance.ts):
+    // clamped so overpayment/refund-excess matches office exactly.
+    return computeInvoiceBalanceCents({
+      amountCents: dollarsToCents(String(amount)),
+      recordedPaymentCents: payments.map((p) => dollarsToCents(String(p.amount))),
+      succeededRefundCents: refunds.map((r) => Number(r.amountCents)),
+    }).balanceCents;
   }
 
   private async assertPortalInvoice(context: CustomerPortalContext, invoiceId: string) {
@@ -669,11 +674,13 @@ export class PortalPaymentsService {
       where: { status: "succeeded", payment: { invoiceId } },
       select: { amountCents: true },
     });
-    const netCents =
-      payments.reduce((sum, p) => sum + dollarsToCents(String(p.amount)), 0) -
-      refunds.reduce((sum, r) => sum + Number(r.amountCents), 0);
     const amountCents = dollarsToCents(String(invoice.amount));
-    const status = netCents >= amountCents && amountCents > 0 ? "paid" : netCents > 0 ? "partially_paid" : "sent";
+    const { netPaidCents } = computeInvoiceBalanceCents({
+      amountCents,
+      recordedPaymentCents: payments.map((p) => dollarsToCents(String(p.amount))),
+      succeededRefundCents: refunds.map((r) => Number(r.amountCents)),
+    });
+    const status = deriveInvoicePaymentStatus(amountCents, netPaidCents);
     if (status !== invoice.status) {
       await db.invoice.update({
         where: { id: invoiceId },
