@@ -99,6 +99,20 @@ export const estimatePricingModeSchema = z.object({
   if (value.mode === "targetMargin" && value.targetMarginPct == null) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["targetMarginPct"], message: "targetMarginPct is required for target-margin mode" });
 });
 
+export const estimateCrewPlanSchema = z.object({
+  plan: z.object({
+    helperCount: z.number().int().min(0).max(10),
+    helperDays: z.number().finite().min(0).max(365),
+    notes: z.string().max(2000).optional(),
+    allocations: z.array(z.object({
+      description: z.string().trim().min(1).max(500),
+      section: z.string().trim().min(1).max(120).optional(),
+      leadHours: z.number().finite().min(0).max(10_000),
+      helperHours: z.number().finite().min(0).max(10_000),
+    }).strict()).max(200),
+  }).strict().nullable(),
+}).strict();
+
 export const estimateEngineController = {
   async create(req: Request, res: Response) {
     const auth = requirePermissions(req, ["crm.write"]);
@@ -162,6 +176,27 @@ export const estimateEngineController = {
     res.setHeader("Content-Type", "application/pdf");
     res.setHeader("Content-Disposition", `${disposition}; filename="${filename}"`);
     res.send(buffer);
+  },
+
+  async getCrewPlan(req: Request, res: Response) {
+    requirePermissions(req, ["crm.read"]);
+    res.json(await service.getCrewPlan(req.params.id, requireOrgId(req)));
+  },
+
+  async updateCrewPlan(req: Request, res: Response) {
+    const auth = requirePermissions(req, ["crm.write"]);
+    const body = estimateCrewPlanSchema.parse(req.body);
+    const result = await service.updateCrewPlan(req.params.id, requireOrgId(req), body.plan);
+    await activityService.record({
+      orgId: requireOrgId(req),
+      entityType: "estimate",
+      entityId: req.params.id,
+      eventType: "estimate.crew_plan_updated",
+      title: body.plan ? "Internal crew plan updated" : "Internal crew plan cleared",
+      actorUserId: auth.userId,
+      metadata: { helperCount: result.saved?.helperCount ?? null, helperDays: result.saved?.helperDays ?? null },
+    });
+    res.json(result);
   },
 
   async listByProject(req: Request, res: Response) {

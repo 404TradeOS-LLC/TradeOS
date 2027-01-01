@@ -24,6 +24,14 @@ import {
   normalizeManualMoney,
   resolveManualDiscount,
 } from "./manualDiscount";
+import {
+  buildCrewPlanRecommendation,
+  isCrewPlanEnabled,
+  normalizeSavedCrewPlan,
+  parseSavedCrewPlan,
+  type CrewPlanRecommendation,
+  type SavedCrewPlan,
+} from "./crewPlan";
 import { canTransitionEstimateStatus, legacyEstimateStatusMap, normalizeEstimateStatus } from "../../domain";
 import { clampQueueLimit, decodeUpdatedAtCursor, encodeUpdatedAtCursor, buildUpdatedAtRange, QueuePage } from "../shared/pagination";
 import { expandCanonicalStatusFilter } from "../shared/statusFilter";
@@ -426,6 +434,58 @@ export class EstimateEngineService {
     return { items, total, nextCursor };
   }
 
+  /**
+   * Internal Crew Plan (Billy, Jan 1 2027): deterministic helper
+   * recommendation from the estimate's labor lines plus the
+   * contractor-edited saved plan. Internal only, dark behind
+   * ESTIMATE_CREW_PLAN_ENABLED — while dark both read and write
+   * refuse, so merging enables nothing.
+   */
+  async getCrewPlan(
+    estimateId: string,
+    orgId?: string
+  ): Promise<{ recommendation: CrewPlanRecommendation; saved: SavedCrewPlan | null }> {
+    if (!isCrewPlanEnabled()) throw new ApiError(403, "Crew Plan is not enabled");
+    const row = await prisma.estimate.findFirst({
+      where: { id: estimateId, orgId },
+      include: { lineItems: { orderBy: { sortOrder: "asc" } } },
+    });
+    if (!row) throw new ApiError(404, `Estimate ${estimateId} not found`);
+    return {
+      recommendation: buildCrewPlanRecommendation(
+        row.lineItems.map((line) => ({
+          description: line.description,
+          section: line.section,
+          costType: line.costType,
+          quantity: Number(line.quantity),
+          unitOfMeasure: line.unitOfMeasure,
+        }))
+      ),
+      saved: parseSavedCrewPlan(row.crewPlanJson),
+    };
+  }
+
+  async updateCrewPlan(
+    estimateId: string,
+    orgId: string | undefined,
+    plan: unknown
+  ): Promise<{ saved: SavedCrewPlan | null }> {
+    if (!isCrewPlanEnabled()) throw new ApiError(403, "Crew Plan is not enabled");
+    const row = await prisma.estimate.findFirst({ where: { id: estimateId, orgId }, select: { id: true } });
+    if (!row) throw new ApiError(404, `Estimate ${estimateId} not found`);
+    if (plan === null) {
+      await prisma.estimate.update({ where: { id: estimateId }, data: { crewPlanJson: Prisma.DbNull } });
+      return { saved: null };
+    }
+    const saved = normalizeSavedCrewPlan(plan);
+    if (!saved) throw new ApiError(400, "Crew plan is not usable: check helper count, helper days, and allocation hours");
+    await prisma.estimate.update({
+      where: { id: estimateId },
+      data: { crewPlanJson: saved as unknown as Prisma.InputJsonValue },
+    });
+    return { saved };
+  }
+
   async duplicateFromVersion(sourceEstimateId: string, orgId?: string): Promise<EstimateDTO & { lineItems: EstimateLineItemDTO[] }> {
     const source = await prisma.estimate.findFirst({
       where: { id: sourceEstimateId, orgId },
@@ -468,6 +528,8 @@ export class EstimateEngineService {
         // Manual discount (Lane A) copies with the pricing it adjusts,
         // anchor included, so the duplicate foots to the same total.
         discountAmount: source.discountAmount ?? 0,
+        // Internal Crew Plan copies with the estimate it plans.
+        crewPlanJson: (source.crewPlanJson ?? undefined) as Prisma.InputJsonValue | undefined,
         manualStatedTotal: source.manualStatedTotal ?? null,
         // S081: the duplicate copies the pricing values, so the applied-
         // policy snapshot that describes them copies too.
@@ -1267,6 +1329,7 @@ export function toEstimateDTO(row: {
       round2(totalPrice - taxAmount)
     ),
     manualDiscountEnabled: isManualDiscountEnabled(),
+    crewPlanEnabled: isCrewPlanEnabled(),
     appliedPricingPolicyId: row.appliedPricingPolicyId ?? null,
     appliedPricingPolicyVersion: row.appliedPricingPolicyVersion ?? null,
     appliedPricingMode:

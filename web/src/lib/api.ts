@@ -782,6 +782,8 @@ export interface Estimate {
   manualStatedTotalVariance?: number | null;
   /** ESTIMATE_MANUAL_DISCOUNT_ENABLED (server flag, default OFF): builder shows the discount field only when true or a discount exists. */
   manualDiscountEnabled?: boolean;
+  /** ESTIMATE_CREW_PLAN_ENABLED (server flag, default OFF): builder shows the internal Crew Plan only when true. */
+  crewPlanEnabled?: boolean;
   /** S081 applied-policy snapshot; null when priced manually. */
   appliedPricingPolicyId?: string | null;
   appliedPricingPolicyVersion?: number | null;

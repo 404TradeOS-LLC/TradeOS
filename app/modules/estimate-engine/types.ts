@@ -248,6 +248,8 @@ export interface EstimateDTO {
   manualStatedTotalVariance: number | null;
   /** ESTIMATE_MANUAL_DISCOUNT_ENABLED — builder shows the field only when true (or a discount already exists). */
   manualDiscountEnabled: boolean;
+  /** ESTIMATE_CREW_PLAN_ENABLED — builder shows the internal Crew Plan only when true. */
+  crewPlanEnabled?: boolean;
   /**
    * S081 applied-policy snapshot: set only when the author explicitly
    * applied the governing org pricing policy to this draft. Manual

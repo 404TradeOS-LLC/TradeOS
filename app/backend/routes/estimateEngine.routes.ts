@@ -26,6 +26,8 @@ estimateEngineRouter.post("/", asyncHandler(ctrl.create));
 estimateEngineRouter.get("/", asyncHandler(ctrl.listOrganizationQueue));
 estimateEngineRouter.get("/by-project/:projectId", asyncHandler(ctrl.listByProject));
 estimateEngineRouter.get("/:id/materials/pdf", asyncHandler(ctrl.getMaterialsPdf));
+estimateEngineRouter.get("/:id/crew-plan", asyncHandler(ctrl.getCrewPlan));
+estimateEngineRouter.put("/:id/crew-plan", asyncHandler(ctrl.updateCrewPlan));
 estimateEngineRouter.get("/:id", asyncHandler(ctrl.getById));
 estimateEngineRouter.patch("/:id", asyncHandler(ctrl.updateEstimate));
 estimateEngineRouter.post("/:id/line-items", asyncHandler(ctrl.addLineItem));

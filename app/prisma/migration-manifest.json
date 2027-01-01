@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "sprint": "S072",
   "generatedFrom": "app/prisma/migrations",
-  "count": 140,
+  "count": 141,
   "migrations": [
     "20260623143000_init_schema",
     "20260623180000_enable_org_rls",
@@ -143,6 +143,7 @@
     "20270101040000_add_estimate_line_pricing_snapshot",
     "20270101050000_revoke_public_execute_secdef_helpers",
     "20270101150000_revoke_knowledge_table_broad_grants",
-    "20270101160000_quote_input_protection"
+    "20270101160000_quote_input_protection",
+    "20270101170000_add_estimate_crew_plan"
   ]
 }
