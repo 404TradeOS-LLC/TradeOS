@@ -1366,6 +1366,10 @@ model EstimateLineItem {
   // assembly-backed line was created (see estimate-engine/recipeSnapshot).
   // Nullable: cost-item/custom lines and pre-snapshot rows carry none.
   recipeSnapshotJson Json? @map("recipe_snapshot_json")
+  // DATA-1: historical pricing provenance (price date + freshness label)
+  // captured when a catalog-backed line was created. Nullable: custom
+  // lines and pre-snapshot rows carry none.
+  pricingSnapshotJson Json? @map("pricing_snapshot_json")
   createdAt     DateTime @default(now()) @map("created_at")
 
   estimate Estimate  @relation(fields: [estimateId], references: [id], onDelete: Cascade)

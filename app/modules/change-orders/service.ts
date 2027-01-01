@@ -128,6 +128,10 @@ export class ChangeOrdersService {
       if (!item) throw new ApiError(404, `CostItem ${input.costItemId} not found`);
       description = description || item.name;
       const breakdown = await this.costDatabase.getUnitCost(input.costItemId, input.quantity, undefined, input.orgId);
+      // DATA-1: unpriced is not $0 (see estimate-engine addLineItem).
+      if (!breakdown.priced) {
+        throw new ApiError(400, `Cost item "${item.name}" is unpriced — it has no priced labor, material, or equipment component, so it cannot be added at $0. Add a priced component in the Costbook, or add a custom line with an explicit unit cost.`);
+      }
       unitCost = breakdown.totalUnitCost;
     } else {
       if (!description) {

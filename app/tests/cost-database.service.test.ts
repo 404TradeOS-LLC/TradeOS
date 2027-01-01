@@ -143,4 +143,52 @@ describe("CostDatabaseService", () => {
     await expect(service.getUnitCost("cost-item-1", 1, "region-other-org", "org-1")).rejects.toMatchObject({ statusCode: 404 });
     expect(mockPrisma.region.findFirst).toHaveBeenCalledWith({ where: { id: "region-other-org", orgId: "org-1" } });
   });
+
+  it("marks subcontractor-only and component-less items unpriced, not $0 (DATA-1)", async () => {
+    const base = {
+      id: "cost-item-sub", orgId: "org-1", subcategoryId: "sub-1", code: "S-1",
+      name: "Subcontracted work", unitOfMeasure: "EA", productionRate: null,
+      laborRate: null, material: null, equipment: null,
+      laborRateId: null, materialId: null, equipmentId: null, subcontractorId: "sub-1",
+    };
+    mockPrisma.costItem.findFirst.mockResolvedValue(base);
+    const service = new CostDatabaseService();
+    const subOnly = await service.getUnitCost("cost-item-sub", 1, undefined, "org-1");
+    expect(subOnly.priced).toBe(false);
+    expect(subOnly.totalUnitCost).toBe(0);
+
+    mockPrisma.costItem.findFirst.mockResolvedValue({ ...base, subcontractorId: null });
+    const bare = await service.getUnitCost("cost-item-sub", 1, undefined, "org-1");
+    expect(bare.priced).toBe(false);
+  });
+
+  it("treats an explicitly recorded $0 material as priced (DATA-1)", async () => {
+    mockPrisma.costItem.findFirst.mockResolvedValue({
+      id: "cost-item-zero", orgId: "org-1", subcategoryId: "sub-1", code: "Z-1",
+      name: "Owner-supplied material", unitOfMeasure: "EA", productionRate: null,
+      laborRate: null, equipment: null,
+      material: { unitCost: 0, wasteFactorPct: 0, lastPriceUpdate: new Date() },
+      laborRateId: null, materialId: "mat-1", equipmentId: null, subcontractorId: null,
+    });
+    const breakdown = await new CostDatabaseService().getUnitCost("cost-item-zero", 1, undefined, "org-1");
+    expect(breakdown.priced).toBe(true);
+    expect(breakdown.totalUnitCost).toBe(0);
+    expect(breakdown.priceFreshness?.state).toBe("current");
+  });
+
+  it("labels a stale material price stale with its date (DATA-1)", async () => {
+    const stale = new Date(Date.now() - 200 * 86_400_000);
+    mockPrisma.costItem.findFirst.mockResolvedValue({
+      id: "cost-item-stale", orgId: "org-1", subcategoryId: "sub-1", code: "M-1",
+      name: "Lumber", unitOfMeasure: "EA", productionRate: null,
+      laborRate: null, equipment: null,
+      material: { unitCost: 10, wasteFactorPct: 0, lastPriceUpdate: stale },
+      laborRateId: null, materialId: "mat-1", equipmentId: null, subcontractorId: null,
+    });
+    const breakdown = await new CostDatabaseService().getUnitCost("cost-item-stale", 1, undefined, "org-1");
+    expect(breakdown.priced).toBe(true);
+    expect(breakdown.priceFreshness?.state).toBe("stale");
+    expect(breakdown.priceFreshness?.label).toContain("Stale price");
+    expect(breakdown.priceAsOf).toBe(stale.toISOString().slice(0, 10));
+  });
 });

@@ -112,9 +112,9 @@ test("embedded assembly picker previews installed assemblies and gates unmapped 
   assert.match(builder, /kind: "costItem" \| "assembly" \| "starterAssembly"/);
   assert.match(builder, /\/assemblies\/\$\{selectedAssemblyId\}\/unit-cost/);
   assert.match(builder, /\/assemblies\/\$\{selectedAssemblyId\}\/items\?limit=6&sort=sortOrder&order=asc/);
-  assert.match(builder, /Current Costbook recipe\. Estimate Engine captures the pricing snapshot and assembly source when you explicitly add it\./);
+  assert.match(builder, /Costbook recipe\. Estimate Engine captures the pricing snapshot \(with price date and freshness label\) and assembly source when you explicitly add it\./);
   assert.match(builder, /Estimated job cost for/);
-  assert.match(builder, /Source: organization Costbook assembly with current resolved component costs, not a live supplier quote/);
+  assert.match(builder, /Source: organization Costbook assembly with stored resolved component costs, not a live supplier quote/);
   assert.match(builder, /Setup required before this assembly can be priced or added\./);
   assert.match(builder, /Map each starter recipe slot to an active, compatible Costbook item/);
   assert.match(builder, /TradeOS will not invent those mappings or a price/);
@@ -169,7 +169,7 @@ test("Costbook picker selects on Enter, never inserts an unreviewed search highl
   assert.match(builder, /const target = item \?\? selected;/);
   assert.match(builder, /disabled=\{!canAddReviewedLine\}/);
   assert.match(builder, /onClick=\{\(\) => commitLineItem\(\)\}/);
-  assert.match(builder, /Review the selected item's current Costbook cost before adding/);
+  assert.match(builder, /Review the selected item's stored Costbook cost before adding/);
 });
 
 test("selected Costbook items resolve source cost for review before a persisted Add", async () => {

@@ -314,7 +314,18 @@ export class CostDatabaseService {
       equipmentCostPerUnit = total / quantity;
     }
 
+    const priced =
+      item.material != null ||
+      (item.laborRate != null && item.laborRate.active !== false && item.productionRate != null) ||
+      (item.equipment != null && item.productionRate != null);
+
     return {
+      priced,
+      priceFreshness: deriveCatalogPriceFreshness({
+        hasMaterialPrice: item.material != null,
+        materialLastPriceUpdate: item.material?.lastPriceUpdate ?? null,
+        laborRateUpdatedAt: item.laborRate?.updatedAt ?? null,
+      }),
       // Same snapshot as the cost above: price date only when the sole
       // priced component is a dated material (see toDTO).
       priceAsOf:
