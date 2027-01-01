@@ -63,6 +63,7 @@ related_code:
   - .github/workflows/pr-commander.yml
   - scripts/pr-commander.mjs
   - scripts/pr-commander-lib.mjs
+  - scripts/review-verdict.mjs
   - docs/PR_COMMANDER.md
   - docs/PR_COMMANDER_CONFIGURATION.md
   - .github/workflows/f3-supplier-price-refresh.yml  # weekly dry-run F3 refresh report (Jones & Sons fetch + Menards resolved-identifier identity check) + deduped lapse alert issue; never writes the corpus
