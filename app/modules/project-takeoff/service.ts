@@ -14,7 +14,7 @@
  * step is the verification). Pricing is untouched — the Estimate Engine
  * prices the assembly line exactly as a picker add does.
  */
-import { Prisma } from "@prisma/client";
+import { Prisma } from "../../generated/prisma/client";
 import { prisma } from "../../db/client";
 import { runInDatabaseTransaction } from "../../db/requestSession";
 import { ApiError } from "../../backend/middleware/errorHandler";

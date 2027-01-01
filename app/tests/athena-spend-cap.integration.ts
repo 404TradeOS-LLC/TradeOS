@@ -7,10 +7,10 @@
 // role, that the sum is org-wide, windowed to the UTC day, counts failed
 // rows with chargeable usage, and refuses a foreign org.
 
-import { PrismaClient } from "@prisma/client";
 import { runWithDatabaseSession } from "../db/requestSession";
 import type { SupportedRole } from "../domain";
 import { getDailySpendStatus, getMonthlySpendStatus } from "../modules/athena-kernel/spendCap";
+import { createPrismaClient } from "../db/createPrismaClient";
 
 function requiredEnvironment(name: string): string {
   const value = process.env[name];
@@ -20,8 +20,8 @@ function requiredEnvironment(name: string): string {
 
 const appDatabaseUrl = requiredEnvironment("TEST_DATABASE_URL");
 const adminDatabaseUrl = requiredEnvironment("TEST_DATABASE_ADMIN_URL");
-const appClient = new PrismaClient({ datasources: { db: { url: appDatabaseUrl } } });
-const adminClient = new PrismaClient({ datasources: { db: { url: adminDatabaseUrl } } });
+const appClient = createPrismaClient(appDatabaseUrl);
+const adminClient = createPrismaClient(adminDatabaseUrl);
 
 // Distinct fixture prefix (no other integration file uses e0000000/e1000000).
 const orgA = "e0000000-0000-0000-0000-000000000001";

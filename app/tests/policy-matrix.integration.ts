@@ -20,7 +20,7 @@
  */
 import { randomUUID } from "node:crypto";
 import { Pool, type PoolClient } from "pg";
-import { PrismaClient } from "@prisma/client";
+
 import {
   KNOWN_GAPS,
   POLICY_MATRIX,
@@ -37,13 +37,14 @@ import {
 } from "./policy-matrix/fixtures";
 import { runWithBackgroundDatabaseSession } from "../db/requestSession";
 import { resolveAuthContext } from "../backend/auth/session";
+import { createPrismaClient } from "../db/createPrismaClient";
 
 const appDatabaseUrl = requiredEnvironment("TEST_DATABASE_URL");
 const adminDatabaseUrl = requiredEnvironment("TEST_DATABASE_ADMIN_URL");
 
 const appPool = new Pool({ connectionString: appDatabaseUrl, max: 4 });
 const adminPool = new Pool({ connectionString: adminDatabaseUrl, max: 2 });
-const appPrisma = new PrismaClient({ datasources: { db: { url: appDatabaseUrl } } });
+const appPrisma = createPrismaClient(appDatabaseUrl);
 
 let ctx: PolicyMatrixContext;
 

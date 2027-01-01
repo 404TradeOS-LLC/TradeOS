@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { Prisma } from "@prisma/client";
+import { Prisma } from "../../generated/prisma/client";
 import { basePrisma } from "../../db/client";
 import { ApiError } from "../../backend/middleware/errorHandler";
 import { ProvisionOrganizationInput, ProvisionOrganizationResult } from "./types";

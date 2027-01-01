@@ -127,7 +127,6 @@ const equipmentUpdateSchema = z.object({
   message: "At least one equipment field is required",
 });
 
-
 const regionalSupplierProductSchema = z.object({
   supplierProductKey: z.string().trim().min(1).max(200),
   sku: z.string().trim().max(120).nullable().optional(),

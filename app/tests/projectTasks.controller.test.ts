@@ -220,7 +220,6 @@ describe("project task guarded status saves", () => {
   });
 });
 
-
 describe("guarded status route payload", () => {
   it("requires the revision and rejects unrelated task edits before mutation", async () => {
     for (const body of [{ status: "completed" }, { status: "completed", expectedUpdatedAt: "2026-10-26T12:00:00.000Z", title: "Overwrite" }]) {
@@ -232,7 +231,6 @@ describe("guarded status route payload", () => {
     }
   });
 });
-
 
 describe("projectTasksController.listByAssignedJobs", () => {
   beforeEach(() => jest.clearAllMocks());
@@ -256,7 +254,6 @@ describe("projectTasksController.listByAssignedJobs", () => {
   });
 });
 
-
 describe("personal task controller", () => {
   const jobId = "11111111-1111-4111-8111-111111111111", taskId = "22222222-2222-4222-8222-222222222222";
   const req = (role = "technician", body = { status: "completed", expectedUpdatedAt: "2026-10-27T10:00:00Z" }) => ({ orgId: "org-a", auth: { userId: "tech-a", orgId: "org-a", role }, params: { jobId, taskId }, body }) as unknown as Request;
@@ -279,7 +276,6 @@ describe("personal task controller", () => {
     expect(record).not.toHaveBeenCalled();
   });
 });
-
 
 test("legacy office roles retain task writes without new identity administration", async () => {
   const res = { json: jest.fn() } as unknown as Response;

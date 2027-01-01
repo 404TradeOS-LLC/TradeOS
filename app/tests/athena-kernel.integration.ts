@@ -1,8 +1,9 @@
-import { PrismaClient } from "@prisma/client";
+
 import { prisma } from "../db/client";
 import { runWithDatabaseSession } from "../db/requestSession";
 import type { SupportedRole } from "../domain";
 import { createExecutionRecord, recordTransition, persistTelemetryRecord } from "../modules/athena-kernel/executionStore";
+import { createPrismaClient } from "../db/createPrismaClient";
 
 // Live RLS coverage for the A1 execution/transition/telemetry tables
 // (docs/athena/roadmap/A1-ai-kernel-implementation-plan.md "A1 Execution
@@ -13,8 +14,8 @@ import { createExecutionRecord, recordTransition, persistTelemetryRecord } from 
 // unrelated dirty files in that shared fixture.
 const appDatabaseUrl = requiredEnvironment("TEST_DATABASE_URL");
 const adminDatabaseUrl = requiredEnvironment("TEST_DATABASE_ADMIN_URL");
-const appClient = new PrismaClient({ datasources: { db: { url: appDatabaseUrl } } });
-const adminClient = new PrismaClient({ datasources: { db: { url: adminDatabaseUrl } } });
+const appClient = createPrismaClient(appDatabaseUrl);
+const adminClient = createPrismaClient(adminDatabaseUrl);
 
 const orgA = "30000000-0000-0000-0000-000000000001";
 const orgB = "40000000-0000-0000-0000-000000000002";

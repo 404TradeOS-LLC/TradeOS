@@ -1,10 +1,11 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import { Prisma, PrismaClient } from "@prisma/client";
+import { Prisma } from "../generated/prisma/client";
 import { createPrismaEmailOutboxStore, enqueueEmailOutbox } from "../db/emailOutboxStore";
 import { getRequestDatabaseClient, runWithDatabaseSession } from "../db/requestSession";
 import { dispatchEmailOutbox } from "../modules/email/outboxDispatcher";
 import { unsealEmailOutboxPayload } from "../modules/email/outbox";
 import { EmailProviderError } from "../modules/email/service";
+import { createPrismaClient } from "../db/createPrismaClient";
 
 // Test-only sealing key generated in the test environment.
 process.env.EMAIL_OUTBOX_SEALING_KEY = randomBytes(32).toString("base64");
@@ -22,8 +23,8 @@ function required(name: string): string {
   if (!process.env[name]) throw new Error(`${name} is required for disposable PostgreSQL evidence`);
   return process.env[name]!;
 }
-const admin = new PrismaClient({ datasources: { db: { url: required("TEST_DATABASE_ADMIN_URL") } } });
-const client = new PrismaClient({ datasources: { db: { url: required("TEST_DATABASE_URL") } } });
+const admin = createPrismaClient(required("TEST_DATABASE_ADMIN_URL"));
+const client = createPrismaClient(required("TEST_DATABASE_URL"));
 const store = createPrismaEmailOutboxStore(client);
 
 const orgA = randomUUID();

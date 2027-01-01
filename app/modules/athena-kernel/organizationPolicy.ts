@@ -1,4 +1,4 @@
-import { Prisma } from "@prisma/client";
+import { Prisma } from "../../generated/prisma/client";
 import { z } from "zod";
 import type { AuthContext } from "../../backend/auth/context";
 import { ApiError } from "../../backend/middleware/errorHandler";

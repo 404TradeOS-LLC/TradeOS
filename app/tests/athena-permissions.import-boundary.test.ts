@@ -7,7 +7,7 @@ import path from "node:path";
 // dispatchProvider.ts) but never the database/Prisma seams directly.
 const ROOT = path.join(__dirname, "..", "modules", "athena-permissions");
 
-const FORBIDDEN_IMPORT_PATTERNS: RegExp[] = [/db\/client/, /db\/requestSession/, /@prisma\/client/];
+const FORBIDDEN_IMPORT_PATTERNS: RegExp[] = [/db\/client/, /db\/requestSession/, /@prisma\/client/, /generated\/prisma/];
 
 function collectTsFiles(dir: string): string[] {
   return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {

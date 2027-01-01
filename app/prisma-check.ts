@@ -1,1 +1,2 @@
-import { PrismaClient } from "@prisma/client"; const p = new PrismaClient(); p.organizationSettings.findMany();
+import { createPrismaClient } from "./db/createPrismaClient";
+const p = createPrismaClient(undefined); p.organizationSettings.findMany();

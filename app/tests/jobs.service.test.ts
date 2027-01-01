@@ -60,7 +60,7 @@ const mockDb = {
   $executeRawUnsafe: jest.fn(),
 };
 
-import { Prisma } from "@prisma/client";
+import { Prisma } from "../generated/prisma/client";
 import { JobsService } from "../modules/jobs/service";
 
 const scheduledJob = {
@@ -249,7 +249,6 @@ describe("JobsService", () => {
     })).rejects.toMatchObject({ statusCode: 404 });
     expect(mockDb.job.create).not.toHaveBeenCalled();
   });
-
 
   const acceptedProposal = {
     id: "proposal-1",
@@ -1844,7 +1843,6 @@ describe("JobsService", () => {
       expect(rollback).toBeLessThan(release);
       expect(release).toBeLessThan(fallbackRead);
     });
-
 
     it("S057: records exactly one audit event per field transition across the full technician day", async () => {
       // dispatched -> traveling -> on_site -> paused -> on_site -> completed,

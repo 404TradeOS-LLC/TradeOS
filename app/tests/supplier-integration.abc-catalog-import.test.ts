@@ -1,4 +1,4 @@
-import type { PrismaClient } from "@prisma/client";
+import type { PrismaClient } from "../generated/prisma/client";
 import {
   ABC_CATALOG_DELTA_MAX_WINDOW_MS,
   ABC_CATALOG_DELTA_OVERLAP_MS,

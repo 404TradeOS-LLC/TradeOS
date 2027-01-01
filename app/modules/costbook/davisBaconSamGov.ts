@@ -26,7 +26,6 @@
  * store base rate + fringe separately (burdened labor = base + fringe).
  */
 
-
 // ---------------------------------------------------------------------------
 // Production hardening: timeouts, retries, polite request pacing.
 // ---------------------------------------------------------------------------

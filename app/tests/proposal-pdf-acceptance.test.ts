@@ -27,8 +27,6 @@ const SIGNATURE_PNG_BASE64 =
 const SIGNATURE_DATA_URL = `data:image/png;base64,${SIGNATURE_PNG_BASE64}`;
 const SIGNED_AT = new Date("2026-11-25T02:38:00Z");
 
-
-
 const estimate = {
   version: 1, totalPrice: 8500, createdAt: new Date("2026-11-24T12:00:00Z"),
   project: {

@@ -1,14 +1,15 @@
 import { randomUUID } from "node:crypto";
 import type { Request, Response } from "express";
-import { PrismaClient } from "@prisma/client";
+
 import { runWithDatabaseSession } from "../db/requestSession";
 import type { SupportedRole } from "../domain";
 import { projectsController, siteVisitsController } from "../backend/controllers/projects.controller";
+import { createPrismaClient } from "../db/createPrismaClient";
 
 const appDatabaseUrl = requiredEnvironment("TEST_DATABASE_URL");
 const adminDatabaseUrl = requiredEnvironment("TEST_DATABASE_ADMIN_URL");
-const appClient = new PrismaClient({ datasources: { db: { url: appDatabaseUrl } } });
-const adminClient = new PrismaClient({ datasources: { db: { url: adminDatabaseUrl } } });
+const appClient = createPrismaClient(appDatabaseUrl);
+const adminClient = createPrismaClient(adminDatabaseUrl);
 
 const runId = randomUUID().slice(0, 8);
 const orgId = randomUUID();

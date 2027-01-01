@@ -29,7 +29,6 @@ describe("regional supplier evidence API contract", () => {
     expect(controller).toContain("regionalSupplierEvidenceService.summary");
   });
 
-
   it("exposes tenant-scoped canonical match preview and manager review routes", () => {
     expect(routes).toContain('costbookRouter.get("/supplier-evidence/products/:id/canonical-match"');
     expect(routes).toContain('costbookRouter.post("/supplier-evidence/products/:id/canonical-match"');

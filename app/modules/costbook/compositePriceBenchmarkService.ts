@@ -1,5 +1,5 @@
 import { createHash } from "crypto";
-import { Prisma } from "@prisma/client";
+import { Prisma } from "../../generated/prisma/client";
 import { z } from "zod";
 import { prisma } from "../../db/client";
 import type { AuthContext } from "../../backend/auth/context";

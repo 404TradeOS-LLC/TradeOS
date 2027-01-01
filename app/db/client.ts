@@ -1,9 +1,14 @@
-import { PrismaClient } from "@prisma/client";
+import type { PrismaClient } from "../generated/prisma/client";
+import { createPrismaClient } from "./createPrismaClient";
 import { getRequestDatabaseClient } from "./requestSession";
 import { resolveRuntimeDatabaseUrl } from "./runtimeDatabaseUrl";
 
 // Singleton Prisma client. Reused across modules/services to avoid exhausting
 // database connections, especially under ts-node-dev/nodemon hot reloads.
+// Prisma 7: every pool below is built by createPrismaClient, whose pg
+// adapter pool is max: 1 — the v6 `connection_limit=1` URL parameter is
+// ignored by v7, so references to it in the pool comments below now mean
+// the adapter pool size, not a URL parameter. See db/createPrismaClient.ts.
 const globalForPrisma = global as unknown as {
   prisma?: PrismaClient;
   abcTokenRotationPrisma?: PrismaClient;
@@ -18,9 +23,7 @@ const runtimeDatabaseUrl = resolveRuntimeDatabaseUrl(process.env.DATABASE_URL);
 
 export const basePrisma =
   globalForPrisma.prisma ??
-  new PrismaClient(
-    runtimeDatabaseUrl ? { datasources: { db: { url: runtimeDatabaseUrl } } } : undefined,
-  );
+  createPrismaClient(runtimeDatabaseUrl);
 
 /**
  * A separate, lazy, bounded Prisma pool exclusively for ABC provider-driven
@@ -30,9 +33,7 @@ export const basePrisma =
  */
 export function getSupplierTokenRotationClient(): PrismaClient {
   if (!globalForPrisma.abcTokenRotationPrisma) {
-    globalForPrisma.abcTokenRotationPrisma = new PrismaClient(
-      runtimeDatabaseUrl ? { datasources: { db: { url: runtimeDatabaseUrl } } } : undefined,
-    );
+    globalForPrisma.abcTokenRotationPrisma = createPrismaClient(runtimeDatabaseUrl);
   }
   return globalForPrisma.abcTokenRotationPrisma;
 }
@@ -62,9 +63,7 @@ export function getSupplierTokenRotationClient(): PrismaClient {
  */
 export function getAuthClient(): PrismaClient {
   if (!globalForPrisma.authPrisma) {
-    globalForPrisma.authPrisma = new PrismaClient(
-      runtimeDatabaseUrl ? { datasources: { db: { url: runtimeDatabaseUrl } } } : undefined,
-    );
+    globalForPrisma.authPrisma = createPrismaClient(runtimeDatabaseUrl);
   }
   return globalForPrisma.authPrisma;
 }
@@ -94,9 +93,7 @@ export function getAuthClient(): PrismaClient {
  */
 export function getAuthFanoutClient(): PrismaClient {
   if (!globalForPrisma.authFanoutPrisma) {
-    globalForPrisma.authFanoutPrisma = new PrismaClient(
-      runtimeDatabaseUrl ? { datasources: { db: { url: runtimeDatabaseUrl } } } : undefined,
-    );
+    globalForPrisma.authFanoutPrisma = createPrismaClient(runtimeDatabaseUrl);
   }
   return globalForPrisma.authFanoutPrisma;
 }
@@ -157,9 +154,7 @@ export function nextAuthPoolClient(): PrismaClient {
  */
 export function getFanoutClient(): PrismaClient {
   if (!globalForPrisma.fanoutPrisma) {
-    globalForPrisma.fanoutPrisma = new PrismaClient(
-      runtimeDatabaseUrl ? { datasources: { db: { url: runtimeDatabaseUrl } } } : undefined,
-    );
+    globalForPrisma.fanoutPrisma = createPrismaClient(runtimeDatabaseUrl);
   }
   return globalForPrisma.fanoutPrisma;
 }
@@ -178,9 +173,7 @@ export function getFanoutClient(): PrismaClient {
  */
 export function getSecondFanoutClient(): PrismaClient {
   if (!globalForPrisma.secondFanoutPrisma) {
-    globalForPrisma.secondFanoutPrisma = new PrismaClient(
-      runtimeDatabaseUrl ? { datasources: { db: { url: runtimeDatabaseUrl } } } : undefined,
-    );
+    globalForPrisma.secondFanoutPrisma = createPrismaClient(runtimeDatabaseUrl);
   }
   return globalForPrisma.secondFanoutPrisma;
 }
@@ -209,9 +202,7 @@ export function getDocumentImporterClient(): PrismaClient {
     );
   }
   if (!globalForPrisma.documentImporterPrisma) {
-    globalForPrisma.documentImporterPrisma = new PrismaClient({
-      datasources: { db: { url: importerDatabaseUrl } },
-    });
+    globalForPrisma.documentImporterPrisma = createPrismaClient(importerDatabaseUrl);
   }
   return globalForPrisma.documentImporterPrisma;
 }

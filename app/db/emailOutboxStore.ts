@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { Prisma } from "@prisma/client";
+import { Prisma } from "../generated/prisma/client";
 import { basePrisma } from "./client";
 import { getDatabaseTransactionMaxWait } from "./requestSession";
 import { hashRecipientAddress, isDocumentEmailKind, type OutboundEmailKind } from "../modules/email/deliveryJournal";

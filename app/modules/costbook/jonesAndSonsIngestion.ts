@@ -1,4 +1,4 @@
-import { Prisma } from "@prisma/client";
+import { Prisma } from "../../generated/prisma/client";
 import { basePrisma } from "../../db/client";
 import { runInDatabaseTransaction } from "../../db/requestSession";
 import { hasPermission } from "../../domain";

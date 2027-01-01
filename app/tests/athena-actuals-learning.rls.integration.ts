@@ -1,9 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { PrismaClient } from "@prisma/client";
+
 import { prisma } from "../db/client";
 import { runWithDatabaseSession, runWithPortalDatabaseSession } from "../db/requestSession";
 import type { SupportedRole } from "../domain";
 import { AthenaActualsLearningService } from "../modules/athena-actuals-learning/service";
+import { createPrismaClient } from "../db/createPrismaClient";
 
 // Athena actuals learning (Q4) live RLS coverage on disposable
 // PostgreSQL: two-tenant isolation for athena_job_actuals (org A facts
@@ -16,8 +17,8 @@ function required(name: string): string {
   if (!process.env[name]) throw new Error(`${name} is required for disposable PostgreSQL evidence`);
   return process.env[name]!;
 }
-const appClient = new PrismaClient({ datasources: { db: { url: required("TEST_DATABASE_URL") } } });
-const adminClient = new PrismaClient({ datasources: { db: { url: required("TEST_DATABASE_ADMIN_URL") } } });
+const appClient = createPrismaClient(required("TEST_DATABASE_URL"));
+const adminClient = createPrismaClient(required("TEST_DATABASE_ADMIN_URL"));
 const service = new AthenaActualsLearningService({
   env: { ATHENA_ACTUALS_LEARNING_ENABLED: "true" } as NodeJS.ProcessEnv,
 });

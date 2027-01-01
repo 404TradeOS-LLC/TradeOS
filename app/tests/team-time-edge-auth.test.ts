@@ -322,7 +322,6 @@ test("the live-source security contract retains server JWT checks and member/job
   expect(edgeSource).not.toMatch(/Deno\.env\.get\('SUPABASE_SERVICE_ROLE_KEY'\).*console/);
 });
 
-
 test("only supervisors can read live positions and the query restricts open shifts to their organization", async () => {
   const worker = harness({ gpsShift: true });
   expect((await worker.request({ action: "location_list", orgId: orgA })).status).toBe(403);
@@ -357,7 +356,6 @@ test("only the worker on the open assigned shift can start or refresh their shar
     expect(query.get("share_id")).toBe(`eq.${shareId}`);
   }
 });
-
 
 test("a start suppressed by the stopped-share fence returns conflict", async () => {
   const worker = harness({ gpsShift: true, assigned: true, stoppedShare: true });

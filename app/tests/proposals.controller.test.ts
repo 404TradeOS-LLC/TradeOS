@@ -61,7 +61,6 @@ describe("proposalsController", () => {
     jest.clearAllMocks();
   });
 
-
   it("returns 201 for a new proposal request and 200 for an idempotent replay", async () => {
     const req = buildRequest("admin");
     req.body = { projectId: "11111111-1111-4111-8111-111111111111" };

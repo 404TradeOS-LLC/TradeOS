@@ -1,12 +1,13 @@
 import { randomUUID } from "node:crypto";
-import { PrismaClient } from "@prisma/client";
+
 import { runWithDatabaseSession } from "../db/requestSession";
 import { ChangeOrdersService } from "../modules/change-orders/service";
 import { SupplierDatabaseService } from "../modules/supplier-database/service";
 import type { SupportedRole } from "../domain";
+import { createPrismaClient } from "../db/createPrismaClient";
 
-const appClient = new PrismaClient({ datasources: { db: { url: requiredEnvironment("TEST_DATABASE_URL") } } });
-const adminClient = new PrismaClient({ datasources: { db: { url: requiredEnvironment("TEST_DATABASE_ADMIN_URL") } } });
+const appClient = createPrismaClient(requiredEnvironment("TEST_DATABASE_URL"));
+const adminClient = createPrismaClient(requiredEnvironment("TEST_DATABASE_ADMIN_URL"));
 const orgA = randomUUID();
 const orgB = randomUUID();
 const userA = randomUUID();

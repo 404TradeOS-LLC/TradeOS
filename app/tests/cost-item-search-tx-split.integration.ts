@@ -1,7 +1,8 @@
-import { PrismaClient } from "@prisma/client";
+
 import { prisma } from "../db/client";
 import { runWithDatabaseSession } from "../db/requestSession";
 import { costDatabaseController } from "../backend/controllers/costDatabase.controller";
+import { createPrismaClient } from "../db/createPrismaClient";
 
 // Live PostgreSQL coverage for the S094 cost-item search short-transaction
 // split (costbook-search-concurrent). Both search routes now mount before
@@ -18,8 +19,8 @@ import { costDatabaseController } from "../backend/controllers/costDatabase.cont
 // sharing this database.
 const appDatabaseUrl = requiredEnvironment("TEST_DATABASE_URL");
 const adminDatabaseUrl = requiredEnvironment("TEST_DATABASE_ADMIN_URL");
-const appClient = new PrismaClient({ datasources: { db: { url: appDatabaseUrl } } });
-const adminClient = new PrismaClient({ datasources: { db: { url: adminDatabaseUrl } } });
+const appClient = createPrismaClient(appDatabaseUrl);
+const adminClient = createPrismaClient(adminDatabaseUrl);
 
 const orgA = "56000000-0000-0000-0000-000000000001";
 const orgB = "56000000-0000-0000-0000-000000000002";

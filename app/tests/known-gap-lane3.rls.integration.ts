@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { PrismaClient } from "@prisma/client";
+
+import { createPrismaClient } from "../db/createPrismaClient";
 
 /**
  * KNOWN-GAP Lane 3 (Suite A PR #1480 findings, Billy approved Dec 19, 2026):
@@ -9,8 +10,8 @@ import { PrismaClient } from "@prisma/client";
  * transaction that always rolls back, so probes never persist.
  */
 
-const appClient = new PrismaClient({ datasources: { db: { url: process.env.TEST_DATABASE_URL } } });
-const admin = new PrismaClient({ datasources: { db: { url: process.env.TEST_DATABASE_ADMIN_URL } } });
+const appClient = createPrismaClient(process.env.TEST_DATABASE_URL);
+const admin = createPrismaClient(process.env.TEST_DATABASE_ADMIN_URL);
 
 const orgA = randomUUID();
 const orgB = randomUUID();
@@ -42,7 +43,6 @@ const crewGroupA = randomUUID();
 const crewMemberA = randomUUID();
 const technicianMembershipA = randomUUID();
 const viewerMembershipA = randomUUID();
-
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -362,7 +362,6 @@ describe("GAP-USERS-INSERT-FOREIGN", () => {
     ).toBe("allow");
   });
 });
-
 
   it("denies dispatcher updates of other users while preserving self and owner/admin updates", async () => {
     expect(await attempt(as("dispatcher"), `update users set full_name = 'x' where id = $1`, [users.owner])).toBe("deny-zero");

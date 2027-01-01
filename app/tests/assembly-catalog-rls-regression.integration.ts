@@ -1,7 +1,8 @@
-import { PrismaClient } from "@prisma/client";
+
 import { prisma } from "../db/client";
 import { runWithDatabaseSession } from "../db/requestSession";
 import type { SupportedRole } from "../domain";
+import { createPrismaClient } from "../db/createPrismaClient";
 
 /**
  * RLS regression coverage for the assembly-catalog tables (issue #518):
@@ -27,8 +28,8 @@ import type { SupportedRole } from "../domain";
  * TEST_DATABASE_ADMIN_URL. Mocked Prisma cannot prove RLS.
  */
 
-const appClient = new PrismaClient({ datasources: { db: { url: required("TEST_DATABASE_URL") } } });
-const adminClient = new PrismaClient({ datasources: { db: { url: required("TEST_DATABASE_ADMIN_URL") } } });
+const appClient = createPrismaClient(required("TEST_DATABASE_URL"));
+const adminClient = createPrismaClient(required("TEST_DATABASE_ADMIN_URL"));
 
 const orgA = "518a0000-0000-0000-0000-000000000001";
 const orgB = "518b0000-0000-0000-0000-000000000002";

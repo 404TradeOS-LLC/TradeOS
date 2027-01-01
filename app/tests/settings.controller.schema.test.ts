@@ -132,7 +132,6 @@ describe("legacy Athena fields in the organization settings write contract", () 
   });
 });
 
-
 test("authenticated settings discovery identifies the accepted current write contract", async () => {
   const settings = {
     orgId: "org-1",
