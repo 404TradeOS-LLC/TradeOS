@@ -80,6 +80,7 @@ describe("SupplierIntegrationService", () => {
         id: "queue-1",
         orgId: "org-1",
         materialId: "material-1",
+        currentUnitCost: 150,
         proposedUnitCost: 165,
         status: "pending",
         source: "supplier-feed",
@@ -89,6 +90,8 @@ describe("SupplierIntegrationService", () => {
         orgId: "org-1",
         name: "Ready Mix Concrete",
         unitCost: 150,
+        unitOfMeasure: "EA",
+        updatedAt: new Date("2026-08-15T12:00:00.000Z"),
       });
       transaction.supplierPriceUpdate.updateMany.mockReturnValue({ count: 1 });
 
@@ -223,7 +226,7 @@ describe("SupplierIntegrationService", () => {
       });
       expect(transaction.material.findMany).toHaveBeenCalledWith({
         where: { orgId: "org-1", id: { in: ["material-changed", "material-unchanged", "material-already-pending"] } },
-        select: { id: true, unitCost: true },
+        select: { id: true, unitCost: true, unitOfMeasure: true, updatedAt: true },
       });
       expect(transaction.supplierPriceUpdate.findMany).toHaveBeenCalledWith({
         where: {

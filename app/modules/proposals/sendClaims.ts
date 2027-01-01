@@ -18,6 +18,7 @@ import { AssembliesDatabaseService } from "../assemblies-database/service";
 import { CostDatabaseService } from "../cost-database/service";
 import { round2 } from "../estimate-engine/formulas";
 import { computeStatedTotalVariance, isOwnerStatedSourceKey, parseOwnerStatedClauseIndex } from "../estimate-engine/statedTotal";
+import { priceReviewIsCurrent } from "../estimate-engine/priceReviewRevision";
 import type { ResolvedDocumentEstimator } from "../documents/estimator";
 
 /**
@@ -91,6 +92,8 @@ export interface SendEstimateInput {
   taxAmount?: number | null;
   exclusionsReviewedAt: Date | null;
   priceSourcesReviewedAt: Date | null;
+  /** Priced-line revision bound at review; absent/stale = not reviewed. */
+  priceSourcesReviewedRevision?: string | null;
   createdAt: Date;
 }
 
@@ -340,8 +343,13 @@ interface CatalogEvidence {
 export async function buildSendClaimsForEstimate(input: BuildSendClaimsInput): Promise<SendGateBuild> {
   const now = input.now ?? new Date();
   const { estimate } = input;
+  // The price review must cover the exact lines being sent: a line
+  // added or repriced after review invalidates the attestation even
+  // though the checklist timestamp still exists.
   const reviewComplete =
-    estimate != null && estimate.exclusionsReviewedAt != null && estimate.priceSourcesReviewedAt != null;
+    estimate != null &&
+    estimate.exclusionsReviewedAt != null &&
+    priceReviewIsCurrent(estimate.priceSourcesReviewedAt, estimate.priceSourcesReviewedRevision, input.lines);
   const lines = [...input.lines].sort((a, b) => a.sortOrder - b.sortOrder);
   const lineSum = round2(lines.reduce((total, line) => total + line.lineCost, 0));
   const totalPrice = estimate?.totalPrice ?? lineSum;

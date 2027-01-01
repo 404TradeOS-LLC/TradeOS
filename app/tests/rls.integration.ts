@@ -28,6 +28,7 @@ import { AssembliesDatabaseService } from "../modules/assemblies-database/servic
 import { ProposalsService } from "../modules/proposals/service";
 import { AIEstimateAssistService } from "../modules/ai-estimate-assist/service";
 import { EstimateEngineService } from "../modules/estimate-engine/service";
+import { priceReviewRevision } from "../modules/estimate-engine/priceReviewRevision";
 import { InvoicesService } from "../modules/invoices/service";
 import { CrmService } from "../modules/crm/service";
 import { ContractsService } from "../modules/contracts/service";
@@ -467,6 +468,19 @@ describe("live organization row-level security", () => {
         // claim passes the send gate's reviewedGate labelled.
         exclusionsReviewedAt: new Date("2026-12-01T00:00:00.000Z"),
         priceSourcesReviewedAt: new Date("2026-12-01T00:00:00.000Z"),
+      },
+    });
+    // Bind the review attestation to the exact priced line (lane I).
+    const estimateALines = await adminClient.estimateLineItem.findMany({ where: { estimateId: estimateA } });
+    await adminClient.estimate.update({
+      where: { id: estimateA },
+      data: {
+        priceSourcesReviewedRevision: priceReviewRevision(estimateALines.map((li) => ({
+          id: li.id, description: li.description, quantity: Number(li.quantity),
+          unitOfMeasure: li.unitOfMeasure, unitCost: Number(li.unitCost), lineCost: Number(li.lineCost),
+          costItemId: li.costItemId, assemblyId: li.assemblyId, sourceKey: li.sourceKey,
+          costType: li.costType, sortOrder: li.sortOrder,
+        }))),
       },
     });
     await adminClient.serviceAgreement.create({

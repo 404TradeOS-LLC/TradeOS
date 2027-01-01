@@ -120,6 +120,7 @@ jest.mock("../modules/email/documentDelivery", () => ({
 }));
 
 import { ProposalsService } from "../modules/proposals/service";
+import { priceReviewRevision } from "../modules/estimate-engine/priceReviewRevision";
 import * as requestSession from "../db/requestSession";
 
 describe("ProposalsService", () => {
@@ -1719,6 +1720,7 @@ describe("ProposalsService customer-estimate send gate", () => {
       statedTotal: 700,
       exclusionsReviewedAt: new Date("2026-12-03T12:00:00.000Z"),
       priceSourcesReviewedAt: new Date("2026-12-03T12:00:00.000Z"),
+      priceSourcesReviewedRevision: priceReviewRevision(lineItems),
       // The statement date for the rebuilt owner-stated claims; recent
       // so D1 staleness (12 months) never fires in the fixture.
       createdAt: new Date("2026-12-03T00:00:00.000Z"),
@@ -1833,6 +1835,7 @@ describe("ProposalsService customer-estimate send gate", () => {
       totalPrice: 20,
       exclusionsReviewedAt: CATALOG_REVIEWED_AT,
       priceSourcesReviewedAt: CATALOG_REVIEWED_AT,
+      priceSourcesReviewedRevision: priceReviewRevision([catalogLineRow()]),
       createdAt: new Date("2026-12-01T00:00:00.000Z"),
       lineItems: [catalogLineRow()],
       ...overrides,

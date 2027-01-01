@@ -1078,11 +1078,12 @@ export class ProposalsService {
    * freeze at the transition — the caller attaches it to the
    * transition's delivery event.
    *
-   * Open founder decisions (§12) NOT decided here: review freshness
-   * (any complete checklist counts, however old), checklist
-   * invalidation on edit (an edit after review does not clear the
-   * attestation), and stale prices passing labelled instead of
-   * requiring a fresh re-price. v1 accepts those as written.
+   * Checklist invalidation on edit is enforced (data audit Jan 1):
+   * the price review is bound to a priced-line revision hash, so a
+   * cost/unit/quantity/source edit after review makes the checklist
+   * incomplete until re-reviewed. Still open (§12): review age
+   * freshness and stale prices passing labelled instead of requiring
+   * a fresh re-price.
    *
    * Rollback (§11): remove the unified gate call from the three call
    * sites AND restore `assertOwnerStatedSendGate` at `send()` — the
@@ -1133,6 +1134,7 @@ export class ProposalsService {
             taxAmount: estimate.taxAmount != null ? Number(estimate.taxAmount) : null,
             exclusionsReviewedAt: estimate.exclusionsReviewedAt,
             priceSourcesReviewedAt: estimate.priceSourcesReviewedAt,
+            priceSourcesReviewedRevision: (estimate as { priceSourcesReviewedRevision?: string | null }).priceSourcesReviewedRevision ?? null,
             createdAt: estimate.createdAt,
           }
         : null,

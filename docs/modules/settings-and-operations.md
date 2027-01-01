@@ -618,3 +618,5 @@ behavior change — only the client import/construction path. Merged 2027-01-01 
 displacement proof; staging serves Prisma 7, production runtime
 proof waits for Vercel serving return (Jan 23, 2027). This
 document's shipped-behavior claims are otherwise unchanged.
+
+Quote-input protection (data audit, Jan 1, 2027): supplier price-update queue rows carry evidence binding (`observed_at`, `evidence_id`, `unit`, `expected_material_updated_at`); approval stamps the observation date as the material price date (undated = NULL/unverified, never approval time) and refuses 409 when the material changed since enqueue or the queued unit mismatches.

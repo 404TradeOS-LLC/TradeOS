@@ -562,6 +562,15 @@ model SupplierPriceUpdate {
   proposedUnitCost  Decimal  @map("proposed_unit_cost") @db.Decimal(12, 4)
   status            String   @default("pending")
   source            String   @default("supplier-feed")
+  // Evidence binding (data audit Jan 1): when the price was actually
+  // observed, which evidence record backs it, the unit it prices, and
+  // the material revision the proposal was made against. Approval must
+  // never stamp approval time as the observation date; undated evidence
+  // approves as unverified (lastPriceUpdate NULL).
+  observedAt        DateTime? @map("observed_at")
+  evidenceId        String?  @map("evidence_id")
+  unit              String?
+  expectedMaterialUpdatedAt DateTime? @map("expected_material_updated_at")
   requestedByJob    String?  @map("requested_by_job")
   reviewedByUserId  String?  @map("reviewed_by_user_id")
   reviewedAt        DateTime? @map("reviewed_at")
@@ -1283,6 +1292,10 @@ model Estimate {
   taxAmount        Decimal  @default(0) @map("tax_amount") @db.Decimal(14, 2)
   exclusionsReviewedAt   DateTime? @map("exclusions_reviewed_at")
   priceSourcesReviewedAt DateTime? @map("price_sources_reviewed_at")
+  // Priced-line revision hash bound at review time (data audit Jan 1):
+  // the attestation covers exactly the lines hashed here; any cost,
+  // unit, quantity, or source change makes the review stale.
+  priceSourcesReviewedRevision String? @map("price_sources_reviewed_revision")
   // Stated-total estimate path (fix-list item 17, part 2; design
   // docs/athena/roadmap/stated-total-estimate-design.md §8): how the
   // estimate was priced — catalog (default), stated-total, or mixed.
