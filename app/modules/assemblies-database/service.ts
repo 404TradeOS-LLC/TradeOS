@@ -638,7 +638,9 @@ export class AssembliesDatabaseService {
       } else if (item.childAssemblyId) {
         const child = await this.getAssemblyUnitCost(item.childAssemblyId, regionId, path, orgId);
         unitCost += child.unitCost * qty;
-        unpricedComponentCount += child.unpricedComponentCount;
+        // An empty child is itself unpriced with count 0; count it so the
+        // parent never reports priced over an unpriced subtree (DATA-1).
+        unpricedComponentCount += child.priced ? child.unpricedComponentCount : Math.max(1, child.unpricedComponentCount);
         noteFreshness(child.priceFreshness, child.priceAsOf);
       }
     }
