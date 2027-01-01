@@ -1372,6 +1372,7 @@ describe("EstimateEngineService.createStatedTotal", () => {
       totalPrice: 625,
       exclusionsReviewedAt: new Date("2026-12-03T12:00:00.000Z"),
       priceSourcesReviewedAt: new Date("2026-12-03T12:00:00.000Z"),
+      priceSourcesReviewedRevision: priceReviewRevision([{ quantity: 0, unitOfMeasure: "", unitCost: 0, lineCost: 625 }]),
       pricingBasis: "stated-total",
       statedTotal: 700,
       lineItems: [{ lineCost: 625 }],

@@ -115,6 +115,7 @@ jest.mock("../modules/athena-events/service", () => ({
 }));
 
 import { EstimateEngineService } from "../modules/estimate-engine/service";
+import { priceReviewRevision } from "../modules/estimate-engine/priceReviewRevision";
 import { ProposalsService } from "../modules/proposals/service";
 
 // Figma 378:441 line rows, in frame order. Quantities / unit costs are the
@@ -152,6 +153,9 @@ function fixtureEstimateRow(overrides: Record<string, unknown> = {}) {
     taxAmount: 0,
     exclusionsReviewedAt: new Date("2026-11-23T12:00:00.000Z"),
     priceSourcesReviewedAt: new Date("2026-11-23T12:00:00.000Z"),
+    priceSourcesReviewedRevision: priceReviewRevision(FIGMA_DECK_LINES.map((line, index) => ({
+      id: `line-${index + 1}`, quantity: 0, unitOfMeasure: "", unitCost: 0, lineCost: line.lineCost,
+    }))),
     lineItems: FIGMA_DECK_LINES.map((line, index) => ({
       id: `line-${index + 1}`,
       estimateId: "estimate-1",
