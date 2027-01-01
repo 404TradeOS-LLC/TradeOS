@@ -1,6 +1,9 @@
 jest.mock("../db/client", () => ({ prisma: {} }));
 import {
   documentEstimatorFromSettings,
+  estimatorOverrideForStorage,
+  estimatorOverrideFromJson,
+  estimatorOverrideToDto,
   documentEstimatorFromSnapshot,
   freezeDocumentEstimator,
   resolveDocumentEstimator,
@@ -62,6 +65,35 @@ describe("estimator hybrid resolution", () => {
     expect(documentEstimatorFromSnapshot({ estimator: null })).toBeNull();
     expect(documentEstimatorFromSnapshot({ estimator: frozen })).toEqual(frozen);
     expect(documentEstimatorFromSnapshot({ estimator: "junk" })).toBeNull();
+  });
+  it("persisted override tri-state: inherit / suppress / named; junk inherits", () => {
+    // Stored column: null = inherit, {suppressed} = hide, named = override.
+    expect(estimatorOverrideFromJson(null)).toBeUndefined();
+    expect(estimatorOverrideFromJson({ suppressed: true })).toBeNull();
+    expect(estimatorOverrideFromJson(override)).toEqual(override);
+    expect(estimatorOverrideFromJson("junk")).toBeUndefined();
+    expect(estimatorOverrideFromJson({ name: "  " })).toBeUndefined();
+    // DTO round-trip keeps the three states distinct.
+    expect(estimatorOverrideToDto(null)).toBeNull();
+    expect(estimatorOverrideToDto({ suppressed: true })).toEqual({ suppressed: true });
+    expect(estimatorOverrideToDto(override)).toEqual(override);
+    // Storage: undefined leaves, null clears, named needs a name.
+    expect(estimatorOverrideForStorage(undefined)).toBeUndefined();
+    expect(estimatorOverrideForStorage(null)).toBeNull();
+    expect(estimatorOverrideForStorage({ suppressed: true })).toEqual({ suppressed: true });
+    expect(estimatorOverrideForStorage({ name: " Demo ", mobile: " 812-555-0122 ", email: null }))
+      .toEqual({ name: "Demo", mobile: "812-555-0122", email: null });
+    expect(() => estimatorOverrideForStorage({ name: " ", mobile: null, email: null })).toThrow();
+    // Frozen at send: stored override beats Settings; suppressed freezes null.
+    expect(freezeDocumentEstimator({
+      override: estimatorOverrideFromJson(override), settingsDefault,
+    })).toEqual(override);
+    expect(freezeDocumentEstimator({
+      override: estimatorOverrideFromJson({ suppressed: true }), settingsDefault,
+    })).toBeNull();
+    expect(freezeDocumentEstimator({
+      override: estimatorOverrideFromJson(null), settingsDefault,
+    })).toEqual(settingsDefault);
   });
   it("remaining renderers share the hybrid; explicit null kills the placeholder", () => {
     expect(resolveCopperlineEstimatorLines({ estimatorDefault: settingsDefault }))

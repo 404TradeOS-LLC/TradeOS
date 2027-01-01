@@ -100,6 +100,16 @@ related_code:
   - .github/workflows/verify-repository.yml
 ---
 
+## Estimate builder materials panel placement (2026-12-31)
+
+The duplicate "Customer materials checklist" panel that the estimate
+builder page rendered above the builder is removed; the checklist
+renders only inside the builder Items and Review stages, below the
+stage navigation. This fixes the Dec 31 stage-check defect (stage
+track pushed y192 to y511 at 1440, stage hidden on load at 390).
+Presentation only; shell layout unchanged, feature/data preserved.
+Fresh signed-in capture owed in the pixel sitting.
+
 ## Founder decisions S090/S091/S100 recorded (2026-12-31)
 
 Billy adopted Forge's recommendations: S091 cohort is
@@ -147,7 +157,7 @@ this reconciliation.
 
 Billy accepted Forge pixel recommendations D1–D12 Dec 30. This lane implements D5 (Selections estimator email orphan: estimator block keep-together + measured paragraph reserve; doc 06 re-capture is now 2 pages, email on page 2), D7 (small document-type label on cover pages), and D9 (contract stage line "Created → Pending signature → Signed" dropped). Merged via the Dec 30 integration batch (#1779 + #1777) after Billy accepted D1–D12; nothing enabled or sent. Canonizing the Copperline family (D4) and Figma publish remain Billy's calls.
 
-D10 estimator hybrid remainder (2026-12-31): Settings → Brand & Documents now edits the estimator default (name/mobile/email) via the existing admin-gated partial PATCH; blank name = no Estimator block. Verified already on main: Settings backend fields, brand-default resolution, proposal send freeze, contract snapshot freeze, and renderer override/frozen inputs. Still owed: per-document override persistence (no override column/edit surface yet), invoice freeze-at-issue (invoice has no snapshot column — gated migration), and portal estimator display. Nothing enabled or sent by this slice.
+D10 estimator hybrid remainder (2026-12-31): Settings → Brand & Documents now edits the estimator default (name/mobile/email) via the existing admin-gated partial PATCH; blank name = no Estimator block. Verified already on main: Settings backend fields, brand-default resolution, proposal send freeze, contract snapshot freeze, and renderer override/frozen inputs. Per-proposal override persistence landed Dec 31, 2026 (tri-state `estimator_override_json`, review-form edit surface, freeze at send; migration apply + signed-in staging proof owed). Still owed: invoice freeze-at-issue (invoice has no snapshot column — gated migration) and portal estimator display. Nothing enabled or sent by this slice.
 
 ## CRM in-card pipeline actions — dark slice on branch, not enabled (2026-12-30)
 

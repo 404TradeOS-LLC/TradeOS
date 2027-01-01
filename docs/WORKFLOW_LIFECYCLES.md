@@ -637,3 +637,5 @@ Notable pinned wordings: `pending_signature` → "Awaiting Signature",
 `changes_requested` → "Changes Requested", `partially_paid` →
 "Partially Paid", `todo` → "To Do", `on_site` → "On Site". Lifecycle
 values and transitions are unchanged; this is label coherence only.
+
+Dec 31, 2026 (D10 override persistence): proposal lifecycle unchanged; the per-proposal estimator override is edited with the other proposal text in the review form, freezes at send, and a post-send edit is invisible until a re-gated resend.

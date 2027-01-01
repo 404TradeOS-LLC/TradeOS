@@ -108,6 +108,55 @@ export function freezeDocumentEstimator(
   return resolveDocumentEstimator(layers);
 }
 
+/**
+ * Persisted per-document override (D10 remainder, Dec 31, 2026).
+ * Stored tri-state in one nullable JSON column so "inherit" and
+ * "suppress" stay distinct without extra columns:
+ *   null/absent        -> inherit the Settings default
+ *   { suppressed: true } -> no Estimator block on this document
+ *   { name, mobile, email } -> this document's estimator
+ * Unknown shapes resolve to inherit (undefined), never a guess.
+ */
+export type StoredEstimatorOverride =
+  | { suppressed: true }
+  | { name: string; mobile?: string | null; email?: string | null }
+  | null;
+
+export function estimatorOverrideFromJson(value: unknown): DocumentEstimatorInput {
+  if (value === null || value === undefined) return undefined;
+  if (typeof value !== "object" || Array.isArray(value)) return undefined;
+  const record = value as Record<string, unknown>;
+  if (record.suppressed === true) return null;
+  const pick = (key: string): string | null =>
+    typeof record[key] === "string" ? clean(record[key] as string) : null;
+  const name = pick("name");
+  if (!name) return undefined;
+  return { name, mobile: pick("mobile") ?? pick("phone"), email: pick("email") };
+}
+
+/** API/DTO shape of a stored override; null = inherit. */
+export function estimatorOverrideToDto(value: unknown): StoredEstimatorOverride {
+  const parsed = estimatorOverrideFromJson(value);
+  if (parsed === undefined) return null;
+  if (parsed === null) return { suppressed: true };
+  return normalizeDocumentEstimator(parsed);
+}
+
+/**
+ * Validate + normalize a caller-supplied override for storage.
+ * `undefined` = leave unchanged (update) / inherit (create);
+ * `null` = clear back to inherit. A named override needs a name.
+ */
+export function estimatorOverrideForStorage(
+  input: StoredEstimatorOverride | undefined,
+): StoredEstimatorOverride | undefined {
+  if (input === undefined || input === null) return input;
+  if ("suppressed" in input && input.suppressed === true) return { suppressed: true };
+  const normalized = normalizeDocumentEstimator(input as DocumentEstimator);
+  if (!normalized) throw new Error("Estimator override requires a name");
+  return normalized;
+}
+
 /** Lines to print under the "Estimator" heading, or null for no block. */
 export function documentEstimatorLines(
   estimator: DocumentEstimatorInput,

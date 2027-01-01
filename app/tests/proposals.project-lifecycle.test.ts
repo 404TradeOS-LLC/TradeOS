@@ -124,14 +124,19 @@ describe("proposal-driven Project lifecycle behavior", () => {
   });
 
   it("moves duplicated proposals to canonical estimating", async () => {
+    const override = { name: "Demo Override Estimator", mobile: "812-555-0122", email: null };
     mockPrisma.proposal.findFirst
-      .mockResolvedValueOnce(proposalRow("sent"))
+      .mockResolvedValueOnce({ ...proposalRow("sent"), estimatorOverrideJson: override })
       // The duplicate reloads the copy after copying the children.
-      .mockResolvedValueOnce({ ...proposalRow("draft"), id: "proposal-2", selections: [], allowances: [] });
+      .mockResolvedValueOnce({ ...proposalRow("draft"), id: "proposal-2", estimatorOverrideJson: override, selections: [], allowances: [] });
     mockPrisma.proposal.create.mockResolvedValue({ ...proposalRow("draft"), id: "proposal-2" });
 
     const service = new ProposalsService();
-    await service.duplicate("proposal-1", "org-1");
+    const duplicated = await service.duplicate("proposal-1", "org-1");
+
+    // D10: the copy carries the estimator override, not the Settings default.
+    expect(mockPrisma.proposal.create.mock.calls[0][0].data.estimatorOverrideJson).toEqual(override);
+    expect(duplicated.estimatorOverride).toEqual(override);
 
     // Lane B: guarded updateMany — only pre-award statuses may move.
     expect(mockPrisma.project.updateMany).toHaveBeenCalledWith({

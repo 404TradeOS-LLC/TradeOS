@@ -1,7 +1,6 @@
 import { getProject } from "@/lib/api";
 import { getSessionToken } from "@/lib/session";
 import { EstimateBuilder } from "./builder";
-import { EstimateMaterialsPanel } from "@/components/estimate/estimate-materials-panel";
 import { LeadContextPanel } from "@/components/projects/lead-context-panel";
 
 export default async function EstimateBuilderPage({
@@ -18,7 +17,10 @@ export default async function EstimateBuilderPage({
   return (
     <div className="flex flex-col gap-6">
       <LeadContextPanel project={project} siteVisits={project.siteVisits} />
-      <EstimateMaterialsPanel estimateId={estimateId} projectId={id} />
+      {/* Materials checklist renders inside the builder Items/Review stages
+          (builder.tsx), not above it: the duplicate panel here pushed the
+          stage track below the fold at 390 and from y192 to y511 at 1440
+          (Dec 31 stage check). */}
       <EstimateBuilder
         key={`${id}:${estimateId}`}
         projectId={id}
