@@ -23,11 +23,9 @@ It currently registers `doe/`, `indiana/`, `archive/`, and
 `manufacturer/` (38 manifests, DOE acceptance manifest first), with
 no exclusions. There is no auto-discovery.
 
-A future batch — for example a national-code link registry
-(`national-registry/`) or BLS labor-rate manifests (`labor-rates/`),
-neither of which exists or is registered yet — joins the batched
-approval only by deliberate registration, in the same PR that commits
-its reviewer-approved `.json.gz` manifests and `digests.json` pins:
+A future batch joins the batched approval only by deliberate
+registration, in the same PR that commits its reviewer-approved
+`.json.gz` manifests and `digests.json` pins:
 add `{ "dir": "<name>", "description": "<what it is + approval>" }`
 to `batches` in publish order. Registering a directory before its
 manifests are committed fails the listing, by design.
@@ -163,6 +161,49 @@ Billy act-2 approved merge + staging import 2027-01-02; production
 publish is NOT approved and waits on a separate production
 approval (act 3). Nothing marked fresh beyond the actual
 re-checks above.
+## national-registry/ — national-code link-only registry (excluded, staging-only)
+
+Added 2027-01-02 (Athena recollection lane C). 6 documents /
+6 passages in 2 manifests split by publisher origin: ICC
+(`national-codes-icc.json.gz`, 5 docs — 2018 IRC, 2012 IBC, 2006 IPC,
+2012 IMC, 2018 IECC residential) and NFPA
+(`national-codes-nfpa.json.gz`, 1 doc — NFPA 70). Metadata + official
+links only, mapped to the Indiana-adopted edition and the 675 IAC
+amendments already in corpus; no model-code text reproduced (Billy,
+2026-12-26: "Just link to it"). Electrical entry carries the
+transition-verify labelling (2009 code governs until 2027-05-17).
+Every passage carries the D2 label. Listed in registry `excluded` —
+staging acceptance only; production publish waits on Billy's batched
+digest approval. Links re-checked 2027-01-02 (NFPA HTTP 200 direct;
+ICC bot-blocks automated fetch, titles confirmed at exact official
+URLs in the search index, crawled Dec 2026).
+
+## labor-rates/ — BLS labor-rate reference (excluded, staging-only)
+
+Added 2027-01-02 (Athena recollection lane C). 6 documents /
+47 passages in 3 manifests split by publisher origin: BLS
+(`bls-oews-may2025.json.gz`, 4 docs / 45 passages — 42 wage records:
+15 US + 15 Indiana + 12 Terre Haute metro trades/group, plus 3
+explainer passages on method, burden-vs-markup, and the
+governing-rate rule), DOL (`dol-prevailing-wage.json.gz`, 1/1,
+prevailing-wage locality rule, no determination rates recorded), and
+RSMeans (`rsmeans-link-only.json.gz`, 1/1, copyrighted cost data,
+link/license only, no ingestion). Every wage figure carries the D2
+label verbatim (`unverified — reference data, confirm before
+quoting`): D1 labor currency is 12 months and the May 2025 OEWS
+reference period is past that window. Reference only — never
+overrides the contractor's own rate, never in a customer draft
+without review. All cells cell-checked 2027-01-02 against the
+official BLS public API (bls.gov XLSX is bot-blocked from the build
+environment): 105 cells queried, 75 matched Dec 26 prep exactly,
+5 prep values corrected to official (incl. Terre Haute plumbers mean
+$49.42 → $38.85), 16 prep-blank cells filled from official (adding
+3 Terre Haute trade records; 44 prep passages → 47), 9 cells
+unpublished in both and omitted. ECEC burden dollars, Davis-Bacon
+rates, and RSMeans pricing were secondary-sourced in prep and are
+held out of passage text pending official cell-check. Listed in
+registry `excluded` — staging acceptance only; production publish
+waits on Billy's batched digest approval.
 
 ## Freshness / sync — honest state (Dec 25, 2026)
 

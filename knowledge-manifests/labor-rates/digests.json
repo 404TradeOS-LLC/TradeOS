@@ -1,0 +1,20 @@
+[
+ {
+  "file": "bls-oews-may2025.json",
+  "digest": "9109c322035e1c8efb18e6c44f573e8d0b1156e7a58e656d55956f553ba629be",
+  "documents": 4,
+  "passages": 45
+ },
+ {
+  "file": "dol-prevailing-wage.json",
+  "digest": "66e7ea6f6a352e380020ffcff5fe4d5cbf788b40bb665cf55b77bd3b64c63c51",
+  "documents": 1,
+  "passages": 1
+ },
+ {
+  "file": "rsmeans-link-only.json",
+  "digest": "0b6f7dcbee58372395c15d6af08c59f5b5b9888b80cfa0e0dfad4c498950aa09",
+  "documents": 1,
+  "passages": 1
+ }
+]
