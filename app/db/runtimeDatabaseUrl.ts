@@ -12,9 +12,11 @@ const SUPABASE_POOLER_SUFFIX = ".pooler.supabase.com";
  * db/createPrismaClient.ts; node-pg ignores both parameters). They are
  * retained deliberately: they document the single-connection /
  * transaction-pooler intent at the URL, and they keep a rollback to
- * Prisma 6 a pure dependency revert. `sslmode=require` is NOT inert:
- * node-pg treats it as verify-full, so the pooler certificate must verify
- * — that is a staging-proof item for the Prisma 7 lane, not an assumption.
+ * Prisma 6 a pure dependency revert. `sslmode=require` is NOT inert for
+ * node-pg (it means verify-full against Node's CAs, which lack
+ * Supabase's private root): db/supabaseTls.ts strips it at pool
+ * construction and supplies the Supabase root CA with
+ * rejectUnauthorized: true, so the pooler certificate verifies.
  */
 export function resolveRuntimeDatabaseUrl(
   rawUrl: string | undefined,
