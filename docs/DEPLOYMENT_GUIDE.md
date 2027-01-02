@@ -487,7 +487,7 @@ against the migration file. When the live schema matches exactly, reconcile Pris
 history only:
 
 ```bash
-npx prisma migrate resolve --applied <migration_folder_name>
+npx prisma@7 migrate resolve --applied <migration_folder_name>
 ```
 
 For PR #30, production project `kssaceuetdjwfqnbzhly` already contains the
@@ -502,10 +502,10 @@ that release gate is:
 The approved reconciliation command is:
 
 ```bash
-npx prisma migrate resolve --applied 20260728120000_add_settings_asset_uploads
+npx prisma@7 migrate resolve --applied 20260728120000_add_settings_asset_uploads
 ```
 
-Run it only with explicit production approval, then run `npx prisma migrate status`
+Run it only with explicit production approval, then run `npx prisma@7 migrate status`
 against the same production database before merging application code. PR #30 ships a
 one-time manual workflow for this exact case:
 `.github/workflows/reconcile-production-migration.yml`. It uses the `production`

@@ -400,6 +400,7 @@ Run locally with:
 ```bash
 npm run pr:preflight -- --base origin/main
 npm run pr:test
+npm run prisma:pin-check
 npm run docs:check -- --base origin/main
 ```
 

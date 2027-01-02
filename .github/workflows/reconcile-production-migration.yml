@@ -57,10 +57,10 @@ jobs:
       - name: Mark migration as already applied
         env:
           DATABASE_URL: ${{ secrets.DATABASE_ADMIN_URL }}
-        run: npx prisma migrate resolve --applied 20260728120000_add_settings_asset_uploads
+        run: npx --no-install prisma migrate resolve --applied 20260728120000_add_settings_asset_uploads
 
       - name: Print migration status
         continue-on-error: true
         env:
           DATABASE_URL: ${{ secrets.DATABASE_ADMIN_URL }}
-        run: npx prisma migrate status
+        run: npx --no-install prisma migrate status

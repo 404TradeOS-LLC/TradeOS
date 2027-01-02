@@ -36,7 +36,7 @@ jobs:
       - name: Validate Prisma schema
         env:
           DATABASE_URL: postgresql://tradeos_health:tradeos_health@127.0.0.1:5432/tradeos_health?schema=public
-        run: npx prisma validate
+        run: npx --no-install prisma validate
 
       - name: Audit production dependencies
         run: npm audit --omit=dev --audit-level=high

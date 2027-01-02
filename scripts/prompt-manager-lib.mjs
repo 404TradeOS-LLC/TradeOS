@@ -100,7 +100,7 @@ Do not generate code diffs until this startup check is reported and confirmed.`
   3. Tenant Policy: Restrict SELECT/INSERT/UPDATE/DELETE to authenticated organizations using helper functions (e.g., \`{{MANAGE_HELPER}}\`). Pin all helper functions to \`SET search_path = ''\`.
   4. Role Boundaries: Ensure the \`tradeos_app\` runtime role has correct grants without bypassing RLS (\`rolbypassrls: false\`).
   5. Precision: Use \`numeric(10,2)\` or integer cents for currency fields; avoid floating-point types.
-- Verification: Verify schema consistency via \`npx prisma validate\` and add regression test coverage for cross-tenant isolation in \`app/tests/rls.integration.ts\`.`
+- Verification: Verify schema consistency via \`npx --no-install prisma validate\` and add regression test coverage for cross-tenant isolation in \`app/tests/rls.integration.ts\`.`
   },
 
   'frontend': {
