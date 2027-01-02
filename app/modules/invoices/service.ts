@@ -6,7 +6,15 @@ import { ApiError } from "../../backend/middleware/errorHandler";
 import { ActivityTimelineService } from "../intelligence/service";
 import { hasPermission, legacyInvoiceStatusMap, normalizeEstimateStatus, normalizeInvoiceStatus, normalizeProposalStatus } from "../../domain/contracts";
 import { renderInvoicePdf } from "./pdf";
-import { getDocumentBrand, resolveOrganizationCompanyName } from "../documents/branding";
+import { getDocumentBrand, getOrganizationEstimatorDefault, resolveOrganizationCompanyName } from "../documents/branding";
+import {
+  documentEstimatorFromSnapshot,
+  estimatorOverrideForStorage,
+  estimatorOverrideFromJson,
+  estimatorOverrideToDto,
+  freezeDocumentEstimator,
+  resolveDocumentEstimator,
+} from "../documents/estimator";
 import { formatDocumentCurrency, formatDocumentDate } from "../documents/format";
 import {
   assertDocumentEmailConfigured,
@@ -67,6 +75,7 @@ export class InvoicesService {
       dueDate: toValidDueDate(input.dueDate)?.toISOString() ?? null,
       ...(normalizedNotes === null ? {} : { notes: normalizedNotes }),
       ...(overrideReason === null ? {} : { billingCapOverrideReason: overrideReason }),
+      ...(input.estimatorOverride == null ? {} : { estimatorOverride: estimatorOverrideForStorage(input.estimatorOverride) }),
       lineItems: input.lineItems?.map(({ description, quantity, unitOfMeasure, unitPrice, lineTotal }) =>
         [description, quantity, unitOfMeasure, unitPrice, lineTotal ?? null]) ?? null,
     })).digest("hex");
@@ -195,6 +204,7 @@ export class InvoicesService {
         taxAmount,
         dueDate,
         notes: normalizeInvoiceNotes(input.notes),
+        estimatorOverrideJson: estimatorOverrideForStorage(input.estimatorOverride) ?? undefined,
         ...(capOverride ? billingCapOverrideColumns(capOverride, input.actorUserId) : {}),
         lineItems: {
           create: lineItems.map((li, index) => ({
@@ -262,7 +272,7 @@ export class InvoicesService {
     const row = await this.findOrThrow(input.id, input.orgId);
     if (row.status !== "draft") throw new ApiError(409, `Invoice ${input.id} cannot be edited once it leaves draft`);
     const rawLines = input.lineItems;
-    if (rawLines === undefined && input.dueDate === undefined && input.notes === undefined) {
+    if (rawLines === undefined && input.dueDate === undefined && input.notes === undefined && input.estimatorOverride === undefined) {
       throw new ApiError(400, "Nothing to update on this invoice");
     }
     if (rawLines !== undefined) {
@@ -328,6 +338,7 @@ export class InvoicesService {
     const data: {
       amount?: number; subtotal?: number; taxPct?: number; taxAmount?: number;
       dueDate?: Date | null; notes?: string | null;
+      estimatorOverrideJson?: ReturnType<typeof estimatorOverrideForStorage> | typeof Prisma.DbNull;
     } & Partial<ReturnType<typeof billingCapOverrideColumns>> = {};
     if (normalized) {
       data.amount = amount;
@@ -338,6 +349,9 @@ export class InvoicesService {
     }
     if (input.dueDate !== undefined) data.dueDate = toValidDueDate(input.dueDate) ?? null;
     if (input.notes !== undefined) data.notes = normalizeInvoiceNotes(input.notes);
+    if (input.estimatorOverride !== undefined) {
+      data.estimatorOverrideJson = estimatorOverrideForStorage(input.estimatorOverride) ?? Prisma.DbNull;
+    }
     // Conditional header write first: if the invoice left draft despite
     // the locks (a writer outside the lock idiom), zero rows match and
     // the transaction rolls back before any line is replaced.
@@ -572,11 +586,21 @@ export class InvoicesService {
           include: { refunds: { where: { status: "succeeded" }, select: { amountCents: true, status: true } } },
         },
         deliveries: { orderBy: { occurredAt: "desc" } },
+        project: { select: { orgId: true } },
       },
     });
     if (!row) throw new ApiError(404, `Invoice ${id} not found`);
     const contractRelation = await this.resolveProjectContractRelation(row.projectId, orgId);
-    return { ...toInvoiceDTO(row, contractRelation), lineItems: row.lineItems.map(toLineItemDTO) };
+    const dto = toInvoiceDTO(row, contractRelation);
+    // D10 display resolution for office + portal: frozen at send wins;
+    // legacy/draft rows fall through override > Settings default,
+    // exactly what the PDF prints.
+    dto.estimator = resolveDocumentEstimator({
+      frozen: documentEstimatorFromSnapshot(row.estimatorFrozenJson as Record<string, unknown> | null),
+      override: estimatorOverrideFromJson(row.estimatorOverrideJson),
+      settingsDefault: await getOrganizationEstimatorDefault(orgId ?? row.project.orgId ?? undefined),
+    });
+    return { ...dto, lineItems: row.lineItems.map(toLineItemDTO) };
   }
 
   async getPdf(id: string, orgId?: string): Promise<InvoiceDocument> {
@@ -633,7 +657,12 @@ export class InvoicesService {
         paidAmount: financials.paidAmount,
         balanceDue: financials.balanceDue,
       },
-      { brand, logoImage }
+      {
+        brand,
+        logoImage,
+        estimator: estimatorOverrideFromJson(row.estimatorOverrideJson),
+        frozenEstimator: documentEstimatorFromSnapshot(row.estimatorFrozenJson as Record<string, unknown> | null),
+      }
     );
 
     return {
@@ -704,9 +733,17 @@ export class InvoicesService {
       select: { description: true, lineTotal: true },
     });
     const sentAt = new Date();
+    // D10: freeze override > Settings default inside the send
+    // transition, under the billing locks — a later Settings or
+    // override edit must never rewrite the issued invoice (PDF or
+    // portal). Frozen null = issued with no estimator, suppresses.
+    const frozenEstimator = freezeDocumentEstimator({
+      override: estimatorOverrideFromJson(row.estimatorOverrideJson),
+      settingsDefault: await getOrganizationEstimatorDefault(effectiveOrgId),
+    });
     const updated = await prisma.invoice.updateMany({
       where: { id, status: "draft", project: orgId ? { orgId } : undefined },
-      data: { status: "sent", sentAt },
+      data: { status: "sent", sentAt, estimatorFrozenJson: { estimator: frozenEstimator } },
     });
     if (updated.count !== 1) throw new ApiError(409, `Invoice ${id} has already been sent`);
     const companyName = await resolveOrganizationCompanyName(effectiveOrgId);
@@ -1772,6 +1809,8 @@ export function toInvoiceDTO(
     taxAmount?: unknown;
     dueDate: Date | null;
     notes?: string | null;
+    estimatorOverrideJson?: unknown;
+    estimatorFrozenJson?: unknown;
     billingCapOverrideReason?: string | null;
     billingCapOverrideActorUserId?: string | null;
     billingCapOverrideBasisKind?: string | null;
@@ -1829,6 +1868,13 @@ export function toInvoiceDTO(
     taxAmount: row.taxAmount != null ? Number(row.taxAmount) : 0,
     dueDate: row.dueDate,
     notes: row.notes ?? null,
+    estimatorOverride: estimatorOverrideToDto(row.estimatorOverrideJson),
+    // Frozen-only here (sync mapper); getById resolves the live
+    // fall-through for display. List rows show the frozen value.
+    estimator: resolveDocumentEstimator({
+      frozen: documentEstimatorFromSnapshot(row.estimatorFrozenJson as Record<string, unknown> | null),
+      override: estimatorOverrideFromJson(row.estimatorOverrideJson),
+    }),
     billingCapOverride:
       row.billingCapOverrideReason && row.billingCapOverrideAt
         ? {

@@ -437,6 +437,8 @@ credential rejection). No schema migration, UI, send, or enablement.
 
 Note (2026-12-30, D10 estimator hybrid, merged via integration batch): invoice PDF accepts the estimator hybrid (per-document override > Settings default via brand; renderer accepts a frozen value). Invoice record has no snapshot column yet, so freeze-at-issue persistence is a gated follow-up. No money behavior changes.
 
+Note (2027-01-02, D10 invoice freeze + portal display): `invoices.estimator_override_json` stores the tri-state per-invoice override (same shape as proposals; create/update API), and `send()` freezes override > Settings default into `invoices.estimator_frozen_json` (`{"estimator": …|null}`) inside the locked send transition. Invoice PDF and the customer-portal invoice page render frozen first; draft/legacy rows (frozen NULL) fall through override > Settings default exactly as before. Additive migration `20270102100000`; apply staging first, production only with Billy's production-environment approval. No money behavior changes, nothing sends from this slice.
+
 ### Money CSV import + reports UI + receipt improvements (dark, Dec 30 2026)
 
 Billy's bank-sync alternative: manual CSV import with no provider,

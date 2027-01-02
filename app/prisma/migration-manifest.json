@@ -144,6 +144,7 @@
     "20270101050000_revoke_public_execute_secdef_helpers",
     "20270101150000_revoke_knowledge_table_broad_grants",
     "20270101160000_quote_input_protection",
-    "20270101170000_add_estimate_crew_plan"
+    "20270101170000_add_estimate_crew_plan",
+    "20270102100000_add_invoice_estimator_freeze"
   ]
 }

@@ -95,6 +95,15 @@ const billingCapOverrideSchema = z.object({
   reason: z.string().trim().min(8).max(500),
 }).strict();
 
+const estimatorOverrideSchema = z.union([
+  z.object({ suppressed: z.literal(true) }).strict(),
+  z.object({
+    name: z.string().trim().min(1).max(200),
+    mobile: z.string().trim().max(50).nullable().optional(),
+    email: z.string().trim().max(320).nullable().optional(),
+  }).strict(),
+]).nullable().optional();
+
 export const invoiceCreateSchema = z.object({
   projectId: z.guid(),
   estimateId: z.guid().optional(),
@@ -105,6 +114,7 @@ export const invoiceCreateSchema = z.object({
   notes: z.string().max(2000).optional(),
   lineItems: lineItemsSchema.optional(),
   billingCapOverride: billingCapOverrideSchema.optional(),
+  estimatorOverride: estimatorOverrideSchema,
 }).strict();
 
 export const invoiceUpdateSchema = z.object({
@@ -112,6 +122,7 @@ export const invoiceUpdateSchema = z.object({
   dueDate: z.string().nullable().optional(),
   notes: z.string().max(2000).nullable().optional(),
   billingCapOverride: billingCapOverrideSchema.optional(),
+  estimatorOverride: estimatorOverrideSchema,
 }).strict();
 
 export const invoicesController = {
