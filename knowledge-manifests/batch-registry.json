@@ -22,6 +22,22 @@
     {
       "dir": "indiana-governing",
       "reason": "Link-only governing-edition metadata (675 IAC 17-1.8 + LSA #26-128), staging-only; production publish pending Billy batched approval (data audit lane K, Jan 1 2027)."
+    },
+    {
+      "dir": "osha-ecfr-recheck-2027-01-01",
+      "reason": "eCFR Title 29 Parts 1926+1904 recollection (361 docs / 433 passages, re-checked 2027-01-01 vs the 2026-12-30 eCFR snapshot, all hashes identical to the current corpus), staging-only; production publish pending Billy reviewer-of-record approval of the exact digests and his production-environment click (Athena recollection lane A, Jan 1 2027)."
+    },
+    {
+      "dir": "indiana-recollect",
+      "reason": "Indiana recollection lane B (Jan 2027): recollected plumbing 675 IAC 16-1.4-3/-7 (LSA #26-128) + verify-only Indiana re-check manifests (edition-level IDHS re-verification 2027-01-01, 17-1.9 excluded), staging-only; Billy act-2 approved merge + staging import 2027-01-02, production publish NOT approved. Must not join the registered indiana batch."
+    },
+    {
+      "dir": "national-registry",
+      "reason": "National-code link-only registry (6 entries: ICC IRC/IBC/IPC/IMC/IECC + NFPA 70, Indiana-adopted editions), staging-only; production publish pending Billy batched digest approval (recollection lane C, Jan 2 2027)."
+    },
+    {
+      "dir": "labor-rates",
+      "reason": "BLS OEWS May 2025 labor-rate reference (D2-labelled) + DOL prevailing-wage rule + RSMeans link-only, staging-only; production publish pending Billy batched digest approval (recollection lane C, Jan 2 2027)."
     }
   ]
 }

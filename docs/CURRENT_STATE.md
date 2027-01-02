@@ -107,6 +107,11 @@ related_code:
   electrical-transition = unverified; superseded plumbing = stale),
   constants imported from `documentSearch.ts`; agreement test pins
   SQL predicates to `freshnessForPassage` fixtures.
+- **Knowledge search re-check collapse (2027-01-02, PR #1842):**
+  Identical-text revisions of one passage in one scope collapse to one search result; historical search (`includeHistorical` with an earlier `asOf`) prefers the bounded superseded predecessor that covered the requested date, while default search keeps the current revision (PR #1842). The offline freshness report likewise gates its headline
+  clock on registered (approval-eligible) batches; excluded
+  re-check manifests are reported as pending approval separately
+  and never mask stale counts before approval.
 - **OPS-2:** `GET /staging-attestation` (API) attests staging serving
   revision, database readiness + staging project ref, and redacted
   flag verdicts (names/verdicts only). Fail-closed 404 outside
@@ -274,6 +279,20 @@ Current before cutover and stale on/after it, and the plumbing
 amendment citable as Current; no code text reproduced. Runtime
 labels + stats SQL mirror in `documentSearch.ts`/`documentStats.ts`
 with cutover tests both sides. Nothing published by this change.
+
+Indiana recollection lane B (2027-01-02, PR #1843): recollected
+plumbing 675 IAC 16-1.4-3/-7 (LSA #26-128, original applicability
+scope so publish supersedes) plus 381 verify-only documents whose
+2027-01-01 edition-level IDHS re-verification advances
+`sourceCheckedAt` through the importer's new re-verification path
+(same revision/passage ids, byte-identical content, check date
+advanced in place; changed content still conflicts). The 55
+documents under 675 IAC 17-1.9 are not verify-only — no re-check
+basis, dates not advanced. Manifests in
+`knowledge-manifests/indiana-recollect/` (383 docs / 397 passages,
+registry-excluded, staging-only); Billy act-2 approved merge +
+staging import, production publish NOT approved. Freshness report
+excludes registry-excluded batches from approved-corpus totals.
 
 ## Dark-gate clearance fixes (2026-12-29, rebased 2026-12-30)
 

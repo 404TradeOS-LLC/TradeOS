@@ -65,7 +65,7 @@ test("real registry: 38 manifests, four batches in order, DOE acceptance first",
   );
   assert.deepEqual(
     registry.excluded.map((e) => e.dir),
-    ["indiana-governing"],
+    ["indiana-governing", "osha-ecfr-recheck-2027-01-01", "indiana-recollect", "national-registry", "labor-rates"],
   );
 
   const plan = batchPlan(root);
@@ -227,6 +227,8 @@ test("CLI: machine listing unchanged, --dry-run lists, unknown flags exit 2", ()
   assert.equal(dryRun.status, 0, dryRun.stderr);
   assert.match(dryRun.stdout, /38 manifests in 4 registered batches: 1372 documents, 9222 passages/);
   assert.match(dryRun.stdout, /excluded: indiana-governing\/ \(1 manifests on disk, NOT published\)/);
+  assert.match(dryRun.stdout, /excluded: national-registry\/ \(2 manifests on disk, NOT published\)/);
+  assert.match(dryRun.stdout, /excluded: labor-rates\/ \(3 manifests on disk, NOT published\)/);
   assert.match(dryRun.stdout, /nothing collected, nothing published/);
 
   const unknown = spawnSync(process.execPath, [script, "--publish"], { cwd: root, encoding: "utf8" });
