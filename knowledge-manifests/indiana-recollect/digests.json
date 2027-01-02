@@ -1,0 +1,38 @@
+[
+ {
+  "file": "indiana-recollect-plumbing-01.json",
+  "digest": "3cba0e8017494b6b6db7af415d07e4664dd51f4fb969a3a9f43f7c38d59d3e7d",
+  "documents": 2,
+  "passages": 2
+ },
+ {
+  "file": "indiana-recollect-verify-01.json",
+  "digest": "4add768a5eeb64a465c5cf3fb9bfc574d1f523b31433b78d2e91f65fff6cf152",
+  "documents": 100,
+  "passages": 104
+ },
+ {
+  "file": "indiana-recollect-verify-02.json",
+  "digest": "c897e0957b0656000c463ee325a3db0edc80c9de5478cc588e8a32d850a69294",
+  "documents": 100,
+  "passages": 101
+ },
+ {
+  "file": "indiana-recollect-verify-03.json",
+  "digest": "8d3796c59588b2b5ad08fe2d8dad8174c54e3e8498eccdaaf4be99c44fae37b2",
+  "documents": 100,
+  "passages": 104
+ },
+ {
+  "file": "indiana-recollect-verify-04.json",
+  "digest": "c38f097241e965f18a7aa8f22b1ce80bb5d178f24ac9cd6fdf3814770ba7b222",
+  "documents": 100,
+  "passages": 101
+ },
+ {
+  "file": "indiana-recollect-verify-05.json",
+  "digest": "44d4814e13a7cd7f698fff814d3a91294a65adda2c499cc9987ef06ad463d380",
+  "documents": 36,
+  "passages": 40
+ }
+]
