@@ -338,9 +338,20 @@ instead of the first five materials. Tenant boundary at the provider: the
 assembler stamps every section with the requesting `orgId`, and the adapter
 renders only sections whose stamp equals that organization — a foreign-tenant
 or unstamped section contributes nothing to the model input. Token counts come
-from the response `usageMetadata` only, and `estimatedUsd` is a telemetry
-estimate at the checked paid-tier rates ($0.30/1M input, $2.50/1M output,
-checked 2026-11-23), never the bill.
+from the response `usageMetadata` only, and since 2027-01-02 (PR #1848)
+`estimatedUsd` is a model-aware telemetry estimate
+(`app/modules/athena-kernel/geminiPricing.ts`, `estimateGeminiUsd`), never
+the bill: the configured model name selects the Jan 1, 2027 paid-tier
+standard rates (USD per 1M input/output tokens) — `gemini-3.5-flash-lite`
+$0.30/$2.50, `gemini-3.5-flash` $1.50/$7.50 billed as `gemini-3.6-flash`,
+`gemini-3.6-flash` $1.50/$7.50, `gemini-3.7-flash` $1.50/$7.50 billed as
+`gemini-3.8-flash`, `gemini-3.8-flash` $1.50/$7.50, `gemini-3-flash-preview`
+$0.50/$3.00 — replacing the previously hardcoded Flash-Lite rates that
+undercounted an `ATHENA_GEMINI_MODEL` override. An unknown model fails
+closed at $15/$75 (10x the highest known tier, a guard bound, not a price
+claim), and missing usage still yields `undefined`. The same estimator
+feeds web-research grounding and material-intake extraction; no model,
+config, or cap value changes.
 `GET /api/v1/athena/capabilities` reports kernel state and versioned draft
 configuration. It is configuration-only and mounts before `databaseSession`
 (S094), still behind `requireAuth`. A missing Google key reports an unconfigured draft capability.

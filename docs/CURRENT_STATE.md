@@ -100,6 +100,28 @@ related_code:
   - .github/workflows/verify-repository.yml
 ---
 
+## Athena model-aware Gemini spend estimator — draft PR #1848 (2027-01-02)
+
+Implemented on branch `feat/athena-model-aware-spend-jan2` (draft, not
+merged, production untouched): new
+`app/modules/athena-kernel/geminiPricing.ts` prices estimated Gemini
+spend by configured model name instead of the previously hardcoded
+Flash-Lite rates, which undercounted the daily cap roughly 3–5x when
+`ATHENA_GEMINI_MODEL` was overridden to a pricier or silently-routed
+model. Jan 1, 2027 paid-tier standard rates (USD per 1M input/output
+tokens): `gemini-3.5-flash-lite` $0.30/$2.50; `gemini-3.5-flash`
+$1.50/$7.50 billed as `gemini-3.6-flash`; `gemini-3.6-flash` and
+`gemini-3.8-flash` $1.50/$7.50; `gemini-3.7-flash` $1.50/$7.50 billed
+as `gemini-3.8-flash`; `gemini-3-flash-preview` $0.50/$3.00. Unknown
+models fail closed at $15/$75 (10x the highest known tier, a guard
+bound, not a price claim) so an unpriced override exhausts the cap
+quickly; missing usage still yields `undefined`. Wired into the kernel
+provider, web-research grounding, and material-intake extraction; the
+legacy lite-rate constants remain for existing imports. No model,
+config, cap, endpoint, or permission change; `estimatedUsd` remains a
+telemetry estimate, never the bill. Confirming the deployed
+`ATHENA_GEMINI_MODEL` name (names only) remains a follow-up.
+
 ## Audit remainder UX-2/OPS-2/DOC-1/ARCH-1 (2027-01-01)
 
 - **UX-2:** knowledge freshness aggregates now apply the same

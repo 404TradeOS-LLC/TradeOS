@@ -2,11 +2,8 @@ import {
   resolveAthenaProviderConfiguration,
   resolveGeminiModel,
 } from "../athena-kernel/configuration";
-import {
-  GEMINI_API_BASE_URL,
-  GEMINI_USD_PER_MILLION_INPUT_TOKENS,
-  GEMINI_USD_PER_MILLION_OUTPUT_TOKENS,
-} from "../athena-kernel/provider";
+import { GEMINI_API_BASE_URL } from "../athena-kernel/provider";
+import { estimateGeminiUsd } from "../athena-kernel/geminiPricing";
 import { fixtureExtraction } from "./fixtures";
 import type {
   ExtractedMaterialItem,
@@ -410,11 +407,7 @@ export function createGeminiExtractor(options: GeminiExtractorOptions = {}): Mat
       ) {
         outputTokens = totalTokens - inputTokens;
       }
-      const estimatedUsd =
-        inputTokens !== undefined && outputTokens !== undefined
-          ? (inputTokens * GEMINI_USD_PER_MILLION_INPUT_TOKENS) / 1_000_000 +
-            (outputTokens * GEMINI_USD_PER_MILLION_OUTPUT_TOKENS) / 1_000_000
-          : undefined;
+      const estimatedUsd = estimateGeminiUsd(model, inputTokens, outputTokens);
 
       const candidates = Array.isArray(root.candidates) ? root.candidates : [];
       const candidate = isRecord(candidates[0]) ? candidates[0] : {};

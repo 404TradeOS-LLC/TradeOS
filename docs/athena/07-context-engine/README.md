@@ -27,6 +27,8 @@ Deployment draft availability is resolved independently of context assembly. The
 
 Chat request rate is bounded separately from context assembly: `POST /api/v1/athena/chat` carries a dark per-user rate limiter (`ATHENA_CHAT_RATE_LIMIT_ENABLED`, default off; 30 requests / 5 minutes per `orgId:userId` when enabled) that rejects excess requests with HTTP 429 before any context is assembled. It changes no context section, budget, or provider contract.
 
+Gemini spend estimation is likewise outside context assembly and, since 2027-01-02 (PR #1848), model-aware: `estimateGeminiUsd` in `app/modules/athena-kernel/geminiPricing.ts` prices reported usage at the configured model's Jan 1, 2027 paid-tier rates (default `gemini-3.5-flash-lite` $0.30/$2.50 per 1M input/output tokens; silently-routed `gemini-3.5-flash` priced as billed, `gemini-3.6-flash` at $1.50/$7.50; unknown models fail closed at a $15/$75 guard bound) across the kernel provider, web-research grounding, and the context-free material-intake extraction above. It changes no context section, budget, provider contract, model, or cap value — only the `estimatedUsd` recorded against the existing daily/monthly spend guards, which remains a telemetry estimate, never the bill.
+
 ## Required Context Sections
 
 Required means Athena recognizes the section contract, not that every section is
