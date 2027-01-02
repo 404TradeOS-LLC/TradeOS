@@ -29,7 +29,7 @@
     },
     {
       "dir": "indiana-recollect",
-      "reason": "Indiana recollection lane B (Jan 2027): recollected plumbing 675 IAC 16-1.4-3/-7 (LSA #26-128) + verify-only Indiana re-check manifests (edition-level IDHS re-verification 2027-01-01), staging-only; production publish pending Billy batched digest approval (act 2). Must not join the registered indiana batch."
+      "reason": "Indiana recollection lane B (Jan 2027): recollected plumbing 675 IAC 16-1.4-3/-7 (LSA #26-128) + verify-only Indiana re-check manifests (edition-level IDHS re-verification 2027-01-01, 17-1.9 excluded), staging-only; Billy act-2 approved merge + staging import 2027-01-02, production publish NOT approved. Must not join the registered indiana batch."
     }
   ]
 }

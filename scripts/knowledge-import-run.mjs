@@ -443,7 +443,7 @@ export async function main(argv = process.argv.slice(2), env = process.env) {
     `- Manifest: \`${manifestRel}\``,
     `- Digest: \`${digest}\``,
     `- Documents/passages (dry-run): ${documentCount}/${passageCount}; rows with digest: ${after.manifest_documents}/${after.manifest_passages} (current+approved ${after.manifest_current_passages})`,
-    `- Publish: inserted ${publishReport.insertedDocuments} documents / ${publishReport.insertedPassages} passages, superseded ${publishReport.supersededDocuments}, duplicates ${publishReport.duplicateDocuments}, batch \`${publishReport.batchId}\``,
+    `- Publish: inserted ${publishReport.insertedDocuments} documents / ${publishReport.insertedPassages} passages, superseded ${publishReport.supersededDocuments}, re-verified ${publishReport.reverifiedDocuments ?? 0}, duplicates ${publishReport.duplicateDocuments}, batch \`${publishReport.batchId}\``,
     ...(duplicateReport
       ? [`- Duplicate re-publish: no-op proven (${duplicateReport.duplicateDocuments}/${documentCount} duplicate documents, 0 inserted)`]
       : []),
