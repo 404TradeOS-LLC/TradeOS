@@ -2,24 +2,30 @@
 
 import { useActionState, useRef, useState } from "react";
 import {
+  commitMoneyCsvAction,
   parseReceiptOcrAction,
   previewMoneyCsvAction,
   type MoneyCsvActionState,
+  type MoneyCsvCommitActionState,
   type ReceiptOcrActionState,
 } from "@/app/actions/money";
-import { formatCents } from "@/lib/money-model";
+import { formatCents, moneyCsvSkipLabel } from "@/lib/money-model";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 
 /**
  * Money intake tools (dark, server-gated by the page): bank CSV import
- * preview (the no-provider bank-sync alternative) and receipt OCR text
- * draft. Both are review-only — nothing here saves a record, creates
- * an expense, or moves money. Recording still happens through the
- * existing expense/payment flows.
+ * preview + commit (the no-provider bank-sync alternative) and receipt
+ * OCR text draft. Preview/draft write nothing. Commit renders only
+ * when the page passes commitEnabled (MONEY_CSV_COMMIT_ENABLED outside
+ * production; backend re-checks) and records reviewed expense rows on
+ * one chosen job; income rows are skipped, never payments.
  */
+export interface MoneyCsvJobOption { id: string; label: string; }
 
-export function MoneyCsvImportTool() {
+export function MoneyCsvImportTool({ commitEnabled = false, jobs = [] }: {
+  commitEnabled?: boolean; jobs?: MoneyCsvJobOption[];
+}) {
   const [state, action, pending] = useActionState<MoneyCsvActionState, FormData>(
     previewMoneyCsvAction, {},
   );
@@ -27,14 +33,19 @@ export function MoneyCsvImportTool() {
   const [visibleRows, setVisibleRows] = useState(100);
   const fileRef = useRef<HTMLInputElement>(null);
   const preview = state.preview;
+  const [commitState, commitAction, commitPending] =
+    useActionState<MoneyCsvCommitActionState, FormData>(commitMoneyCsvAction, {});
+  const [jobId, setJobId] = useState("");
+  const commitResult = commitState.result;
 
   return (
     <section aria-labelledby="csv-import-heading" className="border border-border/70 bg-card px-4 py-4">
-      <h2 id="csv-import-heading" className="font-semibold text-foreground">Bank CSV import preview</h2>
+      <h2 id="csv-import-heading" className="font-semibold text-foreground">Bank CSV import{commitEnabled ? "" : " preview"}</h2>
       <p className="mt-1 text-sm text-muted-foreground">
         Export a CSV from your bank and preview it here — no bank login, no
-        provider, nothing saved. Review the rows, then record expenses and
-        payments through the existing flows.
+        provider. Review the rows{commitEnabled
+          ? ", then commit the expense rows to a job below. Income rows are skipped."
+          : ", then record expenses and payments through the existing flows."}
       </p>
       <form action={action} className="mt-3 flex flex-col gap-3">
         <label className="text-sm font-medium text-foreground" htmlFor="money-csv-file">
@@ -122,6 +133,54 @@ export function MoneyCsvImportTool() {
                 onClick={() => setVisibleRows((count) => count + 200)}>
                 Show more rows
               </Button>
+            </div>
+          ) : null}
+          {commitEnabled ? (
+            <form action={commitAction} className="flex flex-col gap-3 border-t border-border/70 pt-3">
+              <input type="hidden" name="csvText" value={csvText} />
+              <label className="text-sm font-medium text-foreground" htmlFor="money-csv-job">
+                Commit expense rows to job
+              </label>
+              <select id="money-csv-job" name="jobId" value={jobId}
+                onChange={(event) => setJobId(event.target.value)}
+                className="min-h-11 border border-border/70 bg-card px-3 text-sm text-foreground">
+                <option value="">Choose a job…</option>
+                {jobs.map((job) => <option key={job.id} value={job.id}>{job.label}</option>)}
+              </select>
+              <p className="text-sm text-muted-foreground">
+                Records {preview.expenseCount} expense rows as job expenses.
+                Duplicates, income, and rows missing date/description/amount are
+                skipped with a reason. Re-committing the same file to the same
+                job will not duplicate rows.
+              </p>
+              <div>
+                <Button type="submit" disabled={commitPending || !jobId || preview.expenseCount === 0}>
+                  {commitPending ? "Committing…" : "Commit expenses to job"}
+                </Button>
+              </div>
+            </form>
+          ) : null}
+          {commitState.error ? (
+            <p role="alert" className="border border-warning/40 bg-warning/10 px-3 py-2 text-sm text-warning">
+              {commitState.error}
+            </p>
+          ) : null}
+          {commitResult ? (
+            <div role="status" className="flex flex-col gap-2 text-sm">
+              <p className="font-medium text-foreground">
+                Committed {commitResult.recordedCount} expenses (
+                {formatCents(commitResult.recordedTotalCents)})
+                {commitResult.skippedCount > 0 ? ` · skipped ${commitResult.skippedCount}` : ""}
+                {commitResult.truncated ? " · file was truncated" : ""}.
+              </p>
+              {commitResult.skipped.length > 0 ? (
+                <ul className="list-disc pl-5 text-muted-foreground">
+                  {commitResult.skipped.slice(0, 50).map((row) => (
+                    <li key={row.line}>Line {row.line}: {moneyCsvSkipLabel(row.reason)}
+                      {row.detail ? ` — ${row.detail}` : ""}</li>
+                  ))}
+                </ul>
+              ) : null}
             </div>
           ) : null}
         </div>

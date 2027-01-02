@@ -1,8 +1,9 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { getMoneyReport } from "@/lib/api";
+import { getMoneyReport, listJobsForDispatch } from "@/lib/api";
 import { getSessionToken } from "@/lib/session";
 import {
+  isMoneyCsvCommitUiEnabled,
   isMoneyCsvImportUiEnabled,
   isMoneyReportsUiEnabled,
   isReceiptOcrUiEnabled,
@@ -111,6 +112,17 @@ export default async function MoneyPage({
     }
   }
   const coverage = report ? receiptCoveragePercent(report) : null;
+  const csvCommitEnabled = isMoneyCsvCommitUiEnabled();
+  let csvJobs: Array<{ id: string; label: string }> = [];
+  if (csvCommitEnabled && token) {
+    try {
+      const jobs = await listJobsForDispatch(token, { page: 1, pageSize: 100 });
+      csvJobs = jobs.items.filter((job) => !job.archivedAt).map((job) => ({
+        id: job.id,
+        label: `${job.jobNumber} — ${job.title}${job.customer ? ` (${job.customer.name})` : ""}`,
+      }));
+    } catch { csvJobs = []; }
+  }
 
   return (
     <div className="flex flex-col gap-6">
@@ -179,7 +191,7 @@ export default async function MoneyPage({
         </>
       ) : null}
 
-      {isMoneyCsvImportUiEnabled() ? <MoneyCsvImportTool /> : null}
+      {isMoneyCsvImportUiEnabled() ? <MoneyCsvImportTool commitEnabled={csvCommitEnabled} jobs={csvJobs} /> : null}
       {isReceiptOcrUiEnabled() ? <ReceiptOcrTool /> : null}
     </div>
   );

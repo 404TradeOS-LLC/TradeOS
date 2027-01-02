@@ -55,3 +55,17 @@ export function bucketBarPercent(bucket: MoneyBucket, buckets: MoneyBucket[]): n
   if (max === 0) return 0;
   return Math.max(2, Math.round((Math.abs(bucket.totalCents) / max) * 100));
 }
+
+/** Human label for a CSV-commit skipped-row reason (server reason codes). */
+export function moneyCsvSkipLabel(reason: string): string {
+  switch (reason) {
+    case "duplicate_in_file": return "duplicate row in this file";
+    case "income_row": return "income row — record payments through the payment flow";
+    case "missing_date": return "missing or unreadable date";
+    case "missing_or_zero_amount": return "missing or zero amount";
+    case "missing_description": return "missing description";
+    case "commit_row_limit": return "over the 500-row commit limit — split the file";
+    case "conflict_or_invalid": return "conflicts with an existing expense or invalid";
+    default: return reason;
+  }
+}

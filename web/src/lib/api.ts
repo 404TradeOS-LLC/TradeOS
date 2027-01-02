@@ -2975,6 +2975,17 @@ export function previewMoneyCsvImport(token: string, csvText: string) {
   });
 }
 
+export interface MoneyCsvCommitResult {
+  jobId: string; writesRecords: true; createsExpense: true;
+  recordedCount: number; recordedTotalCents: number; skippedCount: number; truncated: boolean;
+  recorded: Array<{ line: number; expenseId: string; amountCents: number; category: string }>;
+  skipped: Array<{ line: number; reason: string; detail?: string }>;
+}
+export function commitMoneyCsvImport(token: string, csvText: string, jobId: string) {
+  return apiFetch<MoneyCsvCommitResult>("/api/v1/money/csv-import/commit", {
+    method: "POST", token, body: JSON.stringify({ csvText, jobId }),
+  });
+}
 export interface ReceiptIntakeDraft {
   requiresHumanReview: true;
   createsExpense: false;

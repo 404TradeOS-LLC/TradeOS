@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  bucketBarPercent, formatCents, moneyRange, receiptCoveragePercent,
+  bucketBarPercent, formatCents, moneyCsvSkipLabel, moneyRange, receiptCoveragePercent,
   type MoneyReport,
 } from "./money-model.ts";
 
@@ -42,4 +42,11 @@ test("bucket bars scale to the largest bucket", () => {
   assert.equal(bucketBarPercent(buckets[0], buckets), 100);
   assert.equal(bucketBarPercent(buckets[1], buckets), 25);
   assert.equal(bucketBarPercent(buckets[0], []), 0);
+});
+
+test("csv commit skip reasons are human labels", () => {
+  assert.match(moneyCsvSkipLabel("duplicate_in_file"), /duplicate/);
+  assert.match(moneyCsvSkipLabel("income_row"), /payment flow/);
+  assert.match(moneyCsvSkipLabel("missing_or_zero_amount"), /amount/);
+  assert.equal(moneyCsvSkipLabel("other_code"), "other_code");
 });
