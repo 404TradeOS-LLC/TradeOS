@@ -42,6 +42,7 @@ import { EstimateCodesHints } from "@/components/estimate/estimate-codes-hints";
 import { AthenaActualsMarkupOption, AthenaActualsVarianceHeadsUps } from "@/components/estimate/athena-actuals-suggestions";
 import { EstimateDecisionRail } from "@/components/estimate/estimate-decision-rail";
 import { EstimateMaterialsPanel } from "@/components/estimate/estimate-materials-panel";
+import { EstimateCrewPlanPanel } from "@/components/estimate/estimate-crew-plan-panel";
 
 interface LineItem {
   id: string;
@@ -1098,6 +1099,7 @@ function EstimateStageFlow({
               <p className="mt-3 text-sm text-muted-foreground">{simpleScope?.trim() || "Estimate scope"}</p>
             </div>
             {activeStage === "review" ? <EstimateMaterialsPanel estimateId={estimateId} projectId={projectId} /> : null}
+            {activeStage === "review" && estimate.crewPlanEnabled ? <EstimateCrewPlanPanel estimateId={estimateId} /> : null}
             <div className="space-y-3">
               <p className="text-xs text-muted-foreground">Internal line costs below are not a customer proposal. The customer-facing amount is the saved sell total.</p>
               {estimate.lineItems.map((lineItem) => (

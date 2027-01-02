@@ -288,6 +288,8 @@ The manager-only `/projects/[id]/jobs/[jobId]` handoff page reads `GET /api/v1/j
 
 ### Commercial snapshot data minimization (PR #810)
 
+When the estimate behind an accepted proposal carries a saved internal Crew Plan and `ESTIMATE_CREW_PLAN_ENABLED` is on, conversion copies it into the baseline as `internalCrewPlan` (helper count/days and lead/helper allocation) so scheduling starts from the planned crew split; it inherits the baseline's manager-only visibility.
+
 The accepted scope remains the executable Job description. The frozen commercial baseline is carried separately in `acceptedBaselineJson`; see [accepted proposal job snapshot read permissions](../RBAC_MATRIX.md#accepted-proposal-job-snapshot-read-permissions) for the access rule.
 
 ## Accepted-scope validation repair — 2026-10-30
