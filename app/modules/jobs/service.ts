@@ -44,6 +44,7 @@ import {
   resolveOrgTimezone,
 } from "./dispatchRules";
 import { JOB_ACTION_RULES, isAllowedJobAction, isAllowedJobStatusTransition } from "./lifecycle";
+import { isCrewPlanEnabled, parseSavedCrewPlan } from "../estimate-engine/crewPlan";
 import type { JobAction } from "./lifecycle";
 
 const activityService = new ActivityTimelineService();
@@ -398,7 +399,18 @@ export class JobsService {
               }))
             : null,
         termsAndConditions: proposal.termsAndConditions,
+        // Internal Crew Plan (Billy, Jan 1 2027) carries into the job
+        // schedule baseline. Manager-only: acceptedBaselineJson is
+        // nulled for technicians and never reaches customer surfaces.
+        internalCrewPlan: null as unknown,
       };
+      if (isCrewPlanEnabled() && proposal.estimateId) {
+        const estimate = await tx.estimate.findFirst({
+          where: { id: proposal.estimateId, orgId: input.orgId },
+          select: { crewPlanJson: true },
+        });
+        acceptedBaselineJson.internalCrewPlan = parseSavedCrewPlan(estimate?.crewPlanJson);
+      }
 
       // Narrowed by the guards above; captured as locals because property
       // narrowing does not survive into the savepoint closure below.

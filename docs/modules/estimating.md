@@ -121,6 +121,10 @@ A distinct, contractor-entered path for Billy's pricing pattern (hours known, to
 - **Schema/flag:** `Estimate.discountAmount` (`Decimal(14,2)`, default 0) + `Estimate.manualStatedTotal` (nullable anchor), migration `20261226210000_add_estimate_manual_discount` (additive, CHECK ≥ 0, no RLS change). Entry is dark behind `ESTIMATE_MANUAL_DISCOUNT_ENABLED` (default OFF, exact `"true"`); a stored discount always applies in recalculation and clearing always works, so merging enables nothing in production.
 - **Coverage:** `app/tests/estimate-manual-discount.test.ts` (exact Crowell case + edges + PDF/send/invoice footing), controller boundary tests in `app/tests/estimate-engine.controller.test.ts`.
 
+## Internal Crew Plan (Billy, Jan 1 2027 — dark)
+
+Every estimate can carry a Billy-only schedule/helper-allocation plan so help is allocated where it pays: deterministic logic (`app/modules/estimate-engine/crewPlan.ts`, no model call, no invented helper wage) reads hourly labor lines, keeps skilled work with the lead (tile, drywall finish, fixtures/faucet, spray, electrical/plumbing, concrete), gives volume work (wash/clean/mask/sand/roll-paint/demo/landscape) mostly to the helper, and recommends helper count, helper-days, day-by-day allocation, elapsed days solo vs with help, and a guardrail on helper share of labor hours (watch >40%, over >50%). The contractor edits helper count/days and per-line lead/helper hours in the builder Review stage; the saved plan (`Estimate.crewPlanJson`, migration `20270101170000_add_estimate_crew_plan`, additive nullable) copies into the job's manager-only accepted baseline on accepted-proposal job creation. Internal only — proposal, portal, invoice, and PDF renderers have no crew-plan input (regression-tested). Dark behind `ESTIMATE_CREW_PLAN_ENABLED` (default OFF, exact `"true"`; read and write both refuse while dark), so merging enables nothing in production. Coverage: `app/tests/estimate-crew-plan.test.ts`.
+
 ## Frontend surfaces
 
 ### Starter-component mapping keyboard contract
