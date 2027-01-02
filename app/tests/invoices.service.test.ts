@@ -60,6 +60,7 @@ jest.mock("../modules/email/documentDelivery", () => ({
 jest.mock("../modules/documents/branding", () => ({
   getDocumentBrand: jest.fn(async () => ({})),
   resolveOrganizationCompanyName: jest.fn(async () => "Acme Builders"),
+  getOrganizationEstimatorDefault: jest.fn(async () => null),
 }));
 
 const mockExecuteRaw = jest.fn().mockResolvedValue(undefined);
@@ -1290,7 +1291,7 @@ describe("InvoicesService", () => {
       expect(invoice.status).toBe("sent");
       expect(mockPrisma.invoice.updateMany).toHaveBeenCalledWith({
         where: { id: "invoice-1", status: "draft", project: { orgId: "org-1" } },
-        data: { status: "sent", sentAt: expect.any(Date) },
+        data: { status: "sent", sentAt: expect.any(Date), estimatorFrozenJson: { estimator: null } },
       });
       expect(mockEnqueueDocumentEmail).toHaveBeenCalledWith(
         expect.objectContaining({

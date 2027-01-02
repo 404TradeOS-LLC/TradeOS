@@ -1576,6 +1576,9 @@ export interface Proposal {
   paymentTerms?: PaymentTerms | null;
   pdfUrl: string | null;
   termsAndConditions: string | null;
+  /** D10 resolved display estimator (frozen at send wins); optional
+   * for older payloads/fixtures. */
+  estimator?: { name: string; mobile: string | null; email: string | null } | null;
   sentAt: string | null;
   viewedAt: string | null;
   respondedAt: string | null;
@@ -1916,6 +1919,10 @@ export interface Invoice {
     overageCents: number;
     recordedAt: string;
   } | null;
+  // D10 estimator: stored per-invoice override + resolved display
+  // value (frozen at send wins). Optional for older payloads/fixtures.
+  estimatorOverride?: { suppressed: true } | { name: string; mobile: string | null; email: string | null } | null;
+  estimator?: { name: string; mobile: string | null; email: string | null } | null;
   sentAt: string | null;
   viewedAt: string | null;
   paidAt: string | null;

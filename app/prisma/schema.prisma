@@ -2426,6 +2426,13 @@ model Invoice {
   billingCapOverridePriorBilledCents BigInt?  @map("billing_cap_override_prior_billed_cents")
   billingCapOverrideOverageCents    BigInt?   @map("billing_cap_override_overage_cents")
   billingCapOverrideAt              DateTime? @map("billing_cap_override_at")
+  // D10 estimator hybrid: per-invoice override tri-state JSON (NULL =
+  // inherit Settings default, {suppressed:true} = no block, named =
+  // this invoice's estimator); frozen wrapper {estimator: ...|null}
+  // written at send so later Settings/override edits never rewrite an
+  // issued invoice. NULL frozen = legacy/draft, fall through live.
+  estimatorOverrideJson Json? @map("estimator_override_json")
+  estimatorFrozenJson   Json? @map("estimator_frozen_json")
   sentAt          DateTime? @map("sent_at")
   viewedAt        DateTime? @map("viewed_at")
   paidAt          DateTime? @map("paid_at")

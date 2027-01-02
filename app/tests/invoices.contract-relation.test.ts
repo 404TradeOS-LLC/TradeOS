@@ -23,6 +23,11 @@ const mockPrisma = {
 };
 
 jest.mock("../db/client", () => ({ prisma: mockPrisma, basePrisma: mockPrisma }));
+jest.mock("../modules/documents/branding", () => ({
+  getDocumentBrand: jest.fn(async () => ({})),
+  resolveOrganizationCompanyName: jest.fn(async () => "Acme Builders"),
+  getOrganizationEstimatorDefault: jest.fn(async () => null),
+}));
 jest.mock("../modules/intelligence/service", () => ({
   ActivityTimelineService: jest.fn().mockImplementation(() => ({
     record: jest.fn().mockResolvedValue(undefined),

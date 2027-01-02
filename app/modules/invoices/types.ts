@@ -1,4 +1,5 @@
 import type { InvoiceStatus } from "../../domain";
+import type { ResolvedDocumentEstimator, StoredEstimatorOverride } from "../documents/estimator";
 
 export interface InvoiceQueueFilters {
   orgId: string;
@@ -77,6 +78,8 @@ export interface CreateInvoiceInput {
   lineItems?: InvoiceLineItemInput[];
   /** Required only when this invoice would exceed the cumulative cap. */
   billingCapOverride?: BillingCapOverrideInput;
+  /** D10 per-invoice estimator override; omitted/null = inherit. */
+  estimatorOverride?: StoredEstimatorOverride;
 }
 
 export interface UpdateInvoiceInput {
@@ -92,6 +95,8 @@ export interface UpdateInvoiceInput {
   notes?: string | null;
   /** Required only when the edit would exceed the cumulative cap. */
   billingCapOverride?: BillingCapOverrideInput;
+  /** D10 override: undefined unchanged, null clears to inherit. */
+  estimatorOverride?: StoredEstimatorOverride;
 }
 
 export interface InvoiceLineItemDTO {
@@ -161,6 +166,11 @@ export interface InvoiceDTO {
   notes?: string | null;
   /** Cumulative-cap override record; null when billed within the cap. */
   billingCapOverride?: BillingCapOverrideDTO | null;
+  /** D10 stored override; null = inherit Settings default. */
+  estimatorOverride?: StoredEstimatorOverride;
+  /** D10 display estimator: frozen at send, else override/Settings.
+   * Null = no Estimator block. Portal + office render this. */
+  estimator?: ResolvedDocumentEstimator | null;
   sentAt: Date | null;
   // DES-7 (c): first portal view, null until the customer views the
   // invoice in the portal. Optional on the DTO so hand-built fixtures
