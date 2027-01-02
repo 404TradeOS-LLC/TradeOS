@@ -65,7 +65,7 @@ test("real registry: 38 manifests, four batches in order, DOE acceptance first",
   );
   assert.deepEqual(
     registry.excluded.map((e) => e.dir),
-    ["indiana-governing", "osha-ecfr-recheck-2027-01-01"],
+    ["indiana-governing", "osha-ecfr-recheck-2027-01-01", "indiana-recollect"],
   );
 
   const plan = batchPlan(root);

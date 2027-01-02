@@ -18,7 +18,12 @@
  *      document; a revision becomes visible as a unit. A duplicate
  *      input (same revision id + same manifest digest) is a no-op.
  *      A revision id re-published with different content, or a
- *      revision older than the current one, fails the publish.
+ *      revision older than the current one, fails the publish. The
+ *      one exception is re-verification: the same revision id with
+ *      byte-identical content and a newer `sourceCheckedAt` advances
+ *      the stored check date (and approval provenance) in place —
+ *      a re-check of unchanged text is not a new revision, and
+ *      minting one would collide on passage ids and revision order.
  *   3. `withdrawDocumentRevision` — marks a revision withdrawn.
  *      Never hard-deletes; never resurrects a superseded revision.
  *
@@ -462,12 +467,43 @@ export interface ExistingDocumentRevision {
   effectiveTo?: string | null;
   jurisdictionKey?: string;
   applicabilityTags?: readonly string[];
+  /**
+   * Stored content of this passage row, for the re-verification
+   * check. Optional: a caller that cannot supply it gets the
+   * pre-check behavior (same revision + different digest is a
+   * revision conflict) — the live path always populates it. One
+   * entry per passage row, so a multi-passage revision arrives as
+   * several entries sharing documentId + revisionId.
+   */
+  sourceCheckedAt?: string | null;
+  publisherSourceKey?: string;
+  publisher?: string;
+  title?: string;
+  canonicalUrl?: string;
+  authorityKind?: string;
+  language?: string;
+  tradeTags?: readonly string[];
+  productKeys?: readonly string[];
+  edition?: string | null;
+  publishedOn?: string | null;
+  documentSha256?: string;
+  passageId?: string;
+  passageOrdinal?: number;
+  sourceLocator?: string;
+  passageSha256?: string;
 }
 
 export type DocumentPublishAction =
   | { documentId: string; action: "insert" }
   | { documentId: string; action: "duplicate" }
-  | { documentId: string; action: "supersede"; supersedesRevisionId: string };
+  | { documentId: string; action: "supersede"; supersedesRevisionId: string }
+  | {
+      documentId: string;
+      action: "reverify";
+      revisionId: string;
+      previousSourceCheckedAt: string;
+      sourceCheckedAt: string;
+    };
 
 export interface DocumentPublishPlan {
   actions: DocumentPublishAction[];
@@ -475,6 +511,8 @@ export interface DocumentPublishPlan {
   supersessions: { documentId: string; supersedesRevisionId: string; newRevisionId: string }[];
   duplicateCount: number;
   insertCount: number;
+  /** Documents whose stored check date a re-verification advances. */
+  reverifiedCount: number;
 }
 
 export class DocumentImportError extends Error {
@@ -538,11 +576,73 @@ function sameScope(
 }
 
 /**
+ * Whether the stored rows of one revision are byte-identical in
+ * content to the incoming document — every document field, the
+ * publisher identity, and every passage (id, ordinal, locator, and
+ * hash, which covers the body text). Only `sourceCheckedAt` and
+ * manifest-level approval metadata may differ. Any missing stored
+ * field fails closed (not identical), so a caller that cannot
+ * supply the stored content keeps the revision-conflict behavior.
+ */
+function sameRevisionContent(
+  manifest: DocumentManifest,
+  doc: DocumentManifestEntry,
+  rows: readonly ExistingDocumentRevision[],
+): boolean {
+  if (rows.length !== doc.passages.length) return false;
+  const passagesById = new Map(doc.passages.map((p) => [p.passageId, p]));
+  const seenPassages = new Set<string>();
+  for (const row of rows) {
+    if (
+      row.publisherSourceKey !== manifest.publisherSourceKey ||
+      row.publisher !== manifest.publisher ||
+      row.title !== doc.title ||
+      row.canonicalUrl !== doc.canonicalUrl ||
+      row.authorityKind !== doc.authorityKind ||
+      row.language !== doc.language ||
+      row.tradeTags === undefined ||
+      !sameTagSet(row.tradeTags, doc.tradeTags) ||
+      row.productKeys === undefined ||
+      !sameTagSet(row.productKeys, doc.productKeys) ||
+      row.jurisdictionKey === undefined ||
+      normalizeJurisdictionKey(row.jurisdictionKey) !== normalizeJurisdictionKey(doc.jurisdictionKey) ||
+      row.applicabilityTags === undefined ||
+      !sameTagSet(row.applicabilityTags, doc.applicabilityTags) ||
+      row.edition === undefined ||
+      row.edition !== doc.edition ||
+      row.publishedOn === undefined ||
+      row.publishedOn !== doc.publishedOn ||
+      row.effectiveFrom === undefined ||
+      row.effectiveFrom !== doc.effectiveFrom ||
+      row.effectiveTo === undefined ||
+      row.effectiveTo !== doc.effectiveTo ||
+      row.documentSha256 !== doc.documentSha256 ||
+      row.passageId === undefined ||
+      seenPassages.has(row.passageId)
+    ) {
+      return false;
+    }
+    seenPassages.add(row.passageId);
+    const passage = passagesById.get(row.passageId);
+    if (
+      !passage ||
+      passage.passageOrdinal !== row.passageOrdinal ||
+      passage.sourceLocator !== row.sourceLocator ||
+      passage.passageSha256 !== row.passageSha256
+    ) {
+      return false;
+    }
+  }
+  return seenPassages.size === doc.passages.length;
+}
+
+/**
  * Pure publish plan: given a validated manifest and the revisions the DB
  * already holds for its documents, decide per document whether to
- * insert, no-op (duplicate), supersede, or fail. Throws
+ * insert, no-op (duplicate), supersede, re-verify, or fail. Throws
  * DocumentImportError on a revision-id conflict (same revision id,
- * different manifest digest — a revision is immutable) or a revision
+ * different content — a revision is immutable; identical content
+ * with a newer check date re-verifies in place instead) or a revision
  * older than the current one. The order check compares against the
  * newest dated revision still in the database, whatever its state:
  * after the current revision is withdrawn, an older-dated import
@@ -601,6 +701,7 @@ export function planDocumentPublish(
   const supersessions: DocumentPublishPlan["supersessions"] = [];
   let duplicateCount = 0;
   let insertCount = 0;
+  let reverifiedCount = 0;
   // Digest the parsed manifest, not the caller's object: schema
   // defaults and jurisdiction-key normalization apply at parse, so
   // a raw manifest spelling `us-federal` and the stored `US` row
@@ -613,15 +714,53 @@ export function planDocumentPublish(
     const rows = byDocument.get(doc.documentId) ?? [];
     const sameRevision = rows.filter((r) => r.revisionId === doc.revisionId);
     if (sameRevision.length > 0) {
-      if (sameRevision.some((r) => r.manifestSha256 !== digest)) {
-        throw new DocumentImportError(
-          "revision-conflict",
-          `revision ${doc.revisionId} of document ${doc.documentId} was already published with a different manifest digest; a revision is immutable`,
-        );
+      if (sameRevision.every((r) => r.manifestSha256 === digest)) {
+        actions.push({ documentId: doc.documentId, action: "duplicate" });
+        duplicateCount += 1;
+        continue;
       }
-      actions.push({ documentId: doc.documentId, action: "duplicate" });
-      duplicateCount += 1;
-      continue;
+      // Re-verification: the same revision re-published from a
+      // different manifest (a re-check batch) whose content is
+      // byte-identical to the stored rows. A newer check date
+      // advances the stored clock in place; the same date is a
+      // duplicate no-op. Anything else — changed content, an older
+      // check date, a non-current revision, or stored content the
+      // caller did not supply — stays a revision conflict: a
+      // revision's content is immutable, and a re-check must never
+      // move the clock backwards or freshen a withdrawn revision.
+      // The raw rows (one per passage), not the deduped view, carry
+      // the stored passages the identity check compares.
+      const storedRows = existing.filter(
+        (r) => r.documentId === doc.documentId && r.revisionId === doc.revisionId,
+      );
+      const storedCheckedAt = storedRows[0]?.sourceCheckedAt ?? null;
+      const identical =
+        storedRows.every((r) => r.publicationState === "current") &&
+        storedCheckedAt !== null &&
+        storedRows.every((r) => r.sourceCheckedAt === storedCheckedAt) &&
+        sameRevisionContent(manifest, doc, storedRows);
+      if (identical && storedCheckedAt !== null) {
+        if (Date.parse(doc.sourceCheckedAt) > Date.parse(storedCheckedAt)) {
+          actions.push({
+            documentId: doc.documentId,
+            action: "reverify",
+            revisionId: doc.revisionId,
+            previousSourceCheckedAt: storedCheckedAt,
+            sourceCheckedAt: doc.sourceCheckedAt,
+          });
+          reverifiedCount += 1;
+          continue;
+        }
+        if (Date.parse(doc.sourceCheckedAt) === Date.parse(storedCheckedAt)) {
+          actions.push({ documentId: doc.documentId, action: "duplicate" });
+          duplicateCount += 1;
+          continue;
+        }
+      }
+      throw new DocumentImportError(
+        "revision-conflict",
+        `revision ${doc.revisionId} of document ${doc.documentId} was already published with a different manifest digest; a revision is immutable`,
+      );
     }
     const current = rows.filter(
       (r) => r.publicationState === "current" && sameScope(r, doc),
@@ -798,7 +937,7 @@ export function planDocumentPublish(
     }
     insertCount += 1;
   }
-  return { actions, supersessions, duplicateCount, insertCount };
+  return { actions, supersessions, duplicateCount, insertCount, reverifiedCount };
 }
 
 /** Minimal client surface the publish/withdraw paths need (real Prisma or a test fake). */
@@ -820,6 +959,8 @@ export interface PublishDocumentManifestResult {
   insertedPassages: number;
   supersededDocuments: number;
   duplicateDocuments: number;
+  /** Documents re-verified in place (check date advanced, no insert). */
+  reverifiedDocuments: number;
 }
 
 const textArrayParam = (values: readonly string[]): Prisma.Sql =>
@@ -859,12 +1000,35 @@ interface ExistingRevisionRow {
   effective_to: Date | string | null;
   jurisdiction_key: string | null;
   applicability_tags: string[] | null;
+  // Stored content for the re-verification identity check.
+  source_checked_at?: Date | string | null;
+  publisher_source_key?: string;
+  publisher?: string;
+  title?: string;
+  canonical_url?: string;
+  authority_kind?: string;
+  language?: string;
+  trade_tags?: string[] | null;
+  product_keys?: string[] | null;
+  edition?: string | null;
+  document_sha256?: string;
+  passage_id?: string;
+  passage_ordinal?: number;
+  source_locator?: string;
+  passage_sha256?: string;
 }
 
 function toIsoDate(value: Date | string | null): string | null {
   if (value === null) return null;
   if (value instanceof Date) return value.toISOString().slice(0, 10);
   return String(value).slice(0, 10);
+}
+
+function toIsoTimestamp(value: Date | string | null | undefined): string | null {
+  if (value === null || value === undefined) return null;
+  if (value instanceof Date) return value.toISOString();
+  const parsed = Date.parse(String(value));
+  return Number.isFinite(parsed) ? new Date(parsed).toISOString() : String(value);
 }
 
 /**
@@ -1007,7 +1171,9 @@ export async function publishDocumentManifest(
     {
       const rows = (await tx.$queryRaw(
         Prisma.sql`
-          select document_id, revision_id, manifest_sha256, publication_state, published_on, effective_from, effective_to, jurisdiction_key, applicability_tags
+          select document_id, revision_id, manifest_sha256, publication_state, published_on, effective_from, effective_to, jurisdiction_key, applicability_tags,
+                 source_checked_at, publisher_source_key, publisher, title, canonical_url, authority_kind, language,
+                 trade_tags, product_keys, edition, document_sha256, passage_id, passage_ordinal, source_locator, passage_sha256
           from knowledge_document_passage
           where document_id in (${Prisma.join(
             documentIds.map((id) => Prisma.sql`${id}::uuid`),
@@ -1028,6 +1194,22 @@ export async function publishDocumentManifest(
           effectiveTo: row.effective_to == null ? null : toIsoDate(row.effective_to),
           jurisdictionKey: row.jurisdiction_key ?? undefined,
           applicabilityTags: row.applicability_tags ?? undefined,
+          sourceCheckedAt: toIsoTimestamp(row.source_checked_at),
+          publisherSourceKey: row.publisher_source_key,
+          publisher: row.publisher,
+          title: row.title,
+          canonicalUrl: row.canonical_url,
+          authorityKind: row.authority_kind,
+          language: row.language,
+          tradeTags: row.trade_tags ?? undefined,
+          productKeys: row.product_keys ?? undefined,
+          edition: row.edition,
+          publishedOn,
+          documentSha256: row.document_sha256,
+          passageId: row.passage_id,
+          passageOrdinal: row.passage_ordinal,
+          sourceLocator: row.source_locator,
+          passageSha256: row.passage_sha256,
         });
       }
     }
@@ -1062,10 +1244,32 @@ export async function publishDocumentManifest(
         `,
       );
     }
+    // Re-verifications advance the stored check date in place. The
+    // approval provenance moves to the re-check manifest (digest,
+    // approved-at, approval ref, batch) so the rows name the latest
+    // approved manifest for the revision — the acceptance checks
+    // count rows by manifest digest — while collection identity and
+    // every content column stay exactly as first published.
+    for (const action of plan.actions) {
+      if (action.action !== "reverify") continue;
+      await tx.$queryRaw(
+        Prisma.sql`
+          update knowledge_document_passage
+          set source_checked_at = ${timestamptzParam(action.sourceCheckedAt)},
+              manifest_sha256 = ${digest},
+              approved_at = ${timestamptzParam(manifest.approvedAt)},
+              approval_ref = ${manifest.approvalRef},
+              import_batch_id = ${batchId}
+          where document_id = ${action.documentId}::uuid
+            and revision_id = ${action.revisionId}::uuid
+            and publication_state = 'current'
+        `,
+      );
+    }
     let insertedPassages = 0;
     for (const doc of manifest.documents) {
       const action = plan.actions.find((a) => a.documentId === doc.documentId);
-      if (!action || action.action === "duplicate") continue;
+      if (!action || (action.action !== "insert" && action.action !== "supersede")) continue;
       const ordered = [...doc.passages].sort((a, b) => a.passageOrdinal - b.passageOrdinal);
       // Multi-row INSERT, 100 passages per statement: one awaited
       // round trip per passage over the session pooler expired the
@@ -1117,6 +1321,7 @@ export async function publishDocumentManifest(
       insertedPassages,
       supersededDocuments: plan.supersessions.length,
       duplicateDocuments: plan.duplicateCount,
+      reverifiedDocuments: plan.reverifiedCount,
     };
   }, { timeout: documentPublishTimeoutMs(totalPassages) });
 }

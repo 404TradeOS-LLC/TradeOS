@@ -131,6 +131,38 @@ reported separately. While this batch stays excluded, the report
 shows it as pending approval instead — it never replaces the
 headline clock before approval (per-batch counts stay raw;
 committed is not published).
+## indiana-recollect/ — Indiana recollection lane B (excluded, staging-only)
+
+Added 2027-01-02 (recollection lane B). 6 manifests, 383 documents /
+397 passages, all publisher origin `https://iar.iga.in.gov`, each
+≤100 documents: `indiana-recollect-plumbing-01` (2 docs) recollected
+675 IAC 16-1.4-3 / 16-1.4-7 from the official Indiana Register final
+rule LSA Document #26-128, effective 2026-11-27, source checked on
+the 2027-01-02 build day (official text extracted 2027-01-01;
+Section 605.2.1 "0.25 percent of [sic, or] less" preserved verbatim;
+Indiana amendments only, IPC 2006 model text not collected;
+applicability tags retain the original scope so the importer
+supersedes the pre-amendment revisions), plus
+`indiana-recollect-verify-01..05` (381 docs) verify-only re-check
+manifests whose `sourceCheckedAt` 2027-01-01 rests on an
+edition-level IDHS rules-index re-verification that day — labelled
+verify-only basis in `approvalRef`/provenance, explicitly NOT
+per-document text recollection (passage text/hashes byte-identical
+to the 2026-12-03 collection). Verify-only documents keep their
+original revision/passage ids: publishing over the existing corpus
+re-verifies the stored revision in place (the importer advances
+`sourceCheckedAt` only when content is byte-identical), it does not
+insert a new revision. The 55 documents under 675 IAC 17-1.9 are
+not verify-only — the 2027-01-01 re-verification did not cover
+17-1.9, so their check dates are not advanced. Electrical
+transition-verify unchanged: 675 IAC 17-1.8 governs until
+2027-05-17, 17-1.9 never labelled Current before that date, corpus
+not re-dated. Listed in registry `excluded` — batch-all cannot
+publish it and it must not join the registered `indiana` batch.
+Billy act-2 approved merge + staging import 2027-01-02; production
+publish is NOT approved and waits on a separate production
+approval (act 3). Nothing marked fresh beyond the actual
+re-checks above.
 
 ## Freshness / sync — honest state (Dec 25, 2026)
 

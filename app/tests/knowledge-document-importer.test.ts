@@ -1,3 +1,6 @@
+import fs from "node:fs";
+import path from "node:path";
+import zlib from "node:zlib";
 import {
   DOCUMENT_IMPORT_MAX_BODY_CHARS,
   DocumentImportError,
@@ -78,6 +81,49 @@ function validManifest(): DocumentManifest {
       },
     ],
   };
+}
+
+/**
+ * Stored passage rows for a manifest, as the live publish query
+ * returns them after that manifest was published (one row per
+ * passage, content columns populated).
+ */
+function storedRowsFor(
+  manifestInput: DocumentManifest,
+  overrides: Partial<ExistingDocumentRevision> = {},
+): ExistingDocumentRevision[] {
+  const manifest = documentManifestSchema.parse(manifestInput);
+  const digest = manifestDigest(manifest);
+  return manifest.documents.flatMap((doc) =>
+    doc.passages.map((passage) => ({
+      documentId: doc.documentId,
+      revisionId: doc.revisionId,
+      manifestSha256: digest,
+      publicationState: "current",
+      orderDate: doc.publishedOn ?? doc.effectiveFrom,
+      effectiveFrom: doc.effectiveFrom,
+      effectiveTo: doc.effectiveTo,
+      jurisdictionKey: doc.jurisdictionKey,
+      applicabilityTags: doc.applicabilityTags,
+      sourceCheckedAt: doc.sourceCheckedAt,
+      publisherSourceKey: manifest.publisherSourceKey,
+      publisher: manifest.publisher,
+      title: doc.title,
+      canonicalUrl: doc.canonicalUrl,
+      authorityKind: doc.authorityKind,
+      language: doc.language,
+      tradeTags: doc.tradeTags,
+      productKeys: doc.productKeys,
+      edition: doc.edition,
+      publishedOn: doc.publishedOn,
+      documentSha256: doc.documentSha256,
+      passageId: passage.passageId,
+      passageOrdinal: passage.passageOrdinal,
+      sourceLocator: passage.sourceLocator,
+      passageSha256: passage.passageSha256,
+      ...overrides,
+    })),
+  );
 }
 
 describe("validateDocumentManifest (offline dry run)", () => {
@@ -1199,6 +1245,68 @@ describe("planDocumentPublish (pure)", () => {
     expect(plan.duplicateCount).toBe(1);
     expect(plan.insertCount).toBe(0);
   });
+
+  test("same revision, identical content, newer check date re-verifies in place", () => {
+    // A verify-only re-check manifest: same revision/passage ids,
+    // byte-identical content, only sourceCheckedAt (and manifest
+    // approval metadata, hence the digest) advanced. Minting a new
+    // revision would collide on passage ids and revision order.
+    const stored = validManifest();
+    const recheck = validManifest();
+    recheck.collectionKey = "osha-1926-recheck";
+    recheck.approvalRef = "verify-only-recheck";
+    recheck.documents[0].sourceCheckedAt = "2026-12-20T10:00:00.000Z";
+    const plan = planDocumentPublish(recheck, storedRowsFor(stored));
+    expect(plan.actions).toEqual([
+      {
+        documentId: DOC_ID,
+        action: "reverify",
+        revisionId: REV_ID,
+        previousSourceCheckedAt: "2026-12-01T10:00:00.000Z",
+        sourceCheckedAt: "2026-12-20T10:00:00.000Z",
+      },
+    ]);
+    expect(plan.reverifiedCount).toBe(1);
+    expect(plan.insertCount).toBe(0);
+    expect(plan.duplicateCount).toBe(0);
+  });
+
+  test("same revision, identical content, same check date is a duplicate no-op", () => {
+    const stored = validManifest();
+    const recheck = validManifest();
+    recheck.approvalRef = "verify-only-recheck";
+    const plan = planDocumentPublish(recheck, storedRowsFor(stored));
+    expect(plan.actions).toEqual([{ documentId: DOC_ID, action: "duplicate" }]);
+    expect(plan.reverifiedCount).toBe(0);
+  });
+
+  test("re-verification never moves the check date backwards", () => {
+    const stored = validManifest();
+    const recheck = validManifest();
+    recheck.documents[0].sourceCheckedAt = "2026-11-01T10:00:00.000Z";
+    expect(() => planDocumentPublish(recheck, storedRowsFor(stored))).toThrow(DocumentImportError);
+  });
+
+  test("same revision with changed content is still a revision conflict", () => {
+    const stored = validManifest();
+    const changed = validManifest();
+    changed.documents[0].title = "OSHA 1926.451 — retitled";
+    changed.documents[0].sourceCheckedAt = "2026-12-20T10:00:00.000Z";
+    expect(() => planDocumentPublish(changed, storedRowsFor(stored))).toThrow(DocumentImportError);
+    const retagged = validManifest();
+    retagged.documents[0].applicabilityTags = ["construction", "extra-scope"];
+    retagged.documents[0].sourceCheckedAt = "2026-12-20T10:00:00.000Z";
+    expect(() => planDocumentPublish(retagged, storedRowsFor(stored))).toThrow(DocumentImportError);
+  });
+
+  test("re-verification does not freshen a withdrawn revision", () => {
+    const stored = validManifest();
+    const recheck = validManifest();
+    recheck.documents[0].sourceCheckedAt = "2026-12-20T10:00:00.000Z";
+    expect(() =>
+      planDocumentPublish(recheck, storedRowsFor(stored, { publicationState: "withdrawn" })),
+    ).toThrow(DocumentImportError);
+  });
 });
 
 /** Recording fake client: answers the publish path's raw SQL against in-memory rows. */
@@ -1318,6 +1426,53 @@ describe("publishDocumentManifest (recording fake)", () => {
     expect(result.duplicateDocuments).toBe(1);
     expect(fake.inserts).toBe(0);
     expect(fake.updates).toBe(0);
+  });
+
+  test("verify-only re-check updates the stored revision in place, inserting nothing", async () => {
+    const stored = documentManifestSchema.parse(validManifest());
+    const doc = stored.documents[0];
+    const fake = fakeClient(
+      doc.passages.map((passage) => ({
+        document_id: doc.documentId,
+        revision_id: doc.revisionId,
+        manifest_sha256: manifestDigest(stored),
+        publication_state: "current",
+        published_on: doc.publishedOn,
+        effective_from: doc.effectiveFrom,
+        effective_to: doc.effectiveTo,
+        jurisdiction_key: doc.jurisdictionKey,
+        applicability_tags: doc.applicabilityTags,
+        source_checked_at: doc.sourceCheckedAt,
+        publisher_source_key: stored.publisherSourceKey,
+        publisher: stored.publisher,
+        title: doc.title,
+        canonical_url: doc.canonicalUrl,
+        authority_kind: doc.authorityKind,
+        language: doc.language,
+        trade_tags: doc.tradeTags,
+        product_keys: doc.productKeys,
+        edition: doc.edition,
+        document_sha256: doc.documentSha256,
+        passage_id: passage.passageId,
+        passage_ordinal: passage.passageOrdinal,
+        source_locator: passage.sourceLocator,
+        passage_sha256: passage.passageSha256,
+      })),
+    );
+    const recheck = validManifest();
+    recheck.collectionKey = "osha-1926-recheck";
+    recheck.approvalRef = "verify-only-recheck";
+    recheck.documents[0].sourceCheckedAt = "2026-12-20T10:00:00.000Z";
+    const result = await publishDocumentManifest(fake.client, recheck, { batchId: "batch-recheck" });
+    expect(result.reverifiedDocuments).toBe(1);
+    expect(result.insertedDocuments).toBe(0);
+    expect(result.insertedPassages).toBe(0);
+    expect(result.duplicateDocuments).toBe(0);
+    expect(fake.inserts).toBe(0);
+    expect(fake.updates).toBe(1);
+    expect(
+      fake.calls.some((c) => c.includes("source_checked_at =") && c.includes("manifest_sha256 =")),
+    ).toBe(true);
   });
 
   test("newer revision supersedes the current one before inserting", async () => {
@@ -1648,5 +1803,57 @@ describe("withdrawDocumentRevision (recording fake)", () => {
       withdrawDocumentRevision(fake.client, { documentId: "not-a-uuid", revisionId: REV_ID }),
     ).rejects.toThrow(DocumentImportError);
     expect(fake.calls).toEqual([]);
+  });
+});
+
+describe("indiana-recollect manifests over the committed Indiana corpus", () => {
+  // CodeRabbit round on PR #1843: the verify-only manifests must be
+  // publishable over a database that already holds the 2026-12-03
+  // Indiana corpus, the plumbing replacements must supersede (not
+  // insert concurrent current revisions), and no 17-1.9 document
+  // may carry an advanced check date without a re-check basis.
+  const manifestsRoot = path.resolve(__dirname, "../../knowledge-manifests");
+  const readManifest = (rel: string): DocumentManifest =>
+    documentManifestSchema.parse(
+      JSON.parse(zlib.gunzipSync(fs.readFileSync(path.join(manifestsRoot, rel))).toString("utf8")),
+    );
+  const now = new Date("2027-01-03T00:00:00Z");
+
+  test("plumbing supersedes and verify-only re-verifies, with pinned digests", () => {
+    const existing: ExistingDocumentRevision[] = [];
+    const originalTags = new Map<string, readonly string[]>();
+    for (const file of fs.readdirSync(path.join(manifestsRoot, "indiana")).sort()) {
+      if (!file.endsWith(".json.gz")) continue;
+      const manifest = readManifest(path.join("indiana", file));
+      existing.push(...storedRowsFor(manifest));
+      for (const doc of manifest.documents) originalTags.set(doc.documentId, doc.applicabilityTags);
+    }
+    const pins = JSON.parse(
+      fs.readFileSync(path.join(manifestsRoot, "indiana-recollect/digests.json"), "utf8"),
+    ) as { file: string; digest: string; documents: number; passages: number }[];
+    expect(pins).toHaveLength(6);
+    let reverified = 0;
+    for (const pin of pins) {
+      const manifest = readManifest(path.join("indiana-recollect", `${pin.file}.gz`));
+      expect(manifestDigest(manifest)).toBe(pin.digest);
+      expect(manifest.documents).toHaveLength(pin.documents);
+      expect(manifest.documents.reduce((n, d) => n + d.passages.length, 0)).toBe(pin.passages);
+      expect(validateDocumentManifest(manifest, now).ok).toBe(true);
+      expect(manifest.documents.some((d) => d.title.startsWith("675 IAC 17-1.9-"))).toBe(false);
+      const plan = planDocumentPublish(manifest, existing, now);
+      if (pin.file.includes("plumbing")) {
+        expect(plan.actions.map((a) => a.action)).toEqual(["supersede", "supersede"]);
+        for (const doc of manifest.documents) {
+          expect([...doc.applicabilityTags].sort()).toEqual(
+            [...(originalTags.get(doc.documentId) ?? [])].sort(),
+          );
+        }
+      } else {
+        expect(plan.insertCount).toBe(0);
+        expect(plan.reverifiedCount).toBe(manifest.documents.length);
+        reverified += plan.reverifiedCount;
+      }
+    }
+    expect(reverified).toBe(381);
   });
 });
