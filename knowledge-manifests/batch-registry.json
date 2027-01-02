@@ -22,6 +22,10 @@
     {
       "dir": "indiana-governing",
       "reason": "Link-only governing-edition metadata (675 IAC 17-1.8 + LSA #26-128), staging-only; production publish pending Billy batched approval (data audit lane K, Jan 1 2027)."
+    },
+    {
+      "dir": "osha-ecfr-recheck-2027-01-01",
+      "reason": "eCFR Title 29 Parts 1926+1904 recollection (361 docs / 433 passages, re-checked 2027-01-01 vs the 2026-12-30 eCFR snapshot, all hashes identical to the current corpus), staging-only; production publish pending Billy reviewer-of-record approval of the exact digests and his production-environment click (Athena recollection lane A, Jan 1 2027)."
     }
   ]
 }

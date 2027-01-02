@@ -1,0 +1,26 @@
+[
+ {
+  "file": "osha-ecfr-recheck-01.json",
+  "digest": "9e0e280af75507d8b34bd62a0c7dba5c81cb5824410f86501dd36678a266ddfe",
+  "documents": 100,
+  "passages": 112
+ },
+ {
+  "file": "osha-ecfr-recheck-02.json",
+  "digest": "9e719ac2e56c27be17457305b3a30a9221deb03e5fde79c97ccc24771b23eb1a",
+  "documents": 100,
+  "passages": 129
+ },
+ {
+  "file": "osha-ecfr-recheck-03.json",
+  "digest": "bce797f81bc0f13fd71adfed34df97a7bb5ce35b1dea5a73096098673ab8ba74",
+  "documents": 100,
+  "passages": 110
+ },
+ {
+  "file": "osha-ecfr-recheck-04.json",
+  "digest": "605447304fb52e912f433418727108aca2877734acf3264f572a74b726680660",
+  "documents": 61,
+  "passages": 82
+ }
+]

@@ -810,12 +810,87 @@ export interface RankedDocumentPassage {
 }
 
 /**
+ * Collapse identical-text revisions of one passage in one scope
+ * (CodeRabbit on PR #1842). A re-check revision carries the same
+ * document/passage hashes as its predecessor, but its open
+ * `effectiveFrom` (null) covers every as-of date while the
+ * predecessor's importer cutoff (`effectiveTo`, the day before the
+ * re-check published) still covers earlier dates — so historical
+ * search at an earlier `asOf` admitted both copies and the
+ * duplicate took a result slot. One copy survives: a bounded
+ * superseded predecessor covering the as-of date (admission already
+ * enforced its cutoff), whether or not its direct successor is in
+ * the identical-text group — in an A→B→C chain where only A and C
+ * share text, A is still the revision that covered that date and
+ * carries the superseded label + pointer. Otherwise the current
+ * revision,
+ * otherwise the most recently checked. Scope (jurisdiction +
+ * applicability tags) is part of the key, so concurrent scopes of
+ * the same document never collapse into each other, and distinct
+ * passages (ordinal/locator) of one document stay distinct.
+ */
+function collapseIdenticalRevisions(
+  admitted: RankedDocumentPassage[]
+): RankedDocumentPassage[] {
+  const groups = new Map<string, RankedDocumentPassage[]>();
+  for (const entry of admitted) {
+    const row = entry.row;
+    const key =
+      row.documentSha256 && row.passageSha256
+        ? [
+            row.documentId,
+            row.documentSha256,
+            row.passageSha256,
+            String(row.passageOrdinal),
+            row.sourceLocator,
+            row.jurisdictionKey.toLowerCase(),
+            [...row.applicabilityTags].map((tag) => tag.toLowerCase()).sort().join(","),
+          ].join("\0")
+        : `passage\0${row.passageId}`;
+    const group = groups.get(key);
+    if (group) group.push(entry);
+    else groups.set(key, [entry]);
+  }
+  const keepers = new Set<RankedDocumentPassage>();
+  for (const group of groups.values()) {
+    if (group.length === 1) {
+      keepers.add(group[0]);
+      continue;
+    }
+    const ranked = [...group].sort((a, b) => {
+      const aBoundedPredecessor =
+        a.row.publicationState === "superseded" && a.row.effectiveTo !== null;
+      const bBoundedPredecessor =
+        b.row.publicationState === "superseded" && b.row.effectiveTo !== null;
+      if (aBoundedPredecessor !== bBoundedPredecessor) return aBoundedPredecessor ? -1 : 1;
+      if (aBoundedPredecessor && bBoundedPredecessor) {
+        // Chain of re-checks: the earliest cutoff still covering the
+        // as-of date is the revision that applied then.
+        const byCutoff = (a.row.effectiveTo ?? "").localeCompare(b.row.effectiveTo ?? "");
+        if (byCutoff !== 0) return byCutoff;
+      }
+      const aCurrent = a.row.publicationState === "current";
+      const bCurrent = b.row.publicationState === "current";
+      if (aCurrent !== bCurrent) return aCurrent ? -1 : 1;
+      const byChecked = (b.row.sourceCheckedAt ?? "").localeCompare(a.row.sourceCheckedAt ?? "");
+      if (byChecked !== 0) return byChecked;
+      if (a.rank !== b.rank) return b.rank - a.rank;
+      return a.row.passageId < b.row.passageId ? -1 : 1;
+    });
+    keepers.add(ranked[0]);
+  }
+  return admitted.filter((entry) => keepers.has(entry));
+}
+
+/**
  * Admission + ranking, shared by both paths. Admission order:
  * approved only, then lifecycle (superseded only on explicit
  * research intent; withdrawn never), then the effective interval,
  * then the explicit filters, then the query match (AND semantics,
- * matching `websearch_to_tsquery` on the live path). Results sort
- * by rank desc, passage id asc (stable tie-breaker).
+ * matching `websearch_to_tsquery` on the live path). Identical-text
+ * revisions of one passage in one scope collapse to one copy (see
+ * `collapseIdenticalRevisions`). Results sort by rank desc, passage
+ * id asc (stable tie-breaker).
  */
 export function admitAndRankDocumentPassages(
   rows: readonly DocumentPassageRow[],
@@ -835,7 +910,7 @@ export function admitAndRankDocumentPassages(
     admitted.push({ row, rank });
   }
   admitted.sort((a, b) => b.rank - a.rank || (a.row.passageId < b.row.passageId ? -1 : 1));
-  return admitted;
+  return collapseIdenticalRevisions(admitted);
 }
 
 /**
