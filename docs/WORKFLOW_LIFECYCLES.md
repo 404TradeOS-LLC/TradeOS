@@ -641,6 +641,8 @@ Notable pinned wordings: `pending_signature` → "Awaiting Signature",
 "Partially Paid", `todo` → "To Do", `on_site` → "On Site". Lifecycle
 values and transitions are unchanged; this is label coherence only.
 
+Jan 2, 2027 (D10 invoice freeze + portal display): invoice lifecycle unchanged; the per-invoice estimator override is editable while draft, freezes (override > Settings default) inside the locked draft → sent transition, and later Settings/override edits never rewrite the issued invoice PDF or portal display. Draft/legacy invoices fall through live.
+
 Dec 31, 2026 (D10 override persistence): proposal lifecycle unchanged; the per-proposal estimator override is edited with the other proposal text in the review form, freezes at send, and a post-send edit is invisible until a re-gated resend.
 
 ## Prisma 7 migration — merged, serving staging (2027-01-01)

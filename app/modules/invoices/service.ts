@@ -338,7 +338,7 @@ export class InvoicesService {
     const data: {
       amount?: number; subtotal?: number; taxPct?: number; taxAmount?: number;
       dueDate?: Date | null; notes?: string | null;
-      estimatorOverrideJson?: ReturnType<typeof estimatorOverrideForStorage> | typeof Prisma.DbNull;
+      estimatorOverrideJson?: Exclude<ReturnType<typeof estimatorOverrideForStorage>, null | undefined> | typeof Prisma.DbNull;
     } & Partial<ReturnType<typeof billingCapOverrideColumns>> = {};
     if (normalized) {
       data.amount = amount;
