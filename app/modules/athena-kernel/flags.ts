@@ -41,9 +41,15 @@ export function isAthenaFormulaRegistryEnabled(env: NodeJS.ProcessEnv = process.
  */
 export const ATHENA_FORMULA_REGISTRY_FEATURE_FLAG = "athena-formula-registry";
 
+/** Tool-registry flag gating Athena Crew Plan tools; granted only while
+ *  ESTIMATE_CREW_PLAN_ENABLED is exactly "true" (same flag as the
+ *  internal Crew Plan routes; staging on, production off). */
+export const CREW_PLAN_TOOL_FLAG = "estimate-crew-plan";
+
 export function athenaToolFeatureFlags(env: NodeJS.ProcessEnv = process.env): string[] {
   const flags: string[] = [];
   if (isAthenaWebResearchEnabled(env)) flags.push(ATHENA_WEB_RESEARCH_TOOL_FLAG);
   if (isAthenaFormulaRegistryEnabled(env)) flags.push(ATHENA_FORMULA_REGISTRY_FEATURE_FLAG);
+  if (env.ESTIMATE_CREW_PLAN_ENABLED === "true") flags.push(CREW_PLAN_TOOL_FLAG);
   return flags;
 }
