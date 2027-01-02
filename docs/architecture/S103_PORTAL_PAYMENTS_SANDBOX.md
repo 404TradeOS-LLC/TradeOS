@@ -95,9 +95,13 @@ fresh account link for expired links. Livemode fence unchanged/OFF.
 
 Billy approved the dispute design sandbox-only (5 Figma frames
 1474:45031/45059/45085/45108/45124, APPROVED DESIGN — NOT BUILT at
-approval; canonizing/approving ≠ enabling). Built locally, unpushed,
-livemode fence OFF unchanged; live activation still needs Billy's
-explicit word + §13 checklist.
+approval; canonizing/approving ≠ enabling). The dispute build is on
+`main` AS-BUILT DARK (card + banner on the invoice page, hidden while
+the fence is off), livemode fence OFF unchanged; live activation
+still needs Billy's explicit word + §13 checklist. Proof lane
+2027-01-02 (main `5bfdbdd87`): app dispute tests 15/15, web card
+contract tests 6/6, synthetic lifecycle simulation green; no live
+payments, production, or Stripe live calls.
 
 Audit finding: the merged sandbox handled disputes only as an attempt
 `failure_code` flag (`dispute_open`/`dispute_lost`) plus a lost-dispute
@@ -130,5 +134,7 @@ Built (embedded design calls):
   invoice again stays the manual owner action.
 
 Still gated: staging proof (test-mode dispute simulation, login-link
-landing, RLS legs), migration apply, push/PR/merge, and Billy's explicit
-live word + §13 before any live dispute touches real money.
+landing, RLS legs — the integration harness
+`app/tests/s103.portal-payments.integration.ts` has no dispute legs
+yet) and Billy's explicit live word + §13 before any live dispute
+touches real money.

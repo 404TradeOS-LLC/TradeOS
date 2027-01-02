@@ -100,6 +100,24 @@ related_code:
   - .github/workflows/verify-repository.yml
 ---
 
+## S103 dispute sandbox proof — card test harness repaired (2027-01-02)
+
+Dispute design (Figma 1474:45031/45059/45085/45108/45124, approved
+2026-12-26) is AS-BUILT DARK on `main`: owner/admin banner + card on
+the invoice page (all five presentation states, responsive stacked →
+`sm:` three-fact layout), portal silent while open, lost-dispute
+reversal reopening the portal balance, gated re-request that sends
+nothing. Livemode fence OFF verified (config default, production,
+`sk_live_`, `eventModeAccepted`, migration `check (livemode = false)`).
+Gap fixed in this change: `payment-dispute-card.test.tsx` used Jest
+globals under a `.tsx` extension the web `node --test` glob never
+matched, so it never ran; replaced with a house-pattern
+`payment-dispute-card.test.ts` contract test (6 tests). App dispute
+tests 15/15 and a synthetic lifecycle simulation pass; staging
+test-mode dispute simulation + RLS legs remain owed, and live
+activation remains Billy's explicit word + §13. No live payments,
+production, or Stripe live calls.
+
 ## Audit remainder UX-2/OPS-2/DOC-1/ARCH-1 (2027-01-01)
 
 - **UX-2:** knowledge freshness aggregates now apply the same
