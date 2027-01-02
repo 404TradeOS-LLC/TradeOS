@@ -381,3 +381,14 @@ proof waits for Vercel serving return (Jan 23, 2027). This
 document's shipped-behavior claims are otherwise unchanged.
 
 Quote-input protection (data audit, Jan 1, 2027): the price-sources review attestation is bound to a hash of the exact priced lines reviewed (`estimates.price_sources_reviewed_revision`); editing a line's cost, unit, quantity, or source after review clears the attestation on recalculate and the proposal send gate refuses until re-reviewed (legacy unbound attestations likewise refuse at send). Supplier price-update approval stamps the evidence observation date (`supplier_price_updates.observed_at`), never approval time — undated evidence approves with a NULL `lastPriceUpdate` (unverified) — and refuses 409 when the material changed since enqueue or the queued unit mismatches. Canonical price lookup refuses mixed comparison units from a single supplier when the caller named no unit. Tile-demolition contractor bags corrected to 0.11 EA/SF (5.5 lb/SF ÷ 50 lb/bag; recipe history revision 2, no silent repricing of installed recipes).
+
+## Talk-through confidence gate (dark)
+
+`ATHENA_ESTIMATE_CONFIDENCE_GATE_ENABLED` (default OFF, exact `"true"`)
+gates `app/modules/athena-talkthrough/confidenceGate.ts`. Below five
+comparable past jobs a history-backed figure is contractor-only,
+reference-only under the D2 label, shows jobs used/excluded, and
+presents no confident range; it never enters customer text or the
+builder write plan. The contractor's rate and stated total govern.
+Evidence is server-side only; no caller supplies it yet, so enabling
+alone changes nothing until that slice lands and is staging-proven.

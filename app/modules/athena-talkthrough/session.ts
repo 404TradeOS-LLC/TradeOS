@@ -2,6 +2,10 @@ import { round2 } from "../estimate-engine/formulas";
 import {
   resolveManualDiscount, DISCOUNT_LABEL, isManualDiscountEnabled, MANUAL_DISCOUNT_FLAG,
 } from "../estimate-engine/manualDiscount";
+import {
+  assessConfidence, isConfidenceGateEnabled,
+  type ConfidenceAssessment, type ConfidenceEvidence,
+} from "./confidenceGate";
 
 /**
  * Athena talk-through estimate session (Dec 26, 2026 — Billy: "I just
@@ -59,6 +63,8 @@ export interface TalkthroughDefaults {
   rateProvenance?: "history" | "org-default";
   customerName?: string;
   address?: string;
+  /** Server-side comparable-job evidence only; never client-supplied. */
+  confidenceEvidence?: ConfidenceEvidence;
 }
 
 export interface TalkthroughReview {
@@ -80,6 +86,8 @@ export interface TalkthroughReview {
   /** total - manualStatedTotal when later edits moved it; else 0. */
   statedVariance: number;
   warnings: string[];
+  /** Null while the confidence gate is dark or no evidence supplied. */
+  confidenceGate: ConfidenceAssessment | null;
   customerText: string;
   sent: false;
 }
@@ -246,10 +254,14 @@ export class TalkthroughSession {
    *  confirmable at its honest total. */
   private refusalBlocksConfirm = true;
   private readonly manualDiscountEnabled: boolean;
+  private readonly confidenceGateEnabled: boolean;
+  private readonly confidenceEvidence: ConfidenceEvidence | null;
 
   constructor(defaults: TalkthroughDefaults = {}, options: TalkthroughSessionOptions = {}) {
     this.manualDiscountEnabled =
       options.manualDiscountEnabled ?? isManualDiscountEnabled(options.env ?? process.env);
+    this.confidenceGateEnabled = isConfidenceGateEnabled(options.env ?? process.env);
+    this.confidenceEvidence = defaults.confidenceEvidence ?? null;
     this.customerName = defaults.customerName ?? null;
     this.address = defaults.address ?? null;
     if (defaults.ratePerHour && defaults.ratePerHour > 0) {
@@ -649,6 +661,19 @@ export class TalkthroughSession {
         `Say "make it <total>" to set a new stated total.`,
       );
     }
+    const confidenceGate = this.confidenceGateEnabled && this.confidenceEvidence
+      ? assessConfidence(this.confidenceEvidence, {
+          ratePerHour: this.ratePerHour, statedTotal: this.manualStatedTotal,
+        })
+      : null;
+    if (confidenceGate?.thinHistory) {
+      warnings.push(
+        `Thin history: ${confidenceGate.comparableCount} comparable job(s) — reference only (${confidenceGate.label}). ` +
+        `Used: ${confidenceGate.jobsUsed.map((j) => j.label).join(", ") || "none"}. ` +
+        `Left out: ${confidenceGate.jobsExcluded.map((j) => `${j.label} (${j.reason})`).join(", ") || "none"}. ` +
+        `Your rate/total govern; nothing reference-only enters the customer draft.`,
+      );
+    }
     const statedVariance = this.manualStatedTotal === null ? 0 : round2(total - this.manualStatedTotal);
     if (statedVariance !== 0) {
       warnings.push(`Lines changed after your stated total: now $${total.toFixed(2)} vs stated $${this.manualStatedTotal!.toFixed(2)} (discount held at $${this.discountAmount.toFixed(2)}). Say "make it ${this.manualStatedTotal}" to re-derive.`);
@@ -669,6 +694,7 @@ export class TalkthroughSession {
       total,
       statedVariance,
       warnings,
+      confidenceGate,
       customerText: this.customerText(lines, grossTotal, total),
       sent: false,
     };
