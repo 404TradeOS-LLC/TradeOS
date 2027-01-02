@@ -25,7 +25,8 @@
 // travels in the x-goog-api-key header only and never appears in an error.
 
 import { resolveGeminiModel } from "./configuration";
-import { GEMINI_API_BASE_URL, GEMINI_USD_PER_MILLION_INPUT_TOKENS, GEMINI_USD_PER_MILLION_OUTPUT_TOKENS } from "./provider";
+import { GEMINI_API_BASE_URL } from "./provider";
+import { estimateGeminiUsd } from "./geminiPricing";
 
 export interface WebResearchGroundingChunk {
   /** Google redirect URI from grounding metadata — the only citable URL. */
@@ -145,11 +146,7 @@ export function parseWebResearchGroundingPayload(payload: unknown, model: string
     asCount(usage.candidatesTokenCount) !== undefined || asCount(usage.thoughtsTokenCount) !== undefined
       ? (asCount(usage.candidatesTokenCount) ?? 0) + (asCount(usage.thoughtsTokenCount) ?? 0)
       : undefined;
-  const estimatedTokenUsd =
-    inputTokens !== undefined && outputTokens !== undefined
-      ? (inputTokens * GEMINI_USD_PER_MILLION_INPUT_TOKENS) / 1_000_000 +
-        (outputTokens * GEMINI_USD_PER_MILLION_OUTPUT_TOKENS) / 1_000_000
-      : undefined;
+  const estimatedTokenUsd = estimateGeminiUsd(model, inputTokens, outputTokens);
   const chargeable = { inputTokens, outputTokens, estimatedTokenUsd };
 
   const candidate = Array.isArray(root.candidates) && isRecord(root.candidates[0]) ? root.candidates[0] : undefined;

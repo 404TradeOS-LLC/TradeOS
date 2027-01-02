@@ -6,6 +6,8 @@ import { AthenaKernelError, athenaCancellationError, athenaProviderError, athena
 import type { AthenaAIContext, AthenaClaim, AthenaProviderSection } from "./types";
 
 export { GEMINI_DEFAULT_MODEL } from "./configuration";
+import { estimateGeminiUsd } from "./geminiPricing";
+export { estimateGeminiUsd, geminiPriceForModel, GEMINI_MODEL_PRICES } from "./geminiPricing";
 
 export interface AthenaProviderResult {
   text: string;
@@ -74,9 +76,9 @@ export class DisabledAthenaProvider implements AthenaProviderAdapter {
 // field. Cost rates are telemetry estimates, never the bill.
 export const GEMINI_API_BASE_URL = "https://generativelanguage.googleapis.com";
 
-// Google Gemini API pricing, paid tier, standard requests, USD per 1M tokens.
-// Source: Google's Gemini API pricing page, checked 2026-11-23. Rates change;
-// estimatedUsd is a telemetry estimate, never the bill.
+// Model-aware pricing lives in geminiPricing.ts (Jan 2, 2027 audit): an
+// env model override must not silently undercount the daily spend cap.
+// Legacy constants = default Flash-Lite rates, kept for existing imports.
 export const GEMINI_USD_PER_MILLION_INPUT_TOKENS = 0.3;
 export const GEMINI_USD_PER_MILLION_OUTPUT_TOKENS = 2.5;
 
@@ -774,11 +776,7 @@ export class GoogleGeminiAthenaProvider implements AthenaProviderAdapter {
     ) {
       outputTokens = totalTokens - inputTokens;
     }
-    const estimatedUsd =
-      inputTokens !== undefined && outputTokens !== undefined
-        ? (inputTokens * GEMINI_USD_PER_MILLION_INPUT_TOKENS) / 1_000_000 +
-          (outputTokens * GEMINI_USD_PER_MILLION_OUTPUT_TOKENS) / 1_000_000
-        : undefined;
+    const estimatedUsd = estimateGeminiUsd(this.model, inputTokens, outputTokens);
     const chargeableUsage = { inputTokens, outputTokens, estimatedUsd, model: this.model };
     const candidate = payload.candidates?.[0];
     if (payload.promptFeedback?.blockReason) throw geminiEmptyResponseError(chargeableUsage);
