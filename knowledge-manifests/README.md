@@ -97,6 +97,32 @@ Listed in registry `excluded` — staging acceptance only; production
 publish waits on Billy's batched approval. Source checked
 2027-01-01 against IDHS rules index and Indiana Register.
 
+## osha-ecfr-recheck-2027-01-01/ — eCFR 1926+1904 recollection (excluded, staging-only)
+
+Added 2027-01-01 (Athena recollection lane A; Billy approved the
+recollection scope that day). 361 documents / 433 passages in
+4 manifests (100/100/100/61, one publisher origin,
+`https://www.ecfr.gov`): the same OSHA scope as the `osha-ecfr-*`
+manifests in `indiana/` (328 Part 1926 + 33 Part 1904; 350
+regulation + 11 agency-guidance; 17 reserved nodes excluded),
+re-collected 2027-01-01 EST from the official eCFR versioner API.
+Title 29 `latest_issue_date` was 2026-12-29 and `up_to_date_as_of`
+2026-12-30, and no 2026-12-31 / 2027-01-01 snapshot exists, so the
+recollection pins the 2026-12-30 snapshot (`publishedOn`, edition,
+and canonical `/on/2026-12-30/` URLs) with
+`sourceCheckedAt 2027-01-01` on every document — the actual
+re-check date, advanced for no other document. Part 1904 and
+Part 1926 XML are byte-identical to the 2026-12-01 snapshot behind
+the current corpus, and re-extraction reproduced all 361 document
+hashes and 433 passage hashes identical (0 changed), so these are
+re-check revisions (new revision/passage ids, same document ids,
+text, locators, and hashes), not text amendments. Listed in
+registry `excluded` — staging acceptance only; production publish
+waits on Billy's reviewer-of-record approval of the exact digests
+in `digests.json`, then his production-environment click. Nothing
+in this directory is published anywhere yet, and the Indiana IAC
+documents are not covered by this re-check.
+
 ## Freshness / sync — honest state (Dec 25, 2026)
 
 Measured offline from these committed manifests
