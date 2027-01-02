@@ -1,0 +1,14 @@
+[
+ {
+  "file": "national-codes-icc.json",
+  "digest": "50a805a5ba67fa5f57846d6eff0c6e574cb2a3475fc2d9711bfc423ed566b7ae",
+  "documents": 5,
+  "passages": 5
+ },
+ {
+  "file": "national-codes-nfpa.json",
+  "digest": "ecb219b6e3a73c3c3cdb46a1320409d31e8f8c8d029cf2a4e00751e715b60dfb",
+  "documents": 1,
+  "passages": 1
+ }
+]
