@@ -521,6 +521,8 @@ spend can originate there.
 
 A blocked Gemini response can carry valid prompt and total usage even when output subtotals are absent. The provider now includes the resulting estimated amount in the existing blocked-generation accounting. Unknown or inconsistent aggregate usage cannot create a negative estimate.
 
+Spend estimation is model-aware since 2027-01-02 (PR #1848, `app/modules/athena-kernel/geminiPricing.ts`): `estimatedUsd` is priced from the configured model name at Jan 1, 2027 paid-tier rates (default `gemini-3.5-flash-lite` $0.30/$2.50 per 1M input/output tokens; silently-routed `gemini-3.5-flash` priced as billed, `gemini-3.6-flash` at $1.50/$7.50), so an `ATHENA_GEMINI_MODEL` override can no longer evade the daily/monthly caps by being accounted at Flash-Lite rates. An unknown model fails closed at a $15/$75 guard bound (10x the highest known tier, not a price claim), exhausting the cap quickly until the model is added to the price table. The estimator is shared by the kernel provider, web-research grounding, and material-intake extraction; it adds no credential, permission, or tenant surface, changes no cap value, and `estimatedUsd` remains a telemetry estimate, never the bill.
+
 The optional monthly guard uses the same tenant-scoped aggregate with UTC calendar-month bounds. It is controlled only by the server deployment variable `ATHENA_MONTHLY_SPEND_CAP_USD`. The real provider is paused if the deployment supplies an invalid nonempty limit. An unset monthly limit leaves the daily guard active. The ledger check does not reserve pending or unreported provider spend.
 
 The org-wide read is deliberately narrow: `public.athena_org_daily_spend_usd`
