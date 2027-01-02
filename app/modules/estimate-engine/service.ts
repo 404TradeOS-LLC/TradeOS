@@ -468,7 +468,8 @@ export class EstimateEngineService {
   async updateCrewPlan(
     estimateId: string,
     orgId: string | undefined,
-    plan: unknown
+    plan: unknown,
+    guard?: { expectedSaved: SavedCrewPlan | null }
   ): Promise<{ saved: SavedCrewPlan | null }> {
     if (!isCrewPlanEnabled()) throw new ApiError(403, "Crew Plan is not enabled");
     const row = await prisma.estimate.findFirst({ where: { id: estimateId, orgId }, select: { id: true } });
@@ -479,6 +480,28 @@ export class EstimateEngineService {
     }
     const saved = normalizeSavedCrewPlan(plan);
     if (!saved) throw new ApiError(400, "Crew plan is not usable: check helper count, helper days, and allocation hours");
+    if (guard) {
+      // Compare-and-swap for read-merge-write callers (Athena adjust):
+      // the write lands only if the stored plan is still the one the
+      // caller merged onto, so a concurrent adjustment is never
+      // silently overwritten — the loser gets a 409 and retries.
+      const result = await prisma.estimate.updateMany({
+        where: {
+          id: estimateId,
+          orgId,
+          crewPlanJson: {
+            equals: guard.expectedSaved
+              ? (guard.expectedSaved as unknown as Prisma.InputJsonValue)
+              : Prisma.DbNull,
+          },
+        },
+        data: { crewPlanJson: saved as unknown as Prisma.InputJsonValue },
+      });
+      if (result.count === 0) {
+        throw new ApiError(409, "Crew plan changed concurrently; re-read it and retry the adjustment");
+      }
+      return { saved };
+    }
     await prisma.estimate.update({
       where: { id: estimateId },
       data: { crewPlanJson: saved as unknown as Prisma.InputJsonValue },

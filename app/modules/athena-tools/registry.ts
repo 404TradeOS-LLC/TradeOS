@@ -33,6 +33,7 @@ import { createStatedTotalEstimateTool } from "./estimator/createStatedTotalEsti
 import { createEstimateUpdateTool } from "./estimator/updateEstimate.tool";
 import { createEstimateAnalyzeTool } from "./estimator/analyzeEstimate.tool";
 import { createEstimateCompareTool } from "./estimator/compareEstimates.tool";
+import { createCrewPlanAdjustTool, createCrewPlanReadTool } from "./estimator/crewPlan.tool";
 
 import { createScheduleJobTool } from "./dispatcher/scheduleJob.tool";
 import { createAssignTechnicianTool } from "./dispatcher/assignTechnician.tool";
@@ -79,6 +80,10 @@ export function createProductionAthenaToolRegistry(): AthenaToolRegistry {
     createEstimateUpdateTool({ estimateEngine }),
     createEstimateAnalyzeTool({ estimateEngine }),
     createEstimateCompareTool({ estimateEngine }),
+    // Crew Plan tools (deferred from #1841): registered dark behind
+    // ESTIMATE_CREW_PLAN_ENABLED via requiredFeatureFlags; internal only.
+    createCrewPlanReadTool({ estimateEngine }),
+    createCrewPlanAdjustTool({ estimateEngine }),
 
     createScheduleJobTool({ jobs }),
     createAssignTechnicianTool({ jobs }),

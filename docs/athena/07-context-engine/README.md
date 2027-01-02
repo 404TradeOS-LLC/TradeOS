@@ -566,3 +566,5 @@ document's shipped-behavior claims are otherwise unchanged.
 Note (2027-01-01, UX-2): corpus freshness totals apply the same plumbing/electrical passage overrides as citation labels; aggregates and labels share constants.
 
 Note (2027-01-01, lane J): knowledge-engine provider excerpts long public-regulation passages to exact quotable subsections ("(excerpt)" locator, hash over excerpt) instead of dropping them; manufacturer guidance never excerpted.
+
+Note (2027-01-02, Crew Plan tools, dark): the context engine gains no provider, budget, or claim behavior. The new flag-gated `read-crew-plan`/`adjust-crew-plan` estimator tools (`crm.read`/`crm.write`, `estimate-crew-plan` required feature flag from `ESTIMATE_CREW_PLAN_ENABLED`) read and merge only the estimate's internal saved crew plan and deterministic recommendation through the Estimate Engine service; they consume no retrieved context, cite nothing, and expose no customer-facing surface. Dark by default; nothing enabled in production by this change.
