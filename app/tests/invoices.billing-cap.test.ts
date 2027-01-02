@@ -36,6 +36,7 @@ jest.mock("../modules/email/documentDelivery", () => ({
 jest.mock("../modules/documents/branding", () => ({
   getDocumentBrand: jest.fn(async () => ({})),
   resolveOrganizationCompanyName: jest.fn(async () => "Acme Builders"),
+  getOrganizationEstimatorDefault: jest.fn(async () => null),
 }));
 jest.mock("../db/requestSession", () => ({
   runInDatabaseTransaction: (_client: unknown, operation: (tx: unknown) => unknown) =>
