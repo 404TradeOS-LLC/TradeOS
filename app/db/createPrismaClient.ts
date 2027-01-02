@@ -1,5 +1,6 @@
 import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient } from "../generated/prisma/client";
+import { resolvePgTls } from "./supabaseTls";
 
 /**
  * Prisma 7 pool contract — READ BEFORE CHANGING.
@@ -27,8 +28,15 @@ import { PrismaClient } from "../generated/prisma/client";
  *                                    the S094 fan-out design was tuned on;
  *                                    revisit deliberately, not by default)
  *
- * The connection string is passed through untouched: host/port/SSL
- * rewriting for the Supabase pooler stays in db/runtimeDatabaseUrl.ts.
+ * Host/port rewriting for the Supabase pooler stays in
+ * db/runtimeDatabaseUrl.ts. TLS is resolved here via db/supabaseTls.ts:
+ * Supabase hosts get verified TLS against the Supabase root CA
+ * (`ssl: { ca, rejectUnauthorized: true }`) with the URL's ssl*
+ * parameters stripped — node-pg treats `sslmode=require` as verify-full
+ * against Node's CAs (which lack Supabase's private root, hence
+ * "self-signed certificate in certificate chain") and silently discards
+ * an `ssl` option when the URL still carries sslmode. Never downgrade
+ * this to no-verify / rejectUnauthorized: false.
  * Note `pgbouncer=true` / `connection_limit=1` in a rewritten URL are now
  * inert for Prisma itself; they are retained there only as documentation
  * of intent for any other consumer of the URL.
@@ -64,8 +72,10 @@ export function createPrismaClient(
     connectionString =
       "postgresql://prisma7-placeholder:prisma7-placeholder@127.0.0.1:1/prisma7_placeholder";
   }
+  const tls = resolvePgTls(connectionString);
   const adapter = new PrismaPg({
-    connectionString,
+    connectionString: tls.connectionString,
+    ...(tls.ssl ? { ssl: tls.ssl } : {}),
     ...PRISMA_POOL_OPTIONS,
     // Test-only escape hatch: concurrency-subject integration tests (lock
     // races, competing creates) need a second connection to reach the

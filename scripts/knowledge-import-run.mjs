@@ -136,7 +136,18 @@ function psqlReadOnly(connection, sql) {
     PGUSER: connection.user,
     PGPASSWORD: connection.password,
     PGDATABASE: connection.database,
-    PGSSLMODE: "require",
+    // libpq "require" encrypts without verifying the server; verify
+    // the pooler certificate against Supabase's public root CA
+    // (committed prod-ca-2021.crt, pinned byte-identical to the PEM
+    // embedded in app/db/supabaseTls.ts) — never no-verify.
+    PGSSLMODE: "verify-full",
+    PGSSLROOTCERT: path.join(
+      path.dirname(fileURLToPath(import.meta.url)),
+      "..",
+      "app",
+      "db",
+      "prod-ca-2021.crt",
+    ),
     PGCONNECT_TIMEOUT: "15",
     PGOPTIONS: "-c default_transaction_read_only=on -c statement_timeout=60000",
   };
