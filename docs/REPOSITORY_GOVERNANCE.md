@@ -1249,6 +1249,15 @@ displacement proof; staging serves Prisma 7, production runtime
 proof waits for Vercel serving return (Jan 23, 2027). This
 document's shipped-behavior claims are otherwise unchanged.
 
+Prisma pin guard (2027-01-02): Prisma stays on major 7 until a dedicated
+Prisma 8 migration lane lands (#1719 closed unmerged; Dependabot ignores
+>=8). Every operational Prisma CLI invocation is pinned —
+`npx --no-install prisma` in CI/scripts (local lockfile resolution only,
+never a registry fetch) and `npx prisma@7` in documentation examples —
+and `scripts/prisma-pin-check.mjs` (in `pr:test`) fails on any unpinned
+or wrong-major invocation and on `prisma`/`@prisma/client`/
+`@prisma/adapter-pg` drifting off ^7.x together.
+
 SEC-1 legacy portal retirement (2027-01-01): `.github/workflows/retire-legacy-portal-staging.yml` is a manual, main-only, staging-pinned workflow that inspects and (in retire mode) deletes the legacy `customer-portal` Supabase Edge Function from staging. That function has no source or caller in this repo; the canonical portal is the Express `/api/v1/customer-portal` router. Production has no Edge Functions and this workflow cannot select it.
 
 > Jan 1, 2027: branch cleanup remains list-only without explicit founder go-ahead plus content-containment proof; squash-merged branches are not ancestry-merged and must not be deleted on PR state alone.

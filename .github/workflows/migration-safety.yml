@@ -43,7 +43,7 @@ jobs:
       - name: Validate Prisma schema
         env:
           DATABASE_URL: postgresql://tradeos_ci:tradeos_ci@127.0.0.1:5432/tradeos_ci?schema=public
-        run: npx prisma validate
+        run: npx --no-install prisma validate
       # Audit finding 17: 14 migration tables have no Prisma model and
       # partial unique indexes (incl. one-active-payment-attempt) are
       # unrepresentable in the schema, so migrate diff proposes destructive
@@ -60,8 +60,8 @@ jobs:
             if docker exec tradeos-drift-db pg_isready -U postgres -d tradeos_drift >/dev/null 2>&1; then break; fi
             sleep 1
           done
-          DATABASE_URL="$DRIFT_DATABASE_URL" npx prisma migrate deploy
-          DATABASE_URL="$DRIFT_DATABASE_URL" npx prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --script > /tmp/schema-drift-diff.sql
+          DATABASE_URL="$DRIFT_DATABASE_URL" npx --no-install prisma migrate deploy
+          DATABASE_URL="$DRIFT_DATABASE_URL" npx --no-install prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --script > /tmp/schema-drift-diff.sql
           node scripts/schema-drift-guard.cjs --diff-sql /tmp/schema-drift-diff.sql
           docker rm -f tradeos-drift-db
       - name: Run PostgreSQL integration, migration rehearsal, and RLS coverage

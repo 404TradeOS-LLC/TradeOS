@@ -22,7 +22,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-DATABASE_URL="$DATABASE_ADMIN_URL" npx prisma migrate deploy
+DATABASE_URL="$DATABASE_ADMIN_URL" npx --no-install prisma migrate deploy
 
 if [ -n "${APP_DB_ROLE_PASSWORD:-}" ]; then
   bash "$SCRIPT_DIR/provision-app-role.sh"

@@ -161,7 +161,7 @@ jobs:
           )"
           export DATABASE_URL
           # No migrate deploy: the next contract migration drops old columns.
-          npx prisma migrate resolve --applied 20260902193000_rename_invoice_line_price_columns
+          npx --no-install prisma migrate resolve --applied 20260902193000_rename_invoice_line_price_columns
 
       - name: Verify 47 applied, zero unfinished, legacy columns intact
         shell: bash

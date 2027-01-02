@@ -353,7 +353,7 @@ jobs:
           process.stdout.write(url.toString());
           NODE
           )"
-          DATABASE_URL="$DATABASE_URL" npx prisma migrate status || true
+          DATABASE_URL="$DATABASE_URL" npx --no-install prisma migrate status || true
       - name: Verify app role exists and check Team & Time RLS
         id: rls
         shell: bash

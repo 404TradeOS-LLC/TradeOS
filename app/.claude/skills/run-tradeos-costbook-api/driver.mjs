@@ -74,7 +74,7 @@ function cmdSeed() {
   // restricted tradeos_app role by design (see db/migrations/0002_enable_org_rls.sql).
   // Seed must run as the admin/superuser connection.
   console.log("[seed] generating Prisma client against admin connection");
-  sh(`DATABASE_URL="${ADMIN_URL}" npx prisma generate`);
+  sh(`DATABASE_URL="${ADMIN_URL}" npx --no-install prisma generate`);
   console.log("[seed] running db:seed");
   const out = shOut(
     `DATABASE_URL="${ADMIN_URL}" AUTH_JWT_SECRET="local-dev-secret-not-for-production-use-only" ` +
