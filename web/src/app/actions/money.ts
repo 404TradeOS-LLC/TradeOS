@@ -2,13 +2,16 @@
 
 import {
   parseReceiptOcr,
+  commitMoneyCsvImport,
   previewMoneyCsvImport,
+  type MoneyCsvCommitResult,
   type MoneyCsvImportPreview,
   type ReceiptIntakeDraft,
 } from "@/lib/api";
 import { getSessionToken } from "@/lib/session";
 import { logActionError } from "@/lib/action-errors";
 import {
+  isMoneyCsvCommitUiEnabled,
   isMoneyCsvImportUiEnabled,
   isReceiptOcrUiEnabled,
 } from "@/lib/money-config";
@@ -63,5 +66,26 @@ export async function parseReceiptOcrAction(
   } catch (err) {
     logActionError(err, { action: "parseReceiptOcrAction" });
     return { error: "That receipt text could not be parsed. Try again." };
+  }
+}
+
+export interface MoneyCsvCommitActionState { result?: MoneyCsvCommitResult; error?: string; }
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export async function commitMoneyCsvAction(
+  _prev: MoneyCsvCommitActionState, formData: FormData,
+): Promise<MoneyCsvCommitActionState> {
+  if (!isMoneyCsvCommitUiEnabled()) return { error: "CSV import commit is not enabled." };
+  const csvText = String(formData.get("csvText") ?? "");
+  const jobId = String(formData.get("jobId") ?? "");
+  if (!csvText.trim()) return { error: "Preview a CSV first, then commit it." };
+  if (csvText.length > 500_000) return { error: "That CSV is too large (500 KB max)." };
+  if (!UUID_RE.test(jobId)) return { error: "Choose the job these expenses belong to." };
+  const token = await getSessionToken();
+  if (!token) return { error: "Sign in again and retry." };
+  try {
+    return { result: await commitMoneyCsvImport(token, csvText, jobId) };
+  } catch (err) {
+    logActionError(err, { action: "commitMoneyCsvAction" });
+    return { error: "That CSV could not be committed. Check the job and your billing permission, then retry — re-committing the same file to the same job will not duplicate rows." };
   }
 }

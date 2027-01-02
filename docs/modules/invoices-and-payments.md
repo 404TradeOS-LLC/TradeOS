@@ -462,8 +462,13 @@ a reason. Each row's dedupeKey derives a stable idempotency UUID, so
 re-importing the same file to the same job replays without duplicating
 (the same row to a different job is a separate expense). Category:
 row category when it names a real expense category, else the caller's
-batch category, else `other`. No UI yet, no provider/spend/payment;
-staging enablement is Billy's separate word, production untouched.
+batch category, else `other`. UI (Jan 2 2027): the Money page CSV tool
+shows a job picker + commit control only when the web gate
+`MONEY_CSV_COMMIT_ENABLED` is exact `true` outside production
+(`web/src/lib/money-config.ts`); the server action and backend re-check
+their flags, and the result lists recorded/skipped rows with reasons.
+No provider/spend/payment; staging enablement after merge, production
+untouched.
 Pinned by `app/tests/money-csv-commit.test.ts`.
 
 Receipt OCR intake stays provider-free; the parser now also reads

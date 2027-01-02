@@ -18,5 +18,7 @@ export const isMoneyReportsUiEnabled = (env: Env = process.env) =>
   gate(env, "MONEY_REPORTS_ENABLED");
 export const isMoneyCsvImportUiEnabled = (env: Env = process.env) =>
   gate(env, "MONEY_CSV_IMPORT_ENABLED");
+export const isMoneyCsvCommitUiEnabled = (env: Env = process.env) =>
+  gate(env, "MONEY_CSV_COMMIT_ENABLED");
 export const isReceiptOcrUiEnabled = (env: Env = process.env) =>
   gate(env, "RECEIPT_OCR_INTAKE_ENABLED");
