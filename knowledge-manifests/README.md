@@ -121,7 +121,13 @@ registry `excluded` — staging acceptance only; production publish
 waits on Billy's reviewer-of-record approval of the exact digests
 in `digests.json`, then his production-environment click. Nothing
 in this directory is published anywhere yet, and the Indiana IAC
-documents are not covered by this re-check.
+documents are not covered by this re-check. Once published over
+the prior corpus, historical search collapses the identical-text
+revisions to one copy per passage/scope (`documentSearch.ts`), and
+the freshness report's headline counts/clocks run over the
+latest-checked revision per document/scope with the collapsed
+earlier revisions reported separately (per-batch counts stay raw;
+committed is not published).
 
 ## Freshness / sync — honest state (Dec 25, 2026)
 

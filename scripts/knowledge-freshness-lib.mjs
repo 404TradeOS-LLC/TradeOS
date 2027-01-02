@@ -72,15 +72,58 @@ export function freshnessState(document, now) {
 }
 
 /**
+ * Revision identity for duplicate collapse: one document in one
+ * scope (jurisdiction + applicability tags, mirroring the
+ * importer's sameScope). A re-check batch recommits the same
+ * documentIds with a later sourceCheckedAt; counting both copies
+ * double-counts the corpus and keeps the superseded copy's stale
+ * deadline in the headline clock after the re-check publishes
+ * (CodeRabbit on PR #1842). Headline aggregates therefore run over
+ * the latest-checked revision per document/scope, while per-batch
+ * counts stay raw so both manifest sets remain visible separately,
+ * and collapsed earlier revisions are reported by batch. This is
+ * still corpus-as-committed: a committed re-check that has not
+ * published to an environment does not make that environment
+ * fresh — publishing state is proven only by import acceptance.
+ */
+function revisionKey(doc) {
+  const tags = [...(doc.applicabilityTags ?? [])].map((t) => String(t).toLowerCase()).sort();
+  return [doc.documentId ?? "", String(doc.jurisdictionKey ?? "").toLowerCase(), tags.join(",")].join("\0");
+}
+
+function revisionRank(doc) {
+  const checked = Date.parse(doc.sourceCheckedAt);
+  return [
+    Number.isFinite(checked) ? checked : -Infinity,
+    doc.publishedOn ?? doc.effectiveFrom ?? "",
+    doc.revisionId ?? "",
+  ];
+}
+
+function isLaterRevision(candidate, incumbent) {
+  const a = revisionRank(candidate);
+  const b = revisionRank(incumbent);
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) return a[i] > b[i];
+  }
+  return false;
+}
+
+/**
  * Summarize parsed manifests: [{ batch, file, manifest, pin }] where
  * pin is the digests.json entry (or null). Counts are measured from
  * the manifest bytes; pin mismatches are reported, never corrected.
+ * `totals.documents`/`passages` are unique latest revisions (see
+ * revisionKey); `totals.committedDocuments`/`committedPassages` are
+ * the raw committed sums across every batch, duplicates included.
  */
 export function summarizeCorpus(entries, now = new Date()) {
   const batches = new Map();
   const problems = [];
-  let documents = 0;
-  let passages = 0;
+  let committedDocuments = 0;
+  let committedPassages = 0;
+  const latestByRevision = new Map();
+  const committedRevisions = [];
   const byState = { fresh: 0, "due-soon": 0, stale: 0, undated: 0 };
   const byRuntimeState = { current: 0, stale: 0, unverified: 0 };
   const clockRuntimeDivergences = [];
@@ -108,41 +151,79 @@ export function summarizeCorpus(entries, now = new Date()) {
     b.passages += passageCount;
     if (manifest?.collectionKey) b.collections.add(manifest.collectionKey);
     batches.set(batch, b);
-    documents += docs.length;
-    passages += passageCount;
-
+    committedDocuments += docs.length;
+    committedPassages += passageCount;
     for (const doc of docs) {
-      const { state, deadline, daysLeft } = freshnessState(doc, now);
-      byState[state] += 1;
-      const runtime = runtimeState(doc, now);
-      byRuntimeState[runtime] += 1;
-      const clockAsRuntime = state === "stale" ? "stale" : state === "undated" ? "unverified" : "current";
-      if (clockAsRuntime !== runtime) clockRuntimeDivergenceTotal += 1;
-      if (clockAsRuntime !== runtime && clockRuntimeDivergences.length < 100) {
-        clockRuntimeDivergences.push({
-          batch, documentId: doc.documentId, title: doc.title,
-          clockState: state, runtimeState: runtime,
-        });
-      }
-      byAuthority[doc.authorityKind ?? "other"] = (byAuthority[doc.authorityKind ?? "other"] ?? 0) + 1;
-      if (deadline && (!earliestDeadline || deadline < earliestDeadline)) earliestDeadline = deadline;
-      if (state === "stale" || state === "undated") {
-        staleDocuments.push({
-          batch,
-          documentId: doc.documentId,
-          title: doc.title,
-          authorityKind: doc.authorityKind,
-          sourceCheckedAt: doc.sourceCheckedAt ?? null,
-          deadline,
-          daysLeft,
-        });
-      }
+      const entry = { batch, file, doc };
+      committedRevisions.push(entry);
+      const key = revisionKey(doc);
+      const incumbent = latestByRevision.get(key);
+      if (!incumbent || isLaterRevision(doc, incumbent.doc)) latestByRevision.set(key, entry);
+    }
+  }
+
+  const duplicateRevisions = [];
+  const duplicateRevisionsByBatch = {};
+  for (const entry of committedRevisions) {
+    const winner = latestByRevision.get(revisionKey(entry.doc));
+    if (winner === entry) continue;
+    duplicateRevisionsByBatch[entry.batch] = (duplicateRevisionsByBatch[entry.batch] ?? 0) + 1;
+    if (duplicateRevisions.length < 100) {
+      duplicateRevisions.push({
+        batch: entry.batch,
+        documentId: entry.doc.documentId,
+        title: entry.doc.title,
+        sourceCheckedAt: entry.doc.sourceCheckedAt ?? null,
+        supersededByBatch: winner.batch,
+        supersededBySourceCheckedAt: winner.doc.sourceCheckedAt ?? null,
+      });
+    }
+  }
+  const duplicateRevisionCount = committedRevisions.length - latestByRevision.size;
+  let documents = 0;
+  let passages = 0;
+  for (const { batch, doc } of latestByRevision.values()) {
+    documents += 1;
+    passages += Array.isArray(doc.passages) ? doc.passages.length : 0;
+    const { state, deadline, daysLeft } = freshnessState(doc, now);
+    byState[state] += 1;
+    const runtime = runtimeState(doc, now);
+    byRuntimeState[runtime] += 1;
+    const clockAsRuntime = state === "stale" ? "stale" : state === "undated" ? "unverified" : "current";
+    if (clockAsRuntime !== runtime) clockRuntimeDivergenceTotal += 1;
+    if (clockAsRuntime !== runtime && clockRuntimeDivergences.length < 100) {
+      clockRuntimeDivergences.push({
+        batch, documentId: doc.documentId, title: doc.title,
+        clockState: state, runtimeState: runtime,
+      });
+    }
+    byAuthority[doc.authorityKind ?? "other"] = (byAuthority[doc.authorityKind ?? "other"] ?? 0) + 1;
+    if (deadline && (!earliestDeadline || deadline < earliestDeadline)) earliestDeadline = deadline;
+    if (state === "stale" || state === "undated") {
+      staleDocuments.push({
+        batch,
+        documentId: doc.documentId,
+        title: doc.title,
+        authorityKind: doc.authorityKind,
+        sourceCheckedAt: doc.sourceCheckedAt ?? null,
+        deadline,
+        daysLeft,
+      });
     }
   }
 
   return {
     generatedAt: now.toISOString(),
-    totals: { manifests: entries.length, documents, passages },
+    totals: {
+      manifests: entries.length,
+      documents,
+      passages,
+      committedDocuments,
+      committedPassages,
+      duplicateRevisionsCollapsed: duplicateRevisionCount,
+    },
+    duplicateRevisions,
+    duplicateRevisionsByBatch,
     byState,
     byRuntimeState,
     clockRuntimeDivergences,
@@ -154,6 +235,6 @@ export function summarizeCorpus(entries, now = new Date()) {
     staleDocuments: staleDocuments.slice(0, 100),
     staleDocumentsTruncated: staleDocuments.length > 100,
     honestState:
-      "Corpus-as-committed from reviewer-approved manifests. Publishing state per environment is proven only by knowledge-import acceptance runs; live counts come from the Settings Knowledge Engine panel. Held batches (scenarios, editorial, safety pair, manufacturer text, calculations) are not in these manifests and are not counted. This report cannot advance a recheck clock.",
+      "Corpus-as-committed from reviewer-approved manifests. Headline counts and clocks run over the latest-checked revision per document/scope; earlier revisions recommitted by a re-check batch are collapsed and reported separately (duplicateRevisionsByBatch), and per-batch counts stay raw. A committed re-check does not make an environment fresh until it publishes there: publishing state per environment is proven only by knowledge-import acceptance runs; live counts come from the Settings Knowledge Engine panel. Held batches (scenarios, editorial, safety pair, manufacturer text, calculations) are not in these manifests and are not counted. This report cannot advance a recheck clock.",
   };
 }

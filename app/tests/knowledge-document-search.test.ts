@@ -158,6 +158,59 @@ describe("AIE-011 document search (pure)", () => {
     expect(ids(before)).toEqual([OSHA_SCAFFOLD_PASSAGE_ID]);
   });
 
+  it("collapses an identical-text re-check revision in historical search (PR #1842)", () => {
+    // eCFR recollection shape: the predecessor is superseded with
+    // the importer cutoff 2026-12-29 (day before the re-check's
+    // 2026-12-30 publishedOn); the re-check is current with
+    // effectiveFrom null, so it covers every as-of date. Historical
+    // search at 2026-12-15 admitted both identical copies. One copy
+    // survives — the predecessor that covered that date, carrying
+    // the superseded label — while default search at the same date
+    // still returns the current re-check (never neither revision).
+    const predecessor = {
+      ...OSHA_SCAFFOLD_PASSAGE,
+      publicationState: "superseded" as const,
+      effectiveFrom: null,
+      effectiveTo: "2026-12-29",
+      publishedOn: "2026-12-01",
+      sourceCheckedAt: "2026-12-03T00:00:00Z",
+      supersededByRevisionId: "10000000-0000-4000-8000-000000000242",
+    };
+    const recheck = {
+      ...OSHA_SCAFFOLD_PASSAGE,
+      passageId: "10000000-0000-4000-8000-000000000042",
+      revisionId: "10000000-0000-4000-8000-000000000242",
+      effectiveFrom: null,
+      effectiveTo: null,
+      publishedOn: "2026-12-30",
+      sourceCheckedAt: "2027-01-01T00:00:00Z",
+    };
+    // Identical text is the precondition: same hashes, ordinal, locator.
+    expect(recheck.documentSha256).toBe(predecessor.documentSha256);
+    expect(recheck.passageSha256).toBe(predecessor.passageSha256);
+    const historical = searchDocumentPassages(
+      [predecessor, recheck],
+      { query: "scaffold fall protection", includeHistorical: true, asOf: "2026-12-15" },
+      NOW,
+    );
+    expect(ids(historical)).toEqual([OSHA_SCAFFOLD_PASSAGE_ID]);
+    expect(historical.totalAdmitted).toBe(1);
+    expect(historical.results[0]?.freshness.status).toBe("superseded");
+    const current = searchDocumentPassages(
+      [predecessor, recheck],
+      { query: "scaffold fall protection", asOf: "2026-12-15" },
+      NOW,
+    );
+    expect(ids(current)).toEqual(["10000000-0000-4000-8000-000000000042"]);
+    // After the cutoff only the re-check is admitted, as before.
+    const after = searchDocumentPassages(
+      [predecessor, recheck],
+      { query: "scaffold fall protection", includeHistorical: true, asOf: "2027-01-02" },
+      NOW,
+    );
+    expect(ids(after)).toEqual(["10000000-0000-4000-8000-000000000042"]);
+  });
+
   it("labels a regulation past its 30-day recheck window stale, with the last verified date", () => {
     const page = searchDocumentPassages(DOCUMENT_FIXTURE_CORPUS, { query: "stairways 36 inches" }, NOW);
     const result = page.results.find((entry) => entry.passageId === "10000000-0000-4000-8000-000000000004");

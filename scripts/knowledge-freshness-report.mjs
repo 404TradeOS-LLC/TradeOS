@@ -41,6 +41,14 @@ console.log(
 for (const b of report.batches) {
   console.log(`  ${b.batch}: ${b.manifests} manifests, ${b.documents} docs, ${b.passages} passages (${b.collections.join(", ")})`);
 }
+if (report.totals.duplicateRevisionsCollapsed > 0) {
+  const collapsed = Object.entries(report.duplicateRevisionsByBatch)
+    .map(([batch, count]) => `${batch}=${count}`)
+    .join(", ");
+  console.log(
+    `[knowledge-freshness] headline counts/clocks use the latest-checked revision per document/scope: ${report.totals.duplicateRevisionsCollapsed} earlier committed revision(s) collapsed (${collapsed}) of ${report.totals.committedDocuments} committed documents; per-batch counts above are raw. Committed is not published — a re-check freshens an environment only once it publishes there.`,
+  );
+}
 console.log(
   `[knowledge-freshness] clock: fresh=${report.byState.fresh} due-soon=${report.byState["due-soon"]} stale=${report.byState.stale} undated=${report.byState.undated} earliest-deadline=${report.earliestRecheckDeadline ?? "none"}`,
 );
