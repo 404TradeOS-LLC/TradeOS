@@ -79,12 +79,17 @@ export function freshnessState(document, now) {
  * double-counts the corpus and keeps the superseded copy's stale
  * deadline in the headline clock after the re-check publishes
  * (CodeRabbit on PR #1842). Headline aggregates therefore run over
- * the latest-checked revision per document/scope, while per-batch
- * counts stay raw so both manifest sets remain visible separately,
- * and collapsed earlier revisions are reported by batch. This is
- * still corpus-as-committed: a committed re-check that has not
- * published to an environment does not make that environment
- * fresh — publishing state is proven only by import acceptance.
+ * the latest-checked revision per document/scope — but only among
+ * approval-eligible batches (registered in batch-registry.json).
+ * An excluded/pending batch (staging-only, exact-digest or
+ * production approval outstanding) must never replace the headline
+ * clock before approval: its documents are reported separately as
+ * pendingApproval, per-batch counts stay raw so both manifest sets
+ * remain visible, and collapsed earlier eligible revisions are
+ * reported by batch. This is still corpus-as-committed: a
+ * committed re-check that has not published to an environment does
+ * not make that environment fresh — publishing state is proven
+ * only by import acceptance.
  */
 function revisionKey(doc) {
   const tags = [...(doc.applicabilityTags ?? [])].map((t) => String(t).toLowerCase()).sort();
@@ -113,9 +118,13 @@ function isLaterRevision(candidate, incumbent) {
  * Summarize parsed manifests: [{ batch, file, manifest, pin }] where
  * pin is the digests.json entry (or null). Counts are measured from
  * the manifest bytes; pin mismatches are reported, never corrected.
- * `totals.documents`/`passages` are unique latest revisions (see
- * revisionKey); `totals.committedDocuments`/`committedPassages` are
- * the raw committed sums across every batch, duplicates included.
+ * `totals.documents`/`passages` are unique latest revisions among
+ * approval-eligible entries (`eligible !== false`; the report
+ * loader sets it from batch-registry.json registration — excluded
+ * or unregistered batches are pending, never headline winners).
+ * `totals.committedDocuments`/`committedPassages` are the raw
+ * committed sums across every batch, duplicates included, and
+ * `pendingApproval` summarizes the ineligible set separately.
  */
 export function summarizeCorpus(entries, now = new Date()) {
   const batches = new Map();
@@ -132,7 +141,8 @@ export function summarizeCorpus(entries, now = new Date()) {
   let earliestDeadline = null;
   const staleDocuments = [];
 
-  for (const { batch, file, manifest, pin } of entries) {
+  const pendingRevisions = [];
+  for (const { batch, file, manifest, pin, eligible } of entries) {
     const docs = Array.isArray(manifest?.documents) ? manifest.documents : [];
     const passageCount = docs.reduce(
       (sum, d) => sum + (Array.isArray(d.passages) ? d.passages.length : 0),
@@ -155,6 +165,10 @@ export function summarizeCorpus(entries, now = new Date()) {
     committedPassages += passageCount;
     for (const doc of docs) {
       const entry = { batch, file, doc };
+      if (eligible === false) {
+        pendingRevisions.push(entry);
+        continue;
+      }
       committedRevisions.push(entry);
       const key = revisionKey(doc);
       const incumbent = latestByRevision.get(key);
@@ -212,6 +226,20 @@ export function summarizeCorpus(entries, now = new Date()) {
     }
   }
 
+  const pendingApproval = {
+    documents: pendingRevisions.length,
+    passages: pendingRevisions.reduce(
+      (sum, { doc }) => sum + (Array.isArray(doc.passages) ? doc.passages.length : 0),
+      0,
+    ),
+    byBatch: {},
+    byState: { fresh: 0, "due-soon": 0, stale: 0, undated: 0 },
+  };
+  for (const { batch, doc } of pendingRevisions) {
+    pendingApproval.byBatch[batch] = (pendingApproval.byBatch[batch] ?? 0) + 1;
+    pendingApproval.byState[freshnessState(doc, now).state] += 1;
+  }
+
   return {
     generatedAt: now.toISOString(),
     totals: {
@@ -224,6 +252,7 @@ export function summarizeCorpus(entries, now = new Date()) {
     },
     duplicateRevisions,
     duplicateRevisionsByBatch,
+    pendingApproval,
     byState,
     byRuntimeState,
     clockRuntimeDivergences,
@@ -235,6 +264,6 @@ export function summarizeCorpus(entries, now = new Date()) {
     staleDocuments: staleDocuments.slice(0, 100),
     staleDocumentsTruncated: staleDocuments.length > 100,
     honestState:
-      "Corpus-as-committed from reviewer-approved manifests. Headline counts and clocks run over the latest-checked revision per document/scope; earlier revisions recommitted by a re-check batch are collapsed and reported separately (duplicateRevisionsByBatch), and per-batch counts stay raw. A committed re-check does not make an environment fresh until it publishes there: publishing state per environment is proven only by knowledge-import acceptance runs; live counts come from the Settings Knowledge Engine panel. Held batches (scenarios, editorial, safety pair, manufacturer text, calculations) are not in these manifests and are not counted. This report cannot advance a recheck clock.",
+      "Corpus-as-committed from reviewer-approved manifests. Headline counts and clocks run over the latest-checked revision per document/scope among approval-eligible (registered) batches only; earlier eligible revisions recommitted by a re-check batch are collapsed and reported separately (duplicateRevisionsByBatch), excluded/pending batches are summarized separately as pendingApproval and never replace the headline clock before approval, and per-batch counts stay raw. A committed re-check does not make an environment fresh until it publishes there: publishing state per environment is proven only by knowledge-import acceptance runs; live counts come from the Settings Knowledge Engine panel. Held batches (scenarios, editorial, safety pair, manufacturer text, calculations) are not in these manifests and are not counted. This report cannot advance a recheck clock.",
   };
 }

@@ -125,8 +125,11 @@ documents are not covered by this re-check. Once published over
 the prior corpus, historical search collapses the identical-text
 revisions to one copy per passage/scope (`documentSearch.ts`), and
 the freshness report's headline counts/clocks run over the
-latest-checked revision per document/scope with the collapsed
-earlier revisions reported separately (per-batch counts stay raw;
+latest-checked revision per document/scope among registered
+(approval-eligible) batches, with collapsed earlier revisions
+reported separately. While this batch stays excluded, the report
+shows it as pending approval instead — it never replaces the
+headline clock before approval (per-batch counts stay raw;
 committed is not published).
 
 ## Freshness / sync — honest state (Dec 25, 2026)

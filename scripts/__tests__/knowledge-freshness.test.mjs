@@ -153,3 +153,31 @@ test("re-check revisions collapse: headline clock uses latest check, batches sta
   );
   assert.match(report.honestState, /committed re-check does not make an environment fresh/);
 });
+
+test("pending re-check never replaces the headline clock before approval (PR #1842)", () => {
+  const prior = doc({
+    documentId: "osha-1",
+    authorityKind: "regulation",
+    jurisdictionKey: "US",
+    sourceCheckedAt: "2026-12-03T00:00:00Z",
+    passages: [{}],
+  });
+  const recheck = doc({ ...prior, revisionId: "r2", sourceCheckedAt: "2027-01-01T00:00:00Z" });
+  const report = summarizeCorpus(
+    [
+      { batch: "indiana", file: "osha.json.gz", manifest: { documents: [prior] }, pin: { documents: 1, passages: 1 }, eligible: true },
+      { batch: "osha-ecfr-recheck-2027-01-01", file: "recheck.json.gz", manifest: { documents: [recheck] }, pin: { documents: 1, passages: 1 }, eligible: false },
+    ],
+    new Date("2027-01-05T00:00:00Z"),
+  );
+  // Headline still schedules from the approved prior copy: stale.
+  assert.equal(report.totals.documents, 1);
+  assert.equal(report.totals.committedDocuments, 2);
+  assert.equal(report.totals.duplicateRevisionsCollapsed, 0);
+  assert.equal(report.byState.stale, 1);
+  // The pending re-check is visible separately, with its own clock.
+  assert.equal(report.pendingApproval.documents, 1);
+  assert.deepEqual(report.pendingApproval.byBatch, { "osha-ecfr-recheck-2027-01-01": 1 });
+  assert.equal(report.pendingApproval.byState["due-soon"], 1);
+  assert.match(report.honestState, /never replace the headline clock before approval/);
+});

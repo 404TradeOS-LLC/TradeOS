@@ -107,6 +107,11 @@ related_code:
   electrical-transition = unverified; superseded plumbing = stale),
   constants imported from `documentSearch.ts`; agreement test pins
   SQL predicates to `freshnessForPassage` fixtures.
+- **Knowledge search re-check collapse (2027-01-02, PR #1842):**
+  Identical-text revisions of one passage in one scope collapse to one search result; historical search (`includeHistorical` with an earlier `asOf`) prefers the bounded superseded predecessor that covered the requested date, while default search keeps the current revision (PR #1842). The offline freshness report likewise gates its headline
+  clock on registered (approval-eligible) batches; excluded
+  re-check manifests are reported as pending approval separately
+  and never mask stale counts before approval.
 - **OPS-2:** `GET /staging-attestation` (API) attests staging serving
   revision, database readiness + staging project ref, and redacted
   flag verdicts (names/verdicts only). Fail-closed 404 outside

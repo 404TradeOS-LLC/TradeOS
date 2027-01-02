@@ -211,6 +211,55 @@ describe("AIE-011 document search (pure)", () => {
     expect(ids(after)).toEqual(["10000000-0000-4000-8000-000000000042"]);
   });
 
+  it("keeps the historical predecessor when identical text returns after a different revision", () => {
+    // A (Dec 1) -> B (Dec 10, different text) -> C (Dec 20, text
+    // identical to A again). Historical search on Dec 5: A and C
+    // form the identical-text group, but A's direct successor B is
+    // not in it — A is still the revision that covered Dec 5 and
+    // must survive the collapse; default search keeps current C.
+    const a = {
+      ...OSHA_SCAFFOLD_PASSAGE,
+      publicationState: "superseded" as const,
+      effectiveFrom: null,
+      effectiveTo: "2026-12-09",
+      publishedOn: "2026-12-01",
+      supersededByRevisionId: "10000000-0000-4000-8000-000000000252",
+    };
+    const b = {
+      ...OSHA_SCAFFOLD_PASSAGE,
+      passageId: "10000000-0000-4000-8000-000000000052",
+      revisionId: "10000000-0000-4000-8000-000000000252",
+      documentSha256: "b".repeat(64),
+      passageSha256: "b".repeat(64),
+      publicationState: "superseded" as const,
+      effectiveFrom: null,
+      effectiveTo: "2026-12-19",
+      publishedOn: "2026-12-10",
+      supersededByRevisionId: "10000000-0000-4000-8000-000000000262",
+    };
+    const c = {
+      ...OSHA_SCAFFOLD_PASSAGE,
+      passageId: "10000000-0000-4000-8000-000000000062",
+      revisionId: "10000000-0000-4000-8000-000000000262",
+      effectiveFrom: null,
+      effectiveTo: null,
+      publishedOn: "2026-12-20",
+    };
+    const historical = searchDocumentPassages(
+      [a, b, c],
+      { query: "scaffold fall protection", includeHistorical: true, asOf: "2026-12-05" },
+      NOW,
+    );
+    expect(ids(historical)).toContain(OSHA_SCAFFOLD_PASSAGE_ID);
+    expect(ids(historical)).not.toContain("10000000-0000-4000-8000-000000000062");
+    const current = searchDocumentPassages(
+      [a, b, c],
+      { query: "scaffold fall protection", asOf: "2026-12-05" },
+      NOW,
+    );
+    expect(ids(current)).toEqual(["10000000-0000-4000-8000-000000000062"]);
+  });
+
   it("labels a regulation past its 30-day recheck window stale, with the last verified date", () => {
     const page = searchDocumentPassages(DOCUMENT_FIXTURE_CORPUS, { query: "stairways 36 inches" }, NOW);
     const result = page.results.find((entry) => entry.passageId === "10000000-0000-4000-8000-000000000004");

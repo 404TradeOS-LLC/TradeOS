@@ -19,6 +19,15 @@ const outPath = outIndex >= 0 ? process.argv[outIndex + 1] : null;
 const nowArg = process.argv.find((a) => a.startsWith("--now="));
 const now = nowArg ? new Date(nowArg.slice("--now=".length)) : new Date();
 
+// Approval eligibility comes from the batch registry: registered
+// batches may replace the headline clock; excluded (staging-only,
+// approval outstanding) or unregistered batches are pending and
+// reported separately, never headline winners.
+const registry = JSON.parse(
+  fs.readFileSync(path.join(manifestsRoot, "batch-registry.json"), "utf8"),
+);
+const registeredBatches = new Set((registry.batches ?? []).map((b) => b.dir));
+
 const entries = [];
 for (const batch of fs.readdirSync(manifestsRoot).sort()) {
   const dir = path.join(manifestsRoot, batch);
@@ -30,7 +39,13 @@ for (const batch of fs.readdirSync(manifestsRoot).sort()) {
   }
   for (const file of fs.readdirSync(dir).filter((f) => f.endsWith(".json.gz")).sort()) {
     const manifest = JSON.parse(zlib.gunzipSync(fs.readFileSync(path.join(dir, file))).toString("utf8"));
-    entries.push({ batch, file, manifest, pin: pins.get(file.replace(/\.gz$/, "")) ?? null });
+    entries.push({
+      batch,
+      file,
+      manifest,
+      pin: pins.get(file.replace(/\.gz$/, "")) ?? null,
+      eligible: registeredBatches.has(batch),
+    });
   }
 }
 
@@ -47,6 +62,14 @@ if (report.totals.duplicateRevisionsCollapsed > 0) {
     .join(", ");
   console.log(
     `[knowledge-freshness] headline counts/clocks use the latest-checked revision per document/scope: ${report.totals.duplicateRevisionsCollapsed} earlier committed revision(s) collapsed (${collapsed}) of ${report.totals.committedDocuments} committed documents; per-batch counts above are raw. Committed is not published — a re-check freshens an environment only once it publishes there.`,
+  );
+}
+if (report.pendingApproval.documents > 0) {
+  const pending = Object.entries(report.pendingApproval.byBatch)
+    .map(([batch, count]) => `${batch}=${count}`)
+    .join(", ");
+  console.log(
+    `[knowledge-freshness] pending approval (excluded/unregistered, not in headline counts/clocks): ${report.pendingApproval.documents} documents, ${report.pendingApproval.passages} passages (${pending})`,
   );
 }
 console.log(

@@ -817,10 +817,13 @@ export interface RankedDocumentPassage {
  * predecessor's importer cutoff (`effectiveTo`, the day before the
  * re-check published) still covers earlier dates — so historical
  * search at an earlier `asOf` admitted both copies and the
- * duplicate took a result slot. One copy survives: the bounded
- * predecessor when it was superseded by another copy in the group
- * (it is the revision that covered that date, and it carries the
- * superseded label + pointer), otherwise the current revision,
+ * duplicate took a result slot. One copy survives: a bounded
+ * superseded predecessor covering the as-of date (admission already
+ * enforced its cutoff), whether or not its direct successor is in
+ * the identical-text group — in an A→B→C chain where only A and C
+ * share text, A is still the revision that covered that date and
+ * carries the superseded label + pointer. Otherwise the current
+ * revision,
  * otherwise the most recently checked. Scope (jurisdiction +
  * applicability tags) is part of the key, so concurrent scopes of
  * the same document never collapse into each other, and distinct
@@ -854,18 +857,11 @@ function collapseIdenticalRevisions(
       keepers.add(group[0]);
       continue;
     }
-    const revisionIds = new Set(group.map((entry) => entry.row.revisionId));
     const ranked = [...group].sort((a, b) => {
       const aBoundedPredecessor =
-        a.row.publicationState === "superseded" &&
-        a.row.effectiveTo !== null &&
-        a.row.supersededByRevisionId !== null &&
-        revisionIds.has(a.row.supersededByRevisionId);
+        a.row.publicationState === "superseded" && a.row.effectiveTo !== null;
       const bBoundedPredecessor =
-        b.row.publicationState === "superseded" &&
-        b.row.effectiveTo !== null &&
-        b.row.supersededByRevisionId !== null &&
-        revisionIds.has(b.row.supersededByRevisionId);
+        b.row.publicationState === "superseded" && b.row.effectiveTo !== null;
       if (aBoundedPredecessor !== bBoundedPredecessor) return aBoundedPredecessor ? -1 : 1;
       if (aBoundedPredecessor && bBoundedPredecessor) {
         // Chain of re-checks: the earliest cutoff still covering the
