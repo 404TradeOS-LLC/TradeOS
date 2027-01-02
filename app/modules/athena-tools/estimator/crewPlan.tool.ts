@@ -17,7 +17,7 @@ export const CREW_PLAN_TOOL_FLAG = "estimate-crew-plan";
 
 const allocationSchema = z.object({
   description: z.string().trim().min(1).max(500),
-  section: z.string().trim().max(200).default(""),
+  section: z.string().trim().max(120).default(""),
   leadHours: z.number().finite().min(0).max(10_000),
   helperHours: z.number().finite().min(0).max(10_000),
 });
@@ -32,7 +32,15 @@ export const crewPlanAdjustInputSchema = z.object({
   notes: z.string().max(2000).optional(),
   allocations: z.array(allocationSchema).max(1000).optional(),
   clear: z.boolean().optional(),
-});
+}).refine(
+  (input) =>
+    !input.clear ||
+    (input.helperCount === undefined &&
+      input.helperDays === undefined &&
+      input.notes === undefined &&
+      input.allocations === undefined),
+  { message: "clear cannot be combined with helperCount, helperDays, notes, or allocations" }
+);
 export type CrewPlanAdjustInput = z.infer<typeof crewPlanAdjustInputSchema>;
 
 export interface CrewPlanToolDeps {
@@ -114,7 +122,9 @@ export function createCrewPlanAdjustTool(deps: CrewPlanToolDeps): AthenaToolDefi
         notes: input.notes ?? base.notes,
         allocations: input.allocations ?? base.allocations,
       };
-      const { saved } = await deps.estimateEngine.updateCrewPlan(input.estimateId, execution.orgId, plan);
+      const { saved } = await deps.estimateEngine.updateCrewPlan(input.estimateId, execution.orgId, plan, {
+        expectedSaved: existing,
+      });
       return successResult({
         summary: `Crew plan saved: ${saved?.helperCount} helper(s), ${saved?.helperDays} helper-day(s), ${saved?.allocations.length} allocation line(s). Internal only.`,
         data: { estimateId: input.estimateId, saved },
